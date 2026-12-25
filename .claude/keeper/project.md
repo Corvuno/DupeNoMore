@@ -7,7 +7,7 @@ Name each area of the product, what belongs to it, and the notes a builder reads
 ## What else to read, and when
 
 List the product's own files (how it looks, its craft rules, its build rules) and where the
-record of what the owner settled is kept.
+record of what is settled is kept.
 
 ## The backlog
 

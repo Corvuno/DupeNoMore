@@ -4,18 +4,18 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 ## Strong
 
-## Weak, in the owner's words
+## Weak
 
-- "The whole application flow is a bit janky, especially getting back to the running scans" (16 Nov 2026). Bugs fixed and the agreed flow built (see Settled); the owner judges in use whether it is better now.
+- The flow through the app was janky, above all getting back to a running scan. Bugs are fixed and a new flow is built (see Settled); whether it is better now has to show in use.
 
-## What the owner wants next, in their order
+## What comes next, most important first
 
-## Open with the owner
+## Open questions
 
 
 ## Settled
 
-- Scan flow (16 Nov 2026, owner said "sounds good"): the top-bar pill shows a running scan, turns into "Review N groups" when it finishes until opened; reopening the app mid-scan lands on that scan; the Run page shows only the live scan (or the last finished one when idle), older scans live under Recent scans.
+- Scan flow, so a running scan is easy to get back to: the top-bar pill shows a running scan, turns into "Review N groups" when it finishes until opened; reopening the app mid-scan lands on that scan; the Run page shows only the live scan (or the last finished one when idle), older scans live under Recent scans.
 
 ## Noticed, not yet raised or settled
 
