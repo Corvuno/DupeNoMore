@@ -274,8 +274,9 @@ describe('7. Real move to target folder', () => {
     expect(fs.readdirSync(target).length).toBe(3);
   });
 
-  test('second run on same result reports skipped (already moved)', async () => {
+  test('files that were moved are out of the result, so a second run leaves the kept ones alone', async () => {
     const result = (await api.get('/api/results/' + state.resultFilename)).body;
+    expect(result.groups).toHaveLength(0);
     const selections = {};
     for (const g of result.groups) {
       selections[g.source] = 'keep';
@@ -290,8 +291,9 @@ describe('7. Real move to target folder', () => {
     });
 
     expect(res.body.stats.moved).toBe(0);
-    expect(res.body.stats.skipped).toBe(3);
+    expect(res.body.stats.skipped).toBe(0);
     expect(res.body.stats.errors).toBe(0);
+    expect(fs.existsSync(path.join(tmpDir,'folder_a','f1.jpg'))).toBe(true);
   });
 });
 
@@ -544,10 +546,10 @@ describe('14. Regression: multi-keep groups not cleared', () => {
   }, 30000);
 });
 
-// ── 15. Regression: second action run reports skipped not errors ──────────────
+// ── 15. Regression: a file missing on disk is skipped, not an error ───────────
 describe('15. Regression: skipped files dont cause errors', () => {
   test('files not on disk are counted as skipped, not errors', async () => {
-    // Create scan with duplicate, move the duplicate, run action again
+    // Create scan with duplicate, take the duplicate away, run the action
     const sDir = path.join(tmpDir, 'skip_a');
     const tDir = path.join(tmpDir, 'skip_b');
     writeFile(path.join(sDir, 's.jpg'), 'skip test content xxxxxxxxxx');
@@ -573,15 +575,10 @@ describe('15. Regression: skipped files dont cause errors', () => {
     const selections = { [group.source]: 'keep', [dupPath]: 'remove' };
     const targetDir  = path.join(tmpDir, 'skip_target');
 
-    // First run: moves the file
-    await api.post('/api/results/' + filename + '/actions').send({
-      actionSpec: { actions:{certain:'execute_selected'}, removeTarget:targetDir,
-        keepTarget:null, reproduceStructure:false, selections, locked:[] },
-      dryRun: false
-    });
-    expect(fs.existsSync(dupPath)).toBe(false); // moved
+    // Taken away outside the app, so the result still names it
+    fs.unlinkSync(dupPath);
 
-    // Second run: file is gone — must be skipped, not error
+    // Must be skipped, not an error
     const res2 = await api.post('/api/results/' + filename + '/actions').send({
       actionSpec: { actions:{certain:'execute_selected'}, removeTarget:targetDir,
         keepTarget:null, reproduceStructure:false, selections, locked:[] },
