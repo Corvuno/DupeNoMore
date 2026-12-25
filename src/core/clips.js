@@ -172,6 +172,7 @@ function fillTable(index, t) {
 }
 
 const TOGETHER = 4;          // details two pictures must share to count as the same moment
+const LEAST    = 60;         // votes below this are chance: a real moment gets hundreds
 const GUESSES  = 12;         // places looked at closely per video
 const OVERHANG = 0.2;        // how much of a clip may stick out, such as a title added to it
 
@@ -222,7 +223,7 @@ function guesses(index, q, timeline) {
     }
     found.push(...taken);
   }
-  return found.sort((x, y) => y.weight - x.weight).slice(0, GUESSES).map(({ video, start }) => ({ video, start }));
+  return found.sort((x, y) => y.weight - x.weight).filter(g => g.weight >= LEAST).slice(0, GUESSES).map(({ video, start, weight }) => ({ video, start, weight }));
 }
 
 // ── Verify ───────────────────────────────────────────────────────────────────
@@ -309,7 +310,7 @@ async function moment(bin, clip, long, at, start, length) {
     if (!best || c.fit > best.fit) best = c;
     if (best.fit > 0.7) break;
   }
-  if (!best.way || best.fit < 0.35) return { found: false, view: views[0] };
+  if (!best?.way || best.fit < 0.35) return { found: false, view: views[0] };
 
   // Slide the clip along the longer video until what moves in both moves together
   const A = new Float32Array(own.length * CELLS), B = new Float32Array(other.length * CELLS);

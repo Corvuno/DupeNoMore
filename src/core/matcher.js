@@ -189,10 +189,12 @@ class Matcher {
     });
     if (!this.ffmpeg || videos.length < 2) return { ...found, clips: [], seconds: new Map() };
 
+    // One video that can't be played must not end the scan
+    const safely = job => job.catch(e => { if (pool.closed) throw e; return null; });
     const n = videos.length, timelines = new Array(n);
     let done = 0;
     await inSteps(n, 1, cores, gate, async i => {
-      timelines[i] = await pool.run('timeline', { file: videos[i].path, md5: videos[i].md5, dir });
+      timelines[i] = await safely(pool.run('timeline', { file: videos[i].path, md5: videos[i].md5, dir }));
       progress(0.7 * ++done / n);
     });
     const index = buildIndex(timelines), length = i => index.seconds[i];
@@ -204,18 +206,19 @@ class Matcher {
       if (!timelines[video]) return;
       for (const g of await pool.run('guesses', { video, timeline: timelines[video] })) {
         const id = video * n + g.video;
-        tries.set(id, [...(tries.get(id) || []), g.start]);
+        tries.set(id, [...(tries.get(id) || []), g]);
       }
     });
     const clips = [], list = [...tries];
+    this.looked = [];                            // for the proof
     done = 0;
     await inSteps(list.length, 1, cores, gate, async k => {
-      const [id, starts] = list[k], clip = Math.floor(id / n), long = id % n;
-      const hit = await pool.run('clip', { clip: videos[clip].path, long: videos[long].path, starts, seconds: length(clip) });
+      const [id, places] = list[k], clip = Math.floor(id / n), long = id % n;
+      const hit = await safely(pool.run('clip', { clip: videos[clip].path, long: videos[long].path, starts: places.map(p => p.start), seconds: length(clip) }));
+      this.looked.push({ clip: videos[clip].path, long: videos[long].path, places, hit: hit?.start ?? null });
       if (hit) clips.push([videos[clip].path, videos[long].path, ...hit.numbers, hit.start, Math.round(length(clip) * 10) / 10]);
       progress(0.7 + 0.3 * ++done / list.length);
     });
-    this.lookedAt = list.length;
     clips.sort((p, q) => p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] < q[1] ? -1 : 1);
 
     const seconds = new Map(videos.map((v, i) => [v.path, length(i)]));

@@ -50,9 +50,10 @@ const ff = args => new Promise(r => execFile('ffmpeg', ['-nostdin', '-loglevel',
   const list = [...here, ...clips.map(c => c.name)].map(n => { const p = path.join(dir, n), s = fs.statSync(p); return { path: p, size: s.size, mtime: 1, video: true }; });
   const matcher = new Matcher(), clock = Date.now, t0 = clock();
   await matcher.read(list, null);
+  console.log('read', Math.round((clock() - t0) / 1000));
   const t1 = clock(), pairs = await matcher.compare(), t2 = clock();
   let at70 = 0;
-  const found = await matcher.clips(pairs, path.join(out, 'timelines'), s => { if (s <= 0.7) at70 = clock(); });
+  const found = await matcher.clips(pairs, path.join(out, 'timelines'), s => { if (s <= 0.7) at70 = clock(); if (s === 0.7) console.log('timelines', Math.round((clock() - t2) / 1000)); });
   const t3 = clock();
   matcher.close();
 
@@ -83,14 +84,17 @@ const ff = args => new Promise(r => execFile('ffmpeg', ['-nostdin', '-loglevel',
   lines.push(`Called a clip but not one we cut, at 90% / 60%:`, '');
   for (const is of ['wrong', 'wrong moment', 'other video', 'unplanned']) lines.push(`- ${is}: ${rows.filter(r => r.is === is && r.score >= 0.9).length} / ${rows.filter(r => r.is === is && r.score >= 0.6).length}`);
   const min = (a, b) => ((b - a) / 60000).toFixed(1);
-  lines.push('', `Minutes on ${cores} cores: reading ${min(t0, t1)}, comparing whole videos ${min(t1, t2)}, looking at timelines ${min(t2, at70)}, finding clips ${min(at70, t3)} (${matcher.lookedAt} places looked at).`);
+  lines.push('', `Minutes on ${cores} cores: reading ${min(t0, t1)}, comparing whole videos ${min(t1, t2)}, looking at timelines ${min(t2, at70)}, finding clips ${min(at70, t3)} (${matcher.looked.length} pairs looked at).`);
   const videoPairs = found.pairs.filter(p => G.scoreOf(p) >= 0.9), dropped = pairs.pairs.filter(p => G.scoreOf(p) >= 0.9).length - videoPairs.length;
   lines.push(`Pairs of videos called copies at 90%: ${videoPairs.length}. Taken out because one is clearly shorter: ${dropped}.`);
   fs.writeFileSync(path.join(out, 'table.md'), lines.join('\n') + '\n');
   console.log(lines.join('\n'));
 
+  const top = l => Math.max(...l.places.map(p => p.weight)), spread = l => { const s = l.map(top).sort((a, b) => a - b); return [0, .05, .25, .5, .75, .95, 1].map(q => Math.round(s[Math.min(s.length - 1, Math.floor(q * s.length))])).join(' '); };
+  console.log('\nVOTES found', spread(matcher.looked.filter(l => l.hit !== null)), '| not found', spread(matcher.looked.filter(l => l.hit === null)));
+  const place = c => matcher.looked.filter(l => base(l.clip) === c.name && base(l.long) === c.from).flatMap(l => l.places.map(p => [+p.start.toFixed(1), Math.round(p.weight)]));
   console.log('\nMISSED');
-  for (const c of cut.filter(c => !hit(c, 0.6))) console.log(JSON.stringify({ ...c, start: +c.start.toFixed(1), length: Math.round(length[c.from]), got: rows.filter(r => r.clip === c.name && r.long === c.from).map(r => [r.is, r.score, r.start, ...r.row]) }));
+  for (const c of cut.filter(c => !hit(c, 0.6))) console.log(JSON.stringify({ ...c, start: +c.start.toFixed(1), length: Math.round(length[c.from]), tried: place(c), got: rows.filter(r => r.clip === c.name && r.long === c.from).map(r => [r.is, r.score, r.start, ...r.row]) }));
   console.log('\nNOT PLANNED');
   for (const r of rows.filter(r => r.is !== 'right' && r.score >= 0.6)) console.log(JSON.stringify({ ...r, cut: known.get(r.clip) && [known.get(r.clip).from, +known.get(r.clip).start.toFixed(1), known.get(r.clip).seconds, known.get(r.clip).way], length: Math.round(length[r.clip] || 0) }));
   // One picture of each doubtful find: the clip above the longer video at the same moment
