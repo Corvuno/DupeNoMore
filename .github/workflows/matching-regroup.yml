@@ -1,0 +1,24 @@
+name: Matching regroup
+
+# Tries grouping rules on the compared pairs of an earlier proof, without comparing again.
+# tests/proof/REGROUP holds the number of that run.
+on:
+  push:
+    paths: [tests/proof/REGROUP]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  regroup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "run=$(head -1 tests/proof/REGROUP)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with: { name: proof, path: out, run-id: "${{ env.run }}", github-token: "${{ github.token }}" }
+      - run: npm ci --no-audit --no-fund
+      - run: node tests/proof/regroup.js out
+      - name: The doubtful pairs, as text
+        run: base64 -w 1000 out/doubtful.jpg | sed 's/^/IMG /'

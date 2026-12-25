@@ -21,6 +21,8 @@ const Grouping = (() => {
   const [PART_A, PART_B, TURN, MIRROR] = [6, 7, 8, 9];
   const WHOLE = 88;            // from here on a picture counts as entirely in the overlap
 
+  const SLACK = 10;            // percent points that files already sharing a group may fall short
+
   const DEFAULTS = {
     on:    { look: true, detail: true, spots: true, colours: true },
     min:   { look: 85, detail: 80, spots: 45, colours: 90 },
@@ -74,63 +76,58 @@ const Grouping = (() => {
   const everything = p => CHECKS.reduce((n, c) => n + p[c.at], 0) + Math.min(p[PART_A], p[PART_B]);
 
   /**
-   * Which files belong together: [{ centre, others: [[file, pair|null], …] }, …].
-   * Every file in a group passes the settings together with the file the group is shown
-   * around, so a row of "a is like b, b is like c" can't grow into one big wrong group.
+   * Which files belong together: { groups: [[file, …], …], notes: [[file, group, member], …] }.
+   *
+   * Every file in a group has to resemble every other one in it. "A is like B and B is
+   * like C" is never enough, because in a large set such a row grows into one big wrong
+   * group. Two that passed the settings start or join groups; between the rest of the
+   * group a little less is enough (SLACK), so one badly saved copy doesn't split a set.
+   *
+   * A file can resemble files of two groups that don't resemble each other. It stays
+   * where it is most alike, and notes says which file is also like which group.
    */
   function gather(result, s) {
     const files = result.files, copyOf = new Map(), copies = new Map();
     for (const [a, b] of result.same || []) { copyOf.set(b, a); copies.set(a, (copies.get(a) || [a]).concat(b)); }
     const present = i => (copies.get(i) || [i]).filter(k => !files[k].out);
 
-    const passing = [], beside = new Map();
+    const passing = [], near = new Map();
+    const remember = (i, j) => { if (!near.has(i)) near.set(i, new Set()); near.get(i).add(j); };
     for (const p of result.pairs) {
-      if (margin(p, s) < 0 || !present(p[0]).length || !present(p[1]).length) continue;
-      passing.push([closeness(p, s), everything(p), p]);
-      for (const [i, j] of [[p[0], p[1]], [p[1], p[0]]]) {
-        if (!beside.has(i)) beside.set(i, new Map());
-        beside.get(i).set(j, p);
-      }
+      const m = margin(p, s);
+      if (m < -SLACK || !present(p[0]).length || !present(p[1]).length) continue;
+      remember(p[0], p[1]); remember(p[1], p[0]);
+      if (m >= 0) passing.push([closeness(p, s), everything(p), p]);
     }
     // The surest pairs first, so two copies are never split up by a third that is less alike.
     // Equal ones go by what is in the files, never by where they are in the list.
     const code = i => files[i].md5 || files[i].path;
     const key = p => { const x = code(p[0]), y = code(p[1]); return x < y ? x + y : y + x; };
     passing.sort((x, y) => y[0] - x[0] || y[1] - x[1] || (key(x[2]) < key(y[2]) ? -1 : 1));
-    const group = new Map();
-    const of = i => group.get(i) || { centre: i, members: [i] };
-    const form = (centre, members) => { const g = { centre, members }; for (const m of members) group.set(m, g); };
-    const fits = (c, members) => members.every(m => m === c || beside.get(c)?.has(m));
+    const group = new Map(), of = i => group.get(i) || [i];
     for (const [, , [a, b]] of passing) {
       const A = of(a), B = of(b);
-      if (A === B) continue;
-      const members = A.members.concat(B.members);
-      const ends = code(a) < code(b) ? [A.centre, B.centre, a, b] : [B.centre, A.centre, b, a];
-      const centre = ends.find(c => fits(c, members));
-      if (centre !== undefined) form(centre, members);
+      if (A === B || !A.every(i => B.every(j => near.get(i).has(j)))) continue;
+      const all = A.concat(B);
+      for (const i of all) group.set(i, all);
     }
-    // A picture can be like one in a group without being like the one that group is around.
-    // It must not be left out for that: the two get a group of their own, unless the other
-    // one is more at home where it is.
-    for (const [close, , p] of passing) {
-      const [lone, friend] = group.has(p[0]) ? [p[1], p[0]] : [p[0], p[1]];
-      if (group.has(lone)) continue;
-      const { centre, members } = of(friend);
-      if (fits(friend, members)) { form(friend, members.concat(lone)); continue; }
-      if (friend === centre || close < closeness(beside.get(centre).get(friend), s)) continue;
-      form(centre, members.filter(m => m !== friend));
-      form(friend, [friend, lone]);
-    }
-    for (const i of copies.keys()) if (!group.has(i)) group.set(i, { centre: i, members: [i] });
+    for (const i of copies.keys()) if (!group.has(i)) group.set(i, [i]);
 
-    const out = [];
-    for (const { centre, members } of new Set(group.values())) {
-      const [first, ...twins] = present(centre);
-      const others = twins.map(k => [k, null]);
-      for (const m of members) if (m !== centre) for (const k of present(m)) others.push([k, beside.get(centre).get(m)]);
-      if (first !== undefined && others.length) out.push({ centre: first, node: centre, others });
+    const groups = [], at = new Map();
+    for (const members of new Set(group.values())) {
+      const all = members.flatMap(present).sort((x, y) => x - y);
+      if (all.length < 2) continue;
+      for (const m of members) at.set(m, groups.length);
+      groups.push(all);
     }
-    return out;
+    const notes = [], noted = new Set();
+    for (const [, , [a, b]] of passing) for (const [i, j] of [[a, b], [b, a]]) {
+      const g = at.get(j), id = i + ' ' + g;
+      if (g === undefined || g === at.get(i) || noted.has(id)) continue;
+      noted.add(id);
+      notes.push([present(i)[0], g, present(j)[0]]);
+    }
+    return { groups, notes, nodeOf: i => copyOf.get(i) ?? i };
   }
 
   /** What each check found for file `node` next to another one, and in words why. */
@@ -168,16 +165,22 @@ const Grouping = (() => {
   function groupsAt(result, settings) {
     if (!canRegroup(result)) return result.groups || [];
     const s = tidy(settings || result.settings);
-    const groups = gather(result, s).map(({ centre, node, others }) => {
-      const { path, out, ...source_info } = result.files[centre];
-      const matches = others.map(([i, p]) => {
-        const { out: gone, ...file } = result.files[i];
-        file.index = i;
-        return p ? { ...file, md5_match: false, score: strength(p, s), ...explain(p, node, source_info, file) }
-                 : { ...file, md5_match: true, score: 100, why: 'The same file' };
+    const { groups: sets, notes, nodeOf } = gather(result, s), pairOf = new Map();
+    for (const p of result.pairs) pairOf.set(p[0] + ' ' + p[1], p);
+    const facts = i => { const { out, ...file } = result.files[i]; return { ...file, index: i }; };
+    const groups = sets.map(([first, ...rest]) => {
+      // The file from the folder highest in the list comes first: it is the one to keep
+      const { path, index, ...source_info } = facts(first), node = nodeOf(first);
+      const matches = rest.map(i => {
+        const file = facts(i), other = nodeOf(i);
+        if (other === node) return { ...file, md5_match: true, score: 100, why: 'The same file' };
+        const p = pairOf.get(node + ' ' + other) || pairOf.get(other + ' ' + node);
+        return { ...file, md5_match: false, score: strength(p, s), ...explain(p, node, source_info, file) };
       }).sort((x, y) => y.score - x.score || (x.path < y.path ? -1 : 1));
-      return { id: 'g' + centre, index: centre, source: path, source_info, matches, confidenceLabel: label(matches) };
+      return { id: 'g' + first, index, source: path, source_info, matches, alsoLike: [], confidenceLabel: label(matches) };
     });
+    const homeOf = new Map(groups.flatMap(g => [g.index, ...g.matches.map(m => m.index)].map(i => [i, g.id])));
+    for (const [i, g, like] of notes) groups[g].alsoLike.push({ path: result.files[i].path, like: result.files[like].path, group: homeOf.get(i) || null });
     const sure = g => g.matches.reduce((n, m) => Math.min(n, m.score), 100);
     groups.sort((x, y) => sure(y) - sure(x) || y.matches.length - x.matches.length || (x.source < y.source ? -1 : 1));
     return groups.concat(result.fixed || []);
