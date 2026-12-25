@@ -1,22 +1,37 @@
 /* grouping.js — the groups of a scan at a chosen strictness.
  *
- * A scan saves its files and a list of joins [a, b, score] (highest score first).
- * The groups at a level are the joins at or above it, so moving the slider only
- * re-reads that list. Used by the Review page and by the server (export, clean up),
- * so both always mean the same groups. */
+ * A scan saves its files, which of them are the same byte for byte, and for every two
+ * files that may belong together what each check found. The groups at a level follow
+ * from that, so moving the slider never needs a new scan. Used by the Review page and
+ * by the server (export, clean-up), so both always mean the same groups. */
 'use strict';
 
 const Grouping = (() => {
+  // A saved pair: file, file, one percentage per check, how much of each picture is in the
+  // overlap, by how many degrees the second is turned, and whether it is mirrored.
+  // On every check 0 is what two unrelated pictures get and 100 means no difference.
+  const WIDTH = 10, UNKNOWN = -1;
+  const [PART_A, PART_B, TURN, MIRROR] = [6, 7, 8, 9];
+  // What each check has to find at the default level. Set on 29,000 public pictures with
+  // known copies among them (tests/proof): the line where wrong pairs begin to show up.
+  const CHECKS = [
+    { name: 'overall look',   at: 2, need: 90 },     // light and dark, as if you squint
+    { name: 'fine details',   at: 3, need: 85 },     // where the lines and edges run
+    { name: 'matching spots', at: 4, need: 50 },     // distinct points in the same place
+    { name: 'colors',         at: 5, need: 95 },     // which colors, and how much of each
+  ];
+  const AGREE   = 3;       // so many checks must agree; one alone is right too often by chance
   const FLOOR   = 0.55;    // the loosest level that is worth looking at
   const DEFAULT = 0.9;
+  const SLACK   = 0.15;    // how much less alike two may be when others already join them
+  const WHOLE   = 88;      // from here on a picture counts as entirely in the overlap
 
   // Named places on the slider, strict to loose
   const STOPS = [
-    { level: 1,    name: 'Exact copies',  hint: 'The same file, byte for byte' },
-    { level: 0.95, name: 'Same picture',  hint: 'Resized, re-saved, recolored, turned or mirrored' },
-    { level: 0.9,  name: 'Edited copies', hint: 'Also cropped, with text on it or lightly edited' },
-    { level: 0.75, name: 'Variants',      hint: 'Other versions of the same picture' },
-    { level: 0.6,  name: 'Same pose',     hint: 'Looks alike, though drawn or shot differently' },
+    { level: 1,    name: 'Identical files', hint: 'The same file, byte for byte' },
+    { level: 0.9,  name: 'Sure',            hint: 'The same picture, also saved, sized or cropped differently' },
+    { level: 0.75, name: 'Less sure',       hint: 'Small differences allowed' },
+    { level: 0.6,  name: 'Slightly sure',   hint: 'Clear differences allowed, so look before you clean up' },
   ];
 
   const clamp = level => Math.min(1, Math.max(FLOOR, Number(level) || DEFAULT));
@@ -27,7 +42,104 @@ const Grouping = (() => {
   const levelAt = place => clamp(Math.round((1 - (1 - FLOOR) * Math.pow(place, BEND)) * 100) / 100);
 
   // A saved result that the slider can regroup (older results hold fixed groups only)
-  const canRegroup = result => Array.isArray(result?.files) && Array.isArray(result?.tree);
+  const canRegroup = result => Array.isArray(result?.files) && Array.isArray(result?.pairs);
+
+  /**
+   * How alike a pair is: the strictest level at which enough checks agree, so never the
+   * outcome of the most favourable check alone. When a check can't tell (a plain picture has no
+   * distinct points), all the others must agree, and there must be two at least. Below 1, which is kept for byte-for-byte copies.
+   */
+  function scoreOf(p) {
+    const room = [];
+    for (const c of CHECKS) if (p[c.at] !== UNKNOWN) room.push(p[c.at] - c.need);
+    const votes = Math.max(2, Math.min(AGREE, room.length));
+    if (room.length < votes) return 0;
+    room.sort((x, y) => y - x);
+    return Math.max(0, Math.min(0.99, Math.round(DEFAULT * 100 + room[votes - 1]) / 100));
+  }
+
+  // Everything the checks found together, to settle pairs with the same score
+  const everything = p => CHECKS.reduce((n, c) => n + p[c.at], 0) + Math.min(p[PART_A], p[PART_B]);
+
+  // Which file of the same bytes stands for all of them in the pairs. Never changes with the level.
+  const sorted = new WeakMap();
+  function read(result) {
+    const known = sorted.get(result.pairs);
+    if (known) return known;
+    const copyOf = new Map(), copies = new Map();
+    for (const [a, b] of result.same || []) { copyOf.set(b, a); copies.set(a, (copies.get(a) || [a]).concat(b)); }
+    const code = i => result.files[i].md5 || result.files[i].path;
+    const near = new Map(), put = (i, j, x) => { if (!near.has(i)) near.set(i, new Map()); near.get(i).set(j, x); };
+    // The surest first. Equal ones go by what is in the files, never by their place in the list.
+    const pairs = result.pairs.map(p => {
+      const x = code(p[0]), y = code(p[1]);
+      const pair = { p, a: p[0], b: p[1], score: scoreOf(p), all: everything(p), key: x < y ? x + y : y + x };
+      put(pair.a, pair.b, pair); put(pair.b, pair.a, pair);
+      return pair;
+    }).sort((x, y) => y.score - x.score || y.all - x.all || (x.key < y.key ? -1 : 1));
+    const out = { copyOf, copies, near, pairs };
+    sorted.set(result.pairs, out);
+    return out;
+  }
+
+  /**
+   * Which files belong together at a level: { groups: [[file, …], …], notes: [[file, group, member], …] }.
+   *
+   * Every file in a group has to resemble every other one in it. "A is like B and B is
+   * like C" is never enough, because in a large set such a row grows into one big wrong
+   * group. A file can still resemble files of two groups that don't resemble each other.
+   * It stays where it is most alike, and notes says which file is also like which group.
+   */
+  function gather(result, level, slack = SLACK) {
+    const { copies, near, pairs } = read(result), files = result.files;
+    const present = i => (copies.get(i) || [i]).filter(k => !files[k].out);
+    const gone = new Set();
+    files.forEach((f, i) => { if (f.out && !present(i).length) gone.add(i); });
+    const group = new Map(), of = i => group.get(i) || [i], passing = [];
+    for (const pair of pairs) {
+      const { a, b, score } = pair;
+      if (score < level) break;
+      if (gone.has(a) || gone.has(b)) continue;
+      passing.push(pair);
+      const A = of(a), B = of(b);
+      if (A === B || !A.every(i => B.every(j => near.get(i)?.get(j)?.score >= score - slack - 1e-9))) continue;
+      const all = A.concat(B);
+      for (const i of all) group.set(i, all);
+    }
+    for (const i of copies.keys()) if (!group.has(i)) group.set(i, [i]);
+
+    const groups = [], at = new Map();
+    for (const members of new Set(group.values())) {
+      const all = members.flatMap(present).sort((x, y) => x - y);
+      if (all.length < 2) continue;
+      for (const m of members) at.set(m, groups.length);
+      groups.push(all);
+    }
+    const notes = [], noted = new Set();
+    for (const { a, b } of passing) for (const [i, j] of [[a, b], [b, a]]) {
+      const g = at.get(j), id = i + ' ' + g;
+      if (g === undefined || g === at.get(i) || noted.has(id)) continue;
+      noted.add(id);
+      notes.push([present(i)[0], g, present(j)[0]]);
+    }
+    return { groups, notes };
+  }
+
+  /** In words how file `other` differs from `own`, the file its group is shown around. */
+  function explain(p, ownFirst, own, other) {
+    const words = [], partOwn = p[ownFirst ? PART_A : PART_B], partOther = p[ownFirst ? PART_B : PART_A];
+    if (partOther >= WHOLE && partOwn < WHOLE) words.push('only a part of it');
+    else if (partOwn >= WHOLE && partOther < WHOLE) words.push('with more around it');
+    else if (partOwn < WHOLE && partOther < WHOLE) words.push('partly overlapping');
+    else if (own.width && other.width) {
+      const ratio = (other.width * other.height) / (own.width * own.height);
+      if (ratio < 0.85) words.push('smaller'); else if (ratio > 1.18) words.push('larger');
+    }
+    if (p[MIRROR]) words.push('mirrored');
+    const turn = p[TURN] && !ownFirst && !p[MIRROR] ? 360 - p[TURN] : p[TURN];
+    if (turn) words.push(Math.min(turn, 360 - turn) <= 20 ? 'slightly turned' : 'turned ' + turn + '°');
+    return words.join(', ');
+  }
 
   // How sure we are of a group: its least certain member decides
   function label(matches) {
@@ -35,44 +147,26 @@ const Grouping = (() => {
     return matches.every(m => m.score >= 0.85) ? 'probable' : 'uncertain';
   }
 
-  /** Lists of files that belong together: [{ source, members: [[fileIndex, score], …] }, …] */
-  function cut(result, level) {
-    const parent = new Map(), sets = new Map();
-    const find = i => { while (parent.has(i)) i = parent.get(i); return i; };
-    const of = i => sets.get(i) || { source: result.files[i].out ? -1 : i, members: [], size: 1 };
-    for (const [a, b, score] of result.tree) {
-      if (score < level) break;
-      const ra = find(a), rb = find(b);
-      if (ra === rb) continue;
-      const A = of(ra), B = of(rb);
-      // Hang the smaller set under the larger one, so looking up stays quick
-      const [top, sub] = A.size >= B.size ? [ra, rb] : [rb, ra], [T, S] = top === ra ? [A, B] : [B, A];
-      const size = A.size + B.size;
-      parent.set(sub, top); sets.delete(sub);
-      if (S.source < 0) { sets.set(top, { ...T, size }); continue; }
-      if (T.source < 0) { sets.set(top, { ...S, size }); continue; }
-      // The file from the folder highest in the list is the one to keep: lowest number.
-      // Everyone on the other side is only as sure as this join.
-      const source = Math.min(T.source, S.source), [keep, lose] = source === T.source ? [T, S] : [S, T];
-      const members = keep.members;
-      members.push([lose.source, score]);
-      for (const m of lose.members) members.push([m[0], score]);
-      sets.set(top, { source, members, size });
-    }
-    return [...sets.values()].filter(s => s.members.length);
-  }
-
   /** The groups at a level, as the Review page and the exports use them. */
   function groupsAt(result, level) {
     if (!canRegroup(result)) return result.groups || [];
-    const groups = cut(result, clamp(level)).map(({ source, members }) => {
-      const { path, out, ...source_info } = result.files[source];
-      const matches = members.sort((p, q) => q[1] - p[1] || p[0] - q[0]).map(([i, score]) => {
-        const { out: gone, ...file } = result.files[i];
-        return { ...file, md5_match: !!file.md5 && file.md5 === source_info.md5, score };
-      });
-      return { id: 'g' + source, source: path, source_info, matches, confidenceLabel: label(matches) };
+    const { groups: sets, notes } = gather(result, clamp(level)), { copyOf, near } = read(result);
+    const nodeOf = i => copyOf.get(i) ?? i, home = new Map();
+    const groups = sets.map(([first, ...rest]) => {
+      // The file from the folder highest in the list comes first: it is the one to keep
+      const { path, out, ...source_info } = result.files[first], node = nodeOf(first);
+      const matches = rest.map(i => {
+        const { out: gone, ...file } = result.files[i], other = nodeOf(i);
+        home.set(i, path);
+        if (other === node) return { ...file, md5_match: true, score: 1 };
+        const { p, score } = near.get(node).get(other);
+        return { ...file, md5_match: false, score, differs: explain(p, p[0] === node, source_info, file) };
+      }).sort((x, y) => y.score - x.score || (x.path < y.path ? -1 : 1));
+      home.set(first, path);
+      return { id: 'g' + first, source: path, source_info, matches, alsoLike: [], confidenceLabel: label(matches) };
     });
+    // Files outside a group that resemble one in it, and the group they are in themselves
+    for (const [i, g, like] of notes) groups[g].alsoLike.push({ path: result.files[i].path, like: result.files[like].path, group: home.get(i) || null });
     const rank = { certain: 0, probable: 1, uncertain: 2 };
     groups.sort((p, q) => rank[p.confidenceLabel] - rank[q.confidenceLabel] || q.matches.length - p.matches.length
       || (p.source < q.source ? -1 : 1));
@@ -81,10 +175,10 @@ const Grouping = (() => {
 
   /** Only the numbers, for while the slider is moving. */
   function countAt(result, level) {
-    const sets = cut(result, clamp(level)), fixed = result.fixed || [];
+    const { groups } = gather(result, clamp(level)), fixed = result.fixed || [];
     return {
-      groups: sets.length + fixed.length,
-      files: sets.reduce((n, s) => n + s.members.length + 1, 0) + fixed.reduce((n, g) => n + (g.matches || []).length + 1, 0),
+      groups: groups.length + fixed.length,
+      files: groups.reduce((n, g) => n + g.length, 0) + fixed.reduce((n, g) => n + (g.matches || []).length + 1, 0),
     };
   }
 
@@ -97,7 +191,7 @@ const Grouping = (() => {
     return old.length ? Math.max(0, Math.round((1 - Math.min(...old) / 64) * 100)) : null;
   }
 
-  return { FLOOR, DEFAULT, STOPS, clamp, placeOf, levelAt, canRegroup, groupsAt, countAt, percent };
+  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, clamp, placeOf, levelAt, canRegroup, scoreOf, gather, groupsAt, countAt, percent };
 })();
 
 if (typeof module !== 'undefined') module.exports = Grouping;

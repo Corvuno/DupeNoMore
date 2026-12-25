@@ -23,9 +23,17 @@ function persistUndoLog() {
 function recordUndo(entry) { undoLog.push(entry); persistUndoLog(); }
 loadUndoLog();
 
+// A copy started with start-beside.bat only looks: it runs next to another version, on the
+// same pictures, and must never touch them. Every change to a user's file passes here first.
+const LOOK_ONLY = process.env.DNM_LOOK_ONLY === '1';
+function mayChangeFiles() {
+  if (LOOK_ONLY) throw new Error('This copy only looks. It never moves, renames or deletes your files.');
+}
+
 // fs.renameSync fails with EXDEV when src and dest are on different drives.
 // Fall back to copy + delete in that case.
 function safeMoveSync(src, dest) {
+  mayChangeFiles();
   try {
     fs.renameSync(src, dest);
   } catch (err) {
@@ -73,6 +81,7 @@ function getTrashStats() {
 }
 
 function emptyTrash() {
+  mayChangeFiles();
   const trashDir = getAppTrashDir();
   if (!fs.existsSync(trashDir)) return { deleted: 0 };
   const files = fs.readdirSync(trashDir);
@@ -110,6 +119,7 @@ function moveFile(filePath, targetDir, reproduceStructure) {
 }
 
 function deleteFile(filePath) {
+  mayChangeFiles();
   fs.unlinkSync(filePath);
   recordUndo({ action: 'delete', from: filePath, to: null, ts: Date.now() });
 }
@@ -183,6 +193,7 @@ function pickWinner(allFiles, strategy) {
 }
 
 async function executeActions(resultFile, actionSpec, dryRun = false) {
+  if (!dryRun) mayChangeFiles();
   const { groups } = loadResult(resultFile, actionSpec.level);      // the groups as the user saw them
   const log    = [];
   const stats  = { recycled: 0, moved: 0, deleted: 0, kept: 0, skipped: 0, errors: 0 };
@@ -309,4 +320,4 @@ function parseMtime(s) {
   try { return s ? new Date(s).getTime() : 0; } catch { return 0; }
 }
 
-module.exports = { executeActions, recycleFile, moveFile, deleteFile, undo, getUndoLog, getTrashStats, emptyTrash, getAppTrashDir };
+module.exports = { LOOK_ONLY, mayChangeFiles, executeActions, recycleFile, moveFile, deleteFile, undo, getUndoLog, getTrashStats, emptyTrash, getAppTrashDir };

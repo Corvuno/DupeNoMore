@@ -175,7 +175,7 @@ class ScanManager extends EventEmitter {
 
     const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
     const matcher = state.matcher = new Matcher({ gate });
-    let joins;
+    let found;
     try {
       // ── Phase 2: Read ───────────────────────────────────────────────────────
       const videos = files.filter(f => f.video).length;
@@ -212,7 +212,7 @@ class ScanManager extends EventEmitter {
       // ── Phase 3: Compare ────────────────────────────────────────────────────
       this._setPhase(state, 'compare', `Comparing ${files.length - missed} files...`);
       const from = Date.now();
-      joins = await matcher.compare((current, total) => {
+      found = await matcher.compare((current, total) => {
         this._setProgress(state, 'compare', Math.round(current / total * 100), current, total);
         this._emit(state, 'progress');
       });
@@ -224,7 +224,7 @@ class ScanManager extends EventEmitter {
 
     // ── Phase 4: Save ─────────────────────────────────────────────────────────
     this._setPhase(state, 'save', 'Saving results...');
-    const result = packResult(files, joins);
+    const result = packResult(files, found);
     const resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);
     fs.writeFileSync(resultFile, JSON.stringify({
       version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: config, totalFiles: files.length, ...result

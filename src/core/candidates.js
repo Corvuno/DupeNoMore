@@ -2,15 +2,19 @@
 /**
  * Candidates — which pairs of pictures are worth laying on top of each other.
  *
- * Comparing every pair fully would take days on a large library, so two quick
+ * Comparing every pair fully would take days on a large library, so three quick
  * looks pick the pairs:
  *   whole:  every pair is compared as an 8×8 picture, in all eight turns and
  *           mirrors. Most pairs are ruled out by a bound that costs a few steps.
  *   points: pictures that share described detail points are looked up in tables,
  *           which finds crops, borders and pasted-in pictures.
+ *   colours: the pictures with the most alike colours, so that check can be used alone.
+ * Every picture gets its own best ones from each look, wherever it is in the list. What
+ * that still leaves out is caught by friends(): two pictures that are both like a third
+ * are compared with each other as well.
  */
 
-const { MAX_POINTS, OFF_GREY, OFF_DESC, OFF_MIRROR } = require('./fingerprint');
+const { MAX_POINTS, OFF_GREY, OFF_DESC, OFF_MIRROR, OFF_COLOUR, COLOURS } = require('./fingerprint');
 const { popcount } = require('./similarity');
 
 const SIDE = 8, CELLS = SIDE * SIDE;
@@ -63,12 +67,13 @@ function prepareWhole(V, i, out) {
   out[at + CELLS + ORBITS] = Math.sqrt(Math.max(0, 1 - kept));
 }
 
-/** The pictures after i that look most like it as a whole: [[likeness, j], …], at most keep. */
+/** The pictures that look most like i as a whole: [[likeness, j], …], at most keep. */
 function wholeLookalikes(R, n, i, least, keep) {
   const a = i * REC, found = [];
   const rest = R[a + CELLS + ORBITS];
   let floor = least;
-  for (let j = i + 1; j < n; j++) {
+  for (let j = 0; j < n; j++) {
+    if (j === i) continue;
     const b = j * REC;
     let bound = rest * R[b + CELLS + ORBITS];
     for (let k = CELLS; k < CELLS + ORBITS; k++) bound += R[a + k] * R[b + k];
@@ -81,6 +86,25 @@ function wholeLookalikes(R, n, i, least, keep) {
     }
     if (best < floor) continue;
     found.push([best, j]);
+    if (found.length >= keep * 4) { found.sort((p, q) => q[0] - p[0]); found.length = keep; floor = found[keep - 1][0]; }
+  }
+  found.sort((p, q) => q[0] - p[0]);
+  if (found.length > keep) found.length = keep;
+  return found;
+}
+
+/** The pictures with the colours most like those of i: [[likeness, j], …], at most keep. */
+function colourLookalikes(V, i, least, keep) {
+  const u8 = V.u8, a = i * V.bytes + OFF_COLOUR, found = [], used = [];
+  for (let k = 0; k < COLOURS; k++) if (u8[a + k]) used.push(k);          // most pictures have few colours
+  let floor = least * 255 * 255;
+  for (let j = 0; j < V.count; j++) {
+    if (j === i) continue;
+    const b = j * V.bytes + OFF_COLOUR;
+    let sum = 0;
+    for (const k of used) sum += u8[a + k] * u8[b + k];
+    if (sum < floor) continue;
+    found.push([sum, j]);
     if (found.length >= keep * 4) { found.sort((p, q) => q[0] - p[0]); found.length = keep; floor = found[keep - 1][0]; }
   }
   found.sort((p, q) => q[0] - p[0]);
@@ -122,7 +146,7 @@ function buildTable(V, t, starts, items) {
 }
 
 /**
- * Pictures after i that share the most telling details with it: [[weight, j], …].
+ * The pictures that share the most telling details with i: [[weight, j], …].
  * A detail that many pictures have (text, a repeated pattern) weighs less than a rare one.
  * votes, last, weight: scratch, length n, all zero.
  */
@@ -141,7 +165,7 @@ function pointLookalikes(V, tables, i, least, keep, { votes, last, weight }) {
         if (to - from > CROWDED) continue;
         for (let z = from; z < to; z++) {
           const item = items[z], j = Math.floor(item / MAX_POINTS);
-          if (j <= i || last[j] === mark) continue;
+          if (j === i || last[j] === mark) continue;
           // Sharing a key is only a hint: compare the whole description
           const b = j * words + desc + (item % MAX_POINTS) * 8;
           let bits = popcount(u32[a] ^ u32[b]) + popcount(u32[a + 1] ^ u32[b + 1]) + popcount(u32[a + 2] ^ u32[b + 2]) + popcount(u32[a + 3] ^ u32[b + 3]);
@@ -166,4 +190,30 @@ function pointLookalikes(V, tables, i, least, keep, { votes, last, weight }) {
   return found;
 }
 
-module.exports = { prepareWhole, wholeLookalikes, buildTable, pointLookalikes, REC, TABLES, KEYS, MAX_POINTS };
+const TOGETHER = 1000;       // up to this many pictures, all of them are compared with each other
+const HUBS = 100;            // in a larger set, each one is compared with the best connected ones
+
+/**
+ * Pairs that no look came up with, though the two hang together through others that are alike.
+ * links: [[a, b], …] of alike pictures; seen(a, b): already compared. Returns [[a, b], …], a < b.
+ */
+function friends(links, seen) {
+  const root = new Map(), degree = new Map();
+  const find = i => { while (root.get(i) !== i) { root.set(i, root.get(root.get(i))); i = root.get(i); } return i; };
+  for (const pair of links) for (const i of pair) { if (!root.has(i)) root.set(i, i); degree.set(i, (degree.get(i) || 0) + 1); }
+  for (const [a, b] of links) { const p = find(a), q = find(b); if (p !== q) root.set(Math.max(p, q), Math.min(p, q)); }
+  const sets = new Map();
+  for (const i of [...root.keys()].sort((x, y) => x - y)) { const r = find(i); if (!sets.has(r)) sets.set(r, []); sets.get(r).push(i); }
+  const missing = [];
+  for (const set of sets.values()) {
+    const hubs = set.length <= TOGETHER ? set : [...set].sort((x, y) => degree.get(y) - degree.get(x) || x - y).slice(0, HUBS);
+    const isHub = new Set(hubs);
+    for (const h of hubs) for (const i of set) {
+      if (i === h || (isHub.has(i) && i < h) || seen(Math.min(h, i), Math.max(h, i))) continue;
+      missing.push([Math.min(h, i), Math.max(h, i)]);
+    }
+  }
+  return missing;
+}
+
+module.exports = { friends, prepareWhole, wholeLookalikes, colourLookalikes, buildTable, pointLookalikes, REC, TABLES, KEYS, MAX_POINTS };

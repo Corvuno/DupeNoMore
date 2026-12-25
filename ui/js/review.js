@@ -779,7 +779,7 @@ const Page_review = (() => {
     const si = g.source_info || {};
     return [
       { path:g.source, isSource:true, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
-      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, distances:m.distances }))
+      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, differs:m.differs, distances:m.distances }))
     ];
   }
 
@@ -928,6 +928,16 @@ const Page_review = (() => {
     applyCardVisibility();
   }
 
+  /** Bring the group kept around this file on screen, on whatever page it is. */
+  function showGroup(source) {
+    const visible = getVisible(), k = visible.findIndex(g => g.source === source);
+    if (k < 0) { toast('That group is hidden by the filters.', 'info', 4000); return; }
+    const page = Math.floor(k / PAGE_SIZE);
+    if (page !== _page) { _page = page; renderPage(); }
+    const at = document.querySelectorAll('#review-groups .review-group')[k - page * PAGE_SIZE];
+    at?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
   // Per-card match% visibility: hide individual cards below threshold
   function applyCardVisibility() {
     if (_simMin <= 0 && _simMax >= 100) return; // no per-card filter
@@ -995,11 +1005,23 @@ const Page_review = (() => {
       '</div>' +
     '</div>';
 
+    // A picture outside this group that is like one in it: said here, never settled silently
+    const also = group.alsoLike || [], nameOf = p => p.split(/[\\/]/).pop();
+    const alsoHtml = also.length ? '<div class="also-like"><span>' +
+        (also.length === 1 ? '1 picture outside this group is like one in it, but not like all of them:' : also.length + ' pictures outside this group are like one in it, but not like all of them:') + '</span>' +
+      also.slice(0, 12).map((a, k) => '<button class="also-like-file" data-also="' + k + '" title="' + escH(a.path + '\nis like ' + nameOf(a.like) + (a.group ? '\nClick to see the group it is in' : '\nIt is in no other group')) + '">' +
+        '<img loading="lazy" src="/api/thumbnail?path=' + encodeURIComponent(a.path) + '" alt="">' + escH(nameOf(a.path)) + '</button>').join('') +
+      (also.length > 12 ? '<span>and ' + (also.length - 12) + ' more</span>' : '') + '</div>' : '';
+
     const cardsHtml = '<div class="review-cards-row">' +
       files.map(f => buildCardHTML(f, group)).join('') +
       '</div>';
 
-    div.innerHTML = headerHtml + cardsHtml;
+    div.innerHTML = headerHtml + cardsHtml + alsoHtml;
+    div.querySelectorAll('.also-like-file').forEach(b => b.addEventListener('click', () => {
+      const to = also[Number(b.dataset.also)].group;
+      if (to) showGroup(to); else toast('It is in no other group. A looser level may bring it in.', 'info', 4000);
+    }));
 
     div.querySelectorAll('.rev-card').forEach(card => {
       const path = card.dataset.path;
@@ -1222,7 +1244,7 @@ const Page_review = (() => {
   function matchDetail(file) {
     if (file.md5_match) return 'The same file, byte for byte';
     const pct = matchPct(file);
-    return pct === null ? '' : pct + '% like the files it was grouped with';
+    return pct === null ? '' : pct + '% like the first file of the group' + (file.differs ? ' (' + file.differs + ')' : '');
   }
 
   function bloatCheck(file, group, threshold) {

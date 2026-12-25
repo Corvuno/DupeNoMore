@@ -3,6 +3,7 @@
 const path = require('path');
 const fs   = require('fs');
 const os   = require('os');
+const { pair } = require('../helpers/pairs');
 
 let dir, results, actions, cache;
 beforeEach(() => {
@@ -24,7 +25,7 @@ function scan() {
   });
   const [a, b, c, d, e] = files.map(f => f.path);
   const saved = path.join(dir, 'duplicates_1.json');
-  fs.writeFileSync(saved, JSON.stringify({ version: '2.0.0', ...results.packResult(files, [[a, b, 1], [a, c, 0.93], [d, e, 0.7]]) }));
+  fs.writeFileSync(saved, JSON.stringify({ version: '2.0.0', ...results.packResult(files, { same: [[a, b]], pairs: [pair(a, c, 0.93), pair(d, e, 0.7)] }) }));
   return { saved, a, b, c, d, e };
 }
 const there = p => fs.existsSync(p);
@@ -69,6 +70,17 @@ test('what clean-up took away does not come back in the result', async () => {
   expect(groups.map(g => [g.source, ...g.matches.map(m => m.path)].sort())).toEqual([[b, c]]);
   await run(saved, { level: 0.9, groups: [b], selections: { [b]: 'keep', [c]: 'remove' } });
   expect(there(c)).toBe(false);
+});
+
+test('a copy that only looks refuses every change to files', async () => {
+  const { saved, a, b } = scan();
+  process.env.DNM_LOOK_ONLY = '1';
+  jest.resetModules();
+  const only = require('../../src/core/actions');
+  delete process.env.DNM_LOOK_ONLY;
+  await expect(only.executeActions(saved, { actions: { certain: 'recycle_removed' }, level: 1, selections: { [a]: 'keep', [b]: 'remove' } })).rejects.toThrow('only looks');
+  for (const change of [() => only.recycleFile(a), () => only.deleteFile(a), () => only.moveFile(a, dir), () => only.emptyTrash()]) expect(change).toThrow('only looks');
+  expect([a, b].map(there)).toEqual([true, true]);
 });
 
 test('without marks only byte-for-byte copies are removed', async () => {

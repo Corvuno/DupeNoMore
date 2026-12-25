@@ -23,16 +23,19 @@ function getResultFiles(scansDir) {
 }
 
 // ── What a scan saves ────────────────────────────────────────────────────────
-// Not groups, but the files that look like another one and how much (the joins),
-// so the groups can be made for any strictness later. See ui/js/grouping.js.
-function packResult(files, joins, level = Grouping.DEFAULT) {
-  const used = new Set(joins.flatMap(([a, b]) => [a, b]));
+// Not groups, but the files that look like another one and what the checks found for each
+// pair, so the groups can be made for any strictness later. See ui/js/grouping.js.
+function packResult(files, { same, pairs }, level = Grouping.DEFAULT) {
+  // Pairs too unlike for the loosest level are not kept: there are many and they'd never show
+  const useful = pairs.filter(([, , ...found]) => Grouping.scoreOf([0, 0, ...found]) >= Grouping.FLOOR - Grouping.SLACK);
+  const used = new Set([...same, ...useful].flatMap(([a, b]) => [a, b]));
   const kept = files.filter(f => used.has(f.path));       // in folder order: the first of a group is the one to keep
   const at = new Map(kept.map((f, i) => [f.path, i]));
   const result = {
     level,
     files: kept.map(fileFacts),
-    tree: joins.map(([a, b, score]) => [at.get(a), at.get(b), Math.round(score * 1e4) / 1e4])
+    same: same.map(([a, b]) => [at.get(a), at.get(b)]),
+    pairs: useful.map(([a, b, ...found]) => [at.get(a), at.get(b), ...found])
   };
   result.groupCount = Grouping.countAt(result, level).groups;
   return result;
@@ -63,10 +66,11 @@ function loadResult(filePath, level) {
     result.groups = Grouping.groupsAt(result, result.level);
     result.groupCount = result.groups.length;
   }
+  result.groups = result.groups || [];       // a format this version can't regroup: it asks for a new scan
   return result;
 }
 
-// The groups follow from the files and joins, so they are not written next to them
+// The groups follow from the files and pairs, so they are not written next to them
 function saveResult(filePath, result) {
   const { groups, ...rest } = result;
   fs.writeFileSync(filePath, JSON.stringify(Grouping.canRegroup(result) ? rest : result));

@@ -1,0 +1,42 @@
+name: Matching proof
+
+# Hides known copies between 20,000+ public pictures and counts what the matching misses
+# and what it wrongly puts together. Large, so it only runs when asked: by hand, or when
+# the request file changes.
+on:
+  workflow_dispatch:
+  push:
+    paths: [tests/proof/REQUEST]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund && pip install -q pyarrow
+      - name: Pictures
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android
+          python3 tests/proof/fetch.py /tmp/set 19000 4000
+          node tests/proof/copies.js /tmp/set 1500
+          ls /tmp/set | wc -l
+      - name: The version before one matching method
+        run: |
+          mkdir -p old
+          for f in hasher comparator; do git show 9bceeb0:src/core/$f.js > old/$f.js; done
+      - name: Measure
+        run: |
+          node --max-old-space-size=12000 tests/proof/run.js /tmp/set /tmp/out "$PWD/old"
+          cat /tmp/out/table.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: proof, path: /tmp/out, retention-days: 14 }
+      - name: The doubtful pairs, as text
+        run: base64 -w 1000 /tmp/out/doubtful.jpg | sed 's/^/IMG /'

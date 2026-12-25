@@ -202,6 +202,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   WS.connect();
   try {
     const health = await API.get('/health');
+    el('look-only').classList.toggle('hidden', !health.lookOnly);
     if (health.version) el('app-version').textContent = `v${health.version.split('.').slice(0,2).join('.')}`;
   } catch {}
 

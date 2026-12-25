@@ -49,12 +49,14 @@ describe('the drawings as they are', () => {
     expect(mixed).toEqual([]);
   });
 
-  test('moving the slider looser only ever joins groups', () => {
-    let before = [];
-    for (let level = 1; level >= Grouping.FLOOR; level -= 0.05) {
-      const now = groupsAt(result, level);
-      for (const g of before) expect(now.some(h => g.every(p => h.includes(p)))).toBe(true);
-      before = now;
+  test('everyone in a group is like everyone else in it, at any level', () => {
+    const score = new Map(result.pairs.map(p => [p[0] + ' ' + p[1], Grouping.scoreOf(p)]));
+    for (const level of [0.95, 0.9, 0.75, 0.6]) {
+      const { groups } = Grouping.gather(result, level);
+      for (const g of groups) for (const i of g) for (const j of g) {
+        if (i >= j || result.files[i].md5 === result.files[j].md5) continue;
+        expect(score.get(i + ' ' + j) ?? score.get(j + ' ' + i) ?? 0).toBeGreaterThanOrEqual(level - Grouping.SLACK - 1e-9);
+      }
     }
   });
 });
@@ -108,11 +110,14 @@ describe('every kind of copy, with no setting for any of them', () => {
   }, 120000);
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+  // Thirteen edits of one picture don't all resemble each other, so an edit may stand outside
+  // the group. Then it has to be pointed out there: never missed without a word.
   test.each(Object.keys(EDITS))('%s', name => {
-    const groups = groupsAt(result, 0.85);
+    const groups = Grouping.groupsAt(result, 0.85);
     originals.forEach((_, k) => {
-      const g = groups.find(x => x.includes(path.join(dir, `${k}-original.jpg`))) || [];
-      expect(g.map(p => path.parse(p).name)).toContain(`${k}-${name}`);
+      const g = groups.find(x => [x.source, ...x.matches.map(m => m.path)].includes(path.join(dir, `${k}-original.jpg`)));
+      const shown = [g.source, ...g.matches.map(m => m.path), ...g.alsoLike.map(x => x.path)].map(p => path.parse(p).name);
+      expect(shown).toContain(`${k}-${name}`);
     });
   });
 });

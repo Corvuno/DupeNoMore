@@ -4,7 +4,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 ## Strong
 
-- Finds copies whatever was done to them (resized, turned, mirrored, cropped, recolored, bordered), in drawings, photos, iPhone photos and videos, and lets the user choose how alike while looking at the groups.
+- Finds the same picture saved differently and keeps unlike pictures apart, also in a large batch: measured by the matching proof (tests/proof), which hides copies among 23,000 public pictures. Not yet tried on the user's own batch.
 
 ## Weak
 
@@ -19,7 +19,9 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 ## Settled
 
-- Matching has no settings before a scan. One method finds every kind of copy; one slider on the Review page, from exact copies to same pose, regroups live. The user rejected fixing options one by one ("Make a solution that works for all situations"), so don't bring back profiles, thresholds, switches per kind of copy, or add-on checks.
+- The finding comes first and has to be trusted: a picture is in a group only when it resembles the whole group, and one that also fits elsewhere is shown there, never settled silently. A change to the matching is measured on the large proof before it lands, because small sets hide big wrong groups.
+
+- A scan saves what every check found. Choosing checks, their strictness and how many must agree happens on the results and is still to be built, after the finding is approved. So is a really good automatic choice of the best version.
 
 - Scan flow, so a running scan is easy to get back to: the top-bar pill shows a running scan, turns into "Review N groups" when it finishes until opened; reopening the app mid-scan lands on that scan; the Run page shows only the live scan (or the last finished one when idle), older scans live under Recent scans.
 

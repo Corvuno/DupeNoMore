@@ -97,7 +97,9 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Acceptance Criteria:**
 - There is nothing to set about matching before a scan
-- One slider on the Review page goes from exact copies to same pose
+- One slider on the Review page goes from identical files to loosely alike
+- Every file in a group resembles every other file in it, however large the scan
+- A file that is like one in another group, but not like all of them, is shown at that group, so I can decide
 - The groups change while I drag it, without a new scan
 - Marked stops explain in plain words what each place on the slider means
 - The place I leave it at is remembered per result
@@ -105,8 +107,9 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - Moving the slider never marks a file for removal that is not a byte-identical copy, and never leaves a group with everything marked for removal
 
 **Solution:**
-- Five stops: Exact copies, Same picture, Edited copies (where a new result opens), Variants, Same pose
-- A scan stores how alike files are as one tree; the slider cuts that tree
+- Four stops: Identical files, Sure (where a new result opens), Less sure, Slightly sure
+- Four checks compare each pair: overall look, fine details, matching spots, colors. The percentage is the strictest level at which three of them agree, never the best one alone
+- A scan stores what each check found per pair; the groups follow from that
 - Clean-up acts on the groups as they are on screen
 - Results from older versions have fixed groups; the page says so and asks for a new scan
 

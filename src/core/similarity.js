@@ -1,17 +1,19 @@
 'use strict';
 /**
- * Similarity — one number from 0 to 1 for how much two pictures are the same.
+ * Similarity — how two pictures compare, one answer per check.
  *
- * 1. Find the ways one picture may lay on top of the other: as a whole (turned
- *    and mirrored in all eight ways) and, from matching detail points, at any
- *    place, size and angle. That covers copies that are resized, turned,
- *    mirrored, cropped or put in a border without treating them as separate cases.
- * 2. Lay it on top and compare what overlaps, in light and dark (so colour and
- *    brightness changes hardly count).
- * 3. The best way of laying it on top gives the score.
+ * First the best way to lay one picture on top of the other is found: as a whole
+ * (turned and mirrored in all eight ways) and, from matching detail points, at any
+ * place, size and angle. What overlaps is then compared by separate checks:
+ *   look     light and dark areas, as a whole
+ *   detail   lines and edges: each spot against its surroundings
+ *   spots    the share of recognisable points that are found back in the same place
+ *   colours  which colours are in it and how much, wherever they are
+ * The checks are kept apart on purpose. Which of them must agree, and how strongly,
+ * is decided afterwards, on the finished result (ui/js/grouping.js).
  */
 
-const { GREY, OFF_GREY, OFF_POINTS, OFF_DESC, OFF_MIRROR } = require('./fingerprint');
+const { GREY, OFF_GREY, OFF_POINTS, OFF_DESC, OFF_MIRROR, OFF_COLOUR, COLOURS } = require('./fingerprint');
 
 const GRID = 32;             // overlap is compared on GRID × GRID spots
 const MIN_INLIERS = 9;       // detail points that must agree on one way of laying on top
@@ -91,7 +93,9 @@ function overlay(V, i, j, m) {
   const partI = inside / (N * N);
   const partJ = partI * Math.abs(m[0] * m[4] - m[1] * m[3]);   // same area, seen from j
   const cover = Math.min(1, Math.max(partI, partJ));
-  if (cover < 0.4) return 0;
+
+  // On a scrap of a picture almost anything can be made to fit
+  if (Math.min(partI, partJ) < 0.1) return 0;
   const half = 0.5 / N;
   minX -= half; maxX += half; minY -= half; maxY += half;
 
@@ -114,10 +118,83 @@ function overlay(V, i, j, m) {
   if (whole < 0.3) return 0;
   details(wa, ha); details(wb, hb);
   const fine = correlation(ha, hb, n);
-  return { whole, fine, cover };
+  return { look: whole, detail: Math.max(0, fine), partI, partJ: Math.min(1, partJ), cover };
 }
 
-const combine = o => o ? Math.max(0, (o.whole + o.fine) / 2) * (0.6 + 0.4 * Math.min(1, o.cover / 0.9)) : 0;
+// Only to choose between ways of laying one on top of the other
+const fit = o => o ? (o.look + o.detail) / 2 * (0.6 + 0.4 * Math.min(1, o.cover / 0.9)) : 0;
+
+const NEAR = 6;              // a point is "in the same place" within this many frame pixels
+const FEW_SPOTS = 12;        // with fewer points in the overlap this check can't tell
+
+/** Share of the points in the overlap that the other picture has in the same place, or null. */
+function sharedSpots(V, i, j, m) {
+  const { u16, u32 } = V;
+  const base = k => k * V.bytes, W = k => u16[base(k) / 2 + 2], H = k => u16[base(k) / 2 + 3];
+  const Wi = W(i), Hi = H(i), Wj = W(j), Hj = H(j);
+  const mirrored = m[0] * m[4] - m[1] * m[3] < 0;
+  const di = (base(i) + OFF_DESC) / 4, dj = (base(j) + (mirrored ? OFF_MIRROR : OFF_DESC)) / 4;
+  const pi = (base(i) + OFF_POINTS) / 2, pj = (base(j) + OFF_POINTS) / 2, ni = V.points(i), nj = V.points(j);
+  // From frame pixels of i to frame pixels of j
+  const a = m[0] * Wj / Wi, b = m[1] * Wj / Hi, c = m[2] * Wj, d = m[3] * Hj / Wi, e = m[4] * Hj / Hi, f = m[5] * Hj;
+  const size = Math.sqrt(Math.abs(a * e - b * d)), near = NEAR * Math.max(1, size), rim = 17;
+  // How many points of i are found back in j, when i is laid on it shifted by sx, sy
+  const taken = new Uint8Array(nj);
+  let inI = 0;
+  const foundAt = (sx, sy) => {
+    let found = 0;
+    inI = 0;
+    taken.fill(0);                             // every point of j is found back at most once
+    for (let p = 0; p < ni; p++) {
+      const x = u16[pi + p * 2] / 64, y = u16[pi + p * 2 + 1] / 64;
+      const u = a * x + b * y + c, v = d * x + e * y + f;
+      // Close to the edge no points are looked for, so none can be missing there
+      if (u < rim || v < rim || u > Wj - rim || v > Hj - rim) continue;
+      inI++;
+      for (let q = 0; q < nj; q++) {
+        if (taken[q]) continue;
+        const dx = u16[pj + q * 2] / 64 - u - sx, dy = u16[pj + q * 2 + 1] / 64 - v - sy;
+        if (dx * dx + dy * dy > near * near) continue;
+        let bits = 0;
+        for (let k = 0; k < 8; k++) bits += popcount(u32[di + p * 8 + k] ^ u32[dj + q * 8 + k]);
+        if (bits <= MAX_BITS) { taken[q] = 1; found++; break; }
+      }
+    }
+    return found;
+  };
+  // In grass or a tiled pattern points fit anywhere. What is still found with the pictures
+  // shifted is luck, so it doesn't count.
+  const away = 2.5 * near;
+  const luck = (foundAt(away, 0) + foundAt(-away, 0) + foundAt(0, away) + foundAt(0, -away)) / 4;
+  const found = foundAt(0, 0);
+  let inJ = 0;
+  const det = a * e - b * d;
+  for (let q = 0; q < nj; q++) {
+    const u = u16[pj + q * 2] / 64 - c, v = u16[pj + q * 2 + 1] / 64 - f;
+    const x = (e * u - b * v) / det, y = (a * v - d * u) / det;
+    if (x >= rim && y >= rim && x <= Wi - rim && y <= Hi - rim) inJ++;
+  }
+  // The picture with the fewest points there sets the measure: a smaller one simply shows fewer
+  const n = Math.min(inI, inJ);
+  return n < FEW_SPOTS ? null : Math.min(1, Math.max(0, (found - luck) / (n - luck || 1)));
+}
+
+/** Same colours in the same amounts, 0..1, whatever way the pictures lie. */
+function sameColours(V, i, j) {
+  const a = i * V.bytes + OFF_COLOUR, b = j * V.bytes + OFF_COLOUR;
+  let sum = 0;
+  for (let k = 0; k < COLOURS; k++) sum += V.u8[a + k] * V.u8[b + k];
+  return Math.min(1, sum / (255 * 255));
+}
+
+/** How j lies on i: turned by how many degrees, and mirrored or not. */
+function lies(V, i, j, m) {
+  const f = k => k * V.bytes / 2, Wi = V.u16[f(i) + 2], Hi = V.u16[f(i) + 3], Wj = V.u16[f(j) + 2], Hj = V.u16[f(j) + 3];
+  const mirrored = m[0] * m[4] - m[1] * m[3] < 0, flip = mirrored ? -1 : 1;
+  let turn = Math.round(Math.atan2(flip * m[3] * Hj / Wi, flip * m[0] * Wj / Wi) * 180 / Math.PI);
+  if (turn < 0) turn += 360;
+  return { mirrored, turn: turn < 4 || turn > 356 ? 0 : turn };
+}
 
 const WHOLE = [
   [1, 0, 0, 0, 1, 0], [-1, 0, 1, 0, 1, 0], [1, 0, 0, 0, -1, 1], [-1, 0, 1, 0, -1, 1],
@@ -215,55 +292,68 @@ function leastSquares(ax, ay, bx, by, m, tol) {
 }
 
 /**
- * How much views i and j are the same picture, 0..1. alike: they only look alike as a
+ * Compare views i and j: { look, detail, spots, colours, partI, partJ, turn, mirrored, fit }.
+ * The first four are 0..1; spots is null when there are too few points to tell. partI and
+ * partJ say how much of each picture is in the overlap. alike: they only look alike as a
  * whole and share no details, so searching for a way to fit them is only worth it when
  * laying them straight on top of each other already shows something.
  */
-function similarity(V, i, j, trace, alike) {
-  let best = 0, how = null;
-  const consider = (m, tag) => {
-    const o = overlay(V, i, j, m), s = combine(o);
-    if (s > best) { best = s; how = { tag, ...o }; }
+function compare(V, i, j, alike) {
+  let best = 0, how = null, way = null;
+  const consider = m => {
+    const o = overlay(V, i, j, m), s = fit(o);
+    // The plain way comes first: a symmetrical picture is not called mirrored or turned
+    if (s > best + (way ? 0.005 : 0)) { best = s; how = o; way = m; }
   };
-  WHOLE.forEach((m, k) => consider(m, 'whole' + k));
+  WHOLE.forEach(consider);
   if (best < 0.97 && !(alike && best < 0.35)) {
     for (const mirror of [false, true]) {
       const a = align(V, i, j, mirror);
-      if (a) consider(a.m, (mirror ? 'mirror' : 'points') + a.count);
+      if (a) consider(a.m);
     }
   }
-  if (trace) trace.how = how;
-  return best;
+  const colours = sameColours(V, i, j);
+  if (!how) return { look: 0, detail: 0, spots: 0, colours, partI: 0, partJ: 0, turn: 0, mirrored: false, fit: 0 };
+  return { look: how.look, detail: how.detail, spots: sharedSpots(V, i, j, way), colours,
+    partI: how.partI, partJ: how.partJ, ...lies(V, i, j, way), fit: best };
 }
 
 /**
- * How much videos a and b are the same. Each is a row of `frames` views, taken
- * evenly over its length. A frame may match one a little earlier or later, so a
- * trimmed intro or a different encoder doesn't matter. Empty and black frames say nothing.
+ * Compare videos a and b. Each is a row of `frames` views, taken evenly over its length.
+ * A frame may match one a little earlier or later, so a trimmed intro or a different
+ * encoder doesn't matter. Empty and black frames say nothing. The answers are averages.
  */
-function videoSimilarity(V, a, b, frames) {
+function compareVideos(V, a, b, frames) {
   const known = new Map();
   const at = (i, j) => {
     const k = i * frames + j;
-    if (!known.has(k)) known.set(k, similarity(V, a * frames + i, b * frames + j));
+    if (!known.has(k)) known.set(k, compare(V, a * frames + i, b * frames + j));
     return known.get(k);
   };
+  const picks = [];
   const oneWay = (own, get) => {
     let sum = 0, n = 0;
     for (let i = 0; i < frames; i++) {
       if (!showsSomething(V, own * frames + i)) continue;
-      let best = 0;
+      let best = null;
       for (const d of [0, 1, -1, 2, -2]) {
         if (i + d < 0 || i + d >= frames) continue;
-        best = Math.max(best, get(i, i + d));
-        if (best > 0.9) break;
+        const c = get(i, i + d);
+        if (!best || c.fit > best.fit) best = c;
+        if (best.fit > 0.9) break;
       }
-      sum += best; n++;
+      picks.push(best); sum += best.fit; n++;
     }
     return n ? sum / n : 0;
   };
-  const first = oneWay(a, at);
-  return first < 0.3 ? first : (first + oneWay(b, (j, i) => at(i, j))) / 2;
+  if (oneWay(a, at) >= 0.3) oneWay(b, (j, i) => at(i, j));
+  const mean = name => {
+    const l = picks.map(p => p[name]).filter(v => v !== null);
+    return l.length ? l.reduce((x, y) => x + y, 0) / l.length : null;
+  };
+  const top = picks.reduce((p, q) => !p || q.fit > p.fit ? q : p, null);
+  return { look: mean('look') || 0, detail: mean('detail') || 0, spots: mean('spots'), colours: mean('colours') || 0,
+    partI: mean('partI') || 0, partJ: mean('partJ') || 0, turn: top?.turn || 0, mirrored: !!top?.mirrored, fit: mean('fit') || 0 };
 }
 
 function showsSomething(V, i) {
@@ -273,4 +363,4 @@ function showsSomething(V, i) {
   return n > 0 && sq / n - (sum / n) * (sum / n) > 16;
 }
 
-module.exports = { Views, similarity, videoSimilarity, align, popcount };
+module.exports = { Views, compare, compareVideos, sameColours, popcount };

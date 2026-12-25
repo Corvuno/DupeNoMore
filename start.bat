@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
+if not defined PORT set PORT=8888
 title DupeNoMore
 
 echo ============================================
@@ -79,10 +80,10 @@ if !ERRORLEVEL! EQU 0 (
 )
 
 :: ── Port check ────────────────────────────────────────────────────────────────
-netstat -ano 2>nul | find ":8888" | find "LISTENING" >nul 2>&1
+netstat -ano 2>nul | find ":%PORT%" | find "LISTENING" >nul 2>&1
 if !ERRORLEVEL! EQU 0 (
-    echo [!] Port 8888 already in use - opening existing instance...
-    start "" "http://localhost:8888"
+    echo [!] Port %PORT% already in use - opening existing instance...
+    start "" "http://localhost:%PORT%"
     exit /b 0
 )
 
@@ -97,7 +98,7 @@ set /a TRIES=0
 :wait_loop
 timeout /t 1 /nobreak >nul 2>&1
 set /a TRIES+=1
-powershell -NoProfile -Command "try { $null = Invoke-WebRequest 'http://localhost:8888/api/health' -UseBasicParsing -TimeoutSec 1; exit 0 } catch { exit 1 }" >nul 2>&1
+powershell -NoProfile -Command "try { $null = Invoke-WebRequest 'http://localhost:%PORT%/api/health' -UseBasicParsing -TimeoutSec 1; exit 0 } catch { exit 1 }" >nul 2>&1
 if !ERRORLEVEL! EQU 0 goto server_ready
 if !TRIES! LSS 30 goto wait_loop
 
@@ -109,14 +110,14 @@ pause
 exit /b 1
 
 :server_ready
-echo [OK] Server running at http://localhost:8888
+echo [OK] Server running at http://localhost:%PORT%
 echo.
 echo ============================================
-echo   DupeNoMore  ^|  http://localhost:8888
+echo   DupeNoMore  ^|  http://localhost:%PORT%
 echo   Close the SERVER window to stop the app.
 echo ============================================
 echo.
-start "" "http://localhost:8888"
+start "" "http://localhost:%PORT%"
 echo This launcher window can now be closed.
 echo.
 pause

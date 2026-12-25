@@ -2,21 +2,22 @@
 /**
  * Matcher — reads files and works out which ones are the same picture or video.
  *
- * There are no settings. read() takes a fingerprint of every file, compare() finds
- * the pairs worth comparing, scores them and links them into one tree that holds
- * the groups for every strictness (see link.js). Pictures and videos go through
- * exactly the same steps; a video is simply a row of pictures.
+ * There are no settings. read() takes a fingerprint of every file, compare() finds the
+ * pairs worth comparing and runs every check on them. Nothing is decided here: which
+ * checks count, and how strict, is set on the finished result (ui/js/grouping.js).
+ * Pictures and videos go through the same steps; a video is simply a row of pictures.
  */
 const os = require('os');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const { VIEW_BYTES } = require('./fingerprint');
-const { TABLES, KEYS, REC, MAX_POINTS } = require('./candidates');
+const { TABLES, KEYS, REC, MAX_POINTS, friends } = require('./candidates');
+const { alikeEnough } = require('./pairs');
 const { findFfmpeg } = require('./ffmpeg');
-const { FLOOR } = require('../../ui/js/grouping');
+const { WIDTH } = require('../../ui/js/grouping');
 
 const VIDEO_FRAMES = 12;
-const LOOK = { whole: { least: 0.85, keep: 40 }, points: { least: 6, keep: 30 } };
+const LOOK = { whole: { least: 0.8, keep: 40 }, points: { least: 6, keep: 30 }, colours: { least: 0.9, keep: 15 } };
 
 class Pool {
   constructor(size, workerData) {
@@ -79,6 +80,22 @@ async function inSteps(count, step, width, gate, fn) {
   }));
 }
 
+/** Move records within buf so that record k becomes what was record from[k]. */
+function arrange(buf, bytes, from) {
+  const at = new Map(), holds = new Map();         // where a record is now, and what a place holds, once moved
+  const spare = new Uint8Array(bytes);
+  from.forEach((want, k) => {
+    const here = at.get(want) ?? want, now = holds.get(k) ?? k;
+    if (here !== k) {
+      spare.set(buf.subarray(k * bytes, (k + 1) * bytes));
+      buf.copyWithin(k * bytes, here * bytes, (here + 1) * bytes);
+      buf.set(spare, here * bytes);
+      at.set(now, here); holds.set(here, now);
+    }
+    at.delete(want); holds.delete(k);
+  });
+}
+
 class Matcher {
   /** gate: awaited between pieces of work; it waits while paused and throws when stopped. */
   constructor({ gate = async () => {}, cores = os.cpus().length } = {}) {
@@ -124,30 +141,34 @@ class Matcher {
     }
   }
 
-  /** Compare everything that was read. Resolves to joins [[pathA, pathB, score], …], highest first. */
+  /**
+   * Compare everything that was read.
+   * Resolves to { same: [[path, path], …] (byte for byte), pairs: [[path, path, …numbers], …] }.
+   */
   async compare(progress) {
-    const joins = [];
+    const same = [], pairs = [];
     const total = this.store.reduce((n, s) => n + s.list.length, 0);
     let before = 0;
     for (const s of this.store) {
-      const bytes = s.frames * VIEW_BYTES, first = new Map(), items = [];
-      const all = new Uint8Array(s.views);
+      const first = new Map(), from = [];
       s.list.forEach((f, i) => {
         const x = s.facts[i];
         if (!x || x.error) return;
-        if (first.has(x.md5)) { joins.push([first.get(x.md5), f.path, 1]); return; }
-        first.set(x.md5, f.path);
-        if (!x.views) return;
-        // Exact copies are compared once: move the fingerprints that stay to the front
-        if (items.length !== i) all.copyWithin(items.length * bytes, i * bytes, (i + 1) * bytes);
-        items.push(f.path);
+        if (first.has(x.md5)) { same.push([first.get(x.md5), f.path]); return; }
+        first.set(x.md5, f.path);                 // exact copies are compared once
+        if (x.views) from.push(i);
       });
-      const tree = await this._compareItems(s, items.length, share => progress?.(Math.round(before + share * s.list.length), total));
-      for (const [a, b, score] of tree) joins.push([items[a], items[b], score]);
+      // In an order that comes from what is in the files, so names and folders can't change the outcome
+      from.sort((i, j) => s.facts[i].md5 < s.facts[j].md5 ? -1 : 1);
+      const items = from.map(i => s.list[i].path);
+      arrange(new Uint8Array(s.views), s.frames * VIEW_BYTES, from);
+      for (const [a, b, ...rest] of await this._compareItems(s, items.length, share => progress?.(Math.round(before + share * s.list.length), total))) {
+        pairs.push([items[a], items[b], ...rest]);
+      }
       before += s.list.length;
       s.views = null;
     }
-    return joins.sort((p, q) => q[2] - p[2]);
+    return { same, pairs };
   }
 
   async _compareItems(s, size, progress) {
@@ -169,21 +190,22 @@ class Matcher {
       progress(0.3 * to / n);
     });
     detail.forEach(p => alike.delete(p));
-    const lists = [Float64Array.from(detail), Float64Array.from(alike)], all = detail.size + alike.size, edges = [];
-    let done = 0;
-    for (const list of lists)     await inSteps(list.length, s.frames > 1 ? 4 : 200, cores, gate, async (from, to) => {
-      for (const x of await pool.run('score', { pairs: list.slice(from, to), size, floor: FLOOR, alike: list === lists[1] })) edges.push(x);
+    const pairs = [];
+    let all = detail.size + alike.size, done = 0;
+    const run = (list, only) => inSteps(list.length, s.frames > 1 ? 4 : 200, cores, gate, async (from, to) => {
+      const rows = await pool.run('compare', { pairs: list.slice(from, to), size, alike: only });
+      for (let i = 0; i < rows.length; i += WIDTH) pairs.push([...rows.subarray(i, i + WIDTH)]);
       done += to - from;
-      progress(0.3 + 0.65 * done / all);
+      progress(0.3 + 0.7 * done / all);
     });
-    this.compared = (this.compared || 0) + all;
-    // Workers finish in any order; sort so the same files always give the same groups
-    const order = Array.from({ length: edges.length / 3 }, (_, i) => i * 3)
-      .sort((p, q) => edges[q] - edges[p] || edges[p + 1] - edges[q + 1] || edges[p + 2] - edges[q + 2]);
-    const sorted = new Float64Array(edges.length);
-    order.forEach((from, i) => { for (let k = 0; k < 3; k++) sorted[i * 3 + k] = edges[from + k]; });
-    // Only byte-for-byte copies may score a full 1
-    return (await pool.run('link', { size, edges: sorted, floor: FLOOR })).map(([a, b, x]) => [a, b, Math.min(x, 0.999)]);
+    await run(Float64Array.from(detail), false);
+    await run(Float64Array.from(alike), true);
+    const more = friends(pairs.filter(alikeEnough), (a, b) => detail.has(a * size + b) || alike.has(a * size + b));
+    all += more.length;
+    await run(Float64Array.from(more, ([a, b]) => a * size + b), false);
+    this.compared = (this.compared || 0) + detail.size + alike.size + more.length;
+    // Workers finish in any order; sort so the same files always give the same result
+    return pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
   }
 }
 
