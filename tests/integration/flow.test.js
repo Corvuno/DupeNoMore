@@ -77,7 +77,7 @@ describe('1. Server health', () => {
     expect(res.body.version).toBeTruthy();
   });
 
-  test.each(['/api/health','/api/config','/api/profiles','/api/scans','/api/results'])(
+  test.each(['/api/health','/api/config','/api/scans','/api/results'])(
     '%s returns JSON not HTML', async (route) => {
       const res = await api.get(route);
       expect(res.headers['content-type']).toMatch(/application\/json/);
@@ -91,7 +91,7 @@ describe('2. Config persistence', () => {
     const res = await api.get('/api/config');
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.folders)).toBe(true);
-    expect(res.body.scan.ensureMin).toBeGreaterThanOrEqual(1);
+    expect(res.body.scan.scanType).toBe('images');
   });
 
   test('POST saves folders, GET returns them', async () => {
@@ -122,25 +122,6 @@ describe('2. Config persistence', () => {
   });
 });
 
-// ── 3. Profiles ──────────────────────────────────────────────────────────────
-describe('3. Profiles', () => {
-  test('all built-ins present', async () => {
-    const res = await api.get('/api/profiles');
-    const ids = res.body.map(p => p.id);
-    ['exact_only','quick','strict','balanced','media_library','thorough','loose','aggressive','web_downloads','max_coverage'].forEach(id => {
-      expect(ids).toContain(id);
-    });
-  });
-
-  test('can save and retrieve custom profile', async () => {
-    const custom = [{ id: 'test_custom', name: 'Test', description: 'x',
-      scan: { algorithms: { dhash: true }, thresholds: { dhash: 4 }, ensureMin: 1, matchLogic: 'threshold' } }];
-    await api.post('/api/profiles').send(custom);
-    const res = await api.get('/api/profiles');
-    expect(res.body.some(p => p.id === 'test_custom')).toBe(true);
-    expect(res.body.some(p => p.id === 'exact_only')).toBe(true); // built-ins still present
-  });
-});
 
 // ── 4. Full scan ──────────────────────────────────────────────────────────────
 describe('4. Full scan: collect → hash → compare → save', () => {
@@ -159,9 +140,7 @@ describe('4. Full scan: collect → hash → compare → save', () => {
       { path: path.join(tmpDir,'folder_a'), active:true, recursive:false, index:0 },
       { path: path.join(tmpDir,'folder_b'), active:true, recursive:false, index:1 }
     ];
-    cfg.scan = { ...cfg.scan,
-      algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false },
-      ensureMin: 1 };
+    cfg.scan = { scanType: 'images' };
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
     await api.post('/api/config').send(cfg);
 
@@ -185,7 +164,7 @@ describe('4. Full scan: collect → hash → compare → save', () => {
     const msgs = res.body.log.map(l => l.message).join(' ');
     expect(msgs).toMatch(/Collecting/);
     expect(msgs).toMatch(/Collected/);
-    expect(msgs).toMatch(/Hashing/);
+    expect(msgs).toMatch(/Reading/);
     expect(msgs).toMatch(/Comparing/);
     expect(msgs).toMatch(/Results saved/);
   });
@@ -820,29 +799,6 @@ describe('20. Scan abort', () => {
   }, 15000);
 });
 
-// ── 21. ensureMin: 1 vs 2 produces different results ─────────────────────────
-describe('21. ensureMin affects group count', () => {
-  // Perceptual hashes only work on real images, so test via MD5-only scan
-  // with ensureMin — confirm setting is respected and logged
-  test('scan log contains ensureMin setting', async () => {
-    const emDir = path.join(tmpDir, 'ensuremin');
-    writeFile(path.join(emDir, 'a.jpg'), 'ensuremin test xxxxxxxxxx');
-    writeFile(path.join(emDir, 'b.jpg'), 'ensuremin test xxxxxxxxxx');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [{ path:emDir, active:true, recursive:false, index:0 }];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan.ensureMin = 1;
-    await api.post('/api/config').send(cfg);
-
-    const startRes = await api.post('/api/scans/start').send({});
-    const scan = await waitForScan(api, startRes.body.id, 30000);
-    const scanData = (await api.get('/api/scans/' + startRes.body.id)).body;
-
-    const msgs = scanData.log.map(l => l.message).join(' ');
-    expect(msgs).toContain('ensureMin=1');
-  }, 30000);
-});
 
 // ── 22. Hash cache persists across server restart ─────────────────────────────
 describe('22. Hash cache persistence', () => {

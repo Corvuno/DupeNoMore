@@ -302,14 +302,6 @@ label { font-size: 12px; font-weight: 500; color: var(--text-2); display: block;
 .chip.active { background: var(--accent-glow); border-color: var(--accent); color: var(--accent-2); }
 .chip:hover:not(.active) { border-color: var(--border-2); color: var(--text); }
 
-/* ─── Slider ──────────────────────────────────────────────────────────────── */
-.slider-row { display: flex; align-items: center; gap: 12px; }
-.slider-row input[type=range] {
-  flex: 1; accent-color: var(--accent);
-  cursor: pointer; height: 4px;
-}
-.slider-val { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); min-width: 32px; text-align: right; }
-
 /* ─── Scan phases ─────────────────────────────────────────────────────────── */
 .phase-track { display: flex; gap: 0; margin-bottom: 14px; }
 .phase-step {
@@ -489,15 +481,6 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-3); }
-
-/* ─── Wizard ──────────────────────────────────────────────────────────────── */
-.wizard-steps { display: flex; gap: 0; margin-bottom: 28px; }
-.wizard-step {
-  flex: 1; text-align: center; padding: 10px; font-size: 12px;
-  border-bottom: 3px solid var(--border); color: var(--text-3); font-weight: 500;
-}
-.wizard-step.active { color: var(--accent-2); border-color: var(--accent); }
-.wizard-step.done { color: var(--green); border-color: var(--green); }
 
 /* ─── Review page: large thumbnail cards ────────────────────────────────────── */
 .review-group {
@@ -729,6 +712,31 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
 .group-desel-label { font-size: 11px; font-weight: 600; color: var(--orange); }
 .review-group.group-deselected { border-style: dashed; }
 .review-group.group-deselected .review-cards-row { opacity: 0.4; }
+
+/* How alike: the slider that regroups a result */
+.alike-row { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(320px, 2.4fr) auto; gap: 8px 28px; align-items: center; padding: 12px 24px 10px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.alike-name { display: block; font-size: 14px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.alike-hint { display: block; font-size: 12px; color: var(--text-2); }
+.alike-count { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; min-width: 150px; }
+.alike-scale { position: relative; padding: 0 40px 24px; }
+#alike-slider { width: 100%; margin: 0; display: block; height: 20px; cursor: pointer; appearance: none; background: none; }
+#alike-slider::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--at, 0%), var(--border) var(--at, 0%)); }
+#alike-slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; border: none; background: var(--accent); }
+#alike-slider::-moz-range-track { height: 6px; border-radius: 3px; background: var(--border); }
+#alike-slider::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+#alike-slider::-moz-range-thumb { width: 18px; height: 18px; border: none; border-radius: 50%; background: var(--accent); }
+#alike-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+/* The thumb is 18px wide and stops half its width from each end, so the names do too */
+.alike-stops { position: absolute; left: 49px; right: 49px; top: 22px; height: 22px; }
+.alike-stop { position: absolute; transform: translateX(-50%); border: 0; background: none; padding: 3px 6px; font: inherit; font-size: 11px; color: var(--text-2); cursor: pointer; white-space: nowrap; border-radius: 4px; }
+.alike-stop::before { content: ''; position: absolute; left: 50%; top: -5px; width: 1px; height: 5px; background: var(--border-2); }
+.alike-stop:hover { color: var(--text); background: var(--bg-3); }
+.alike-stop.active { color: var(--accent-2); font-weight: 600; }
+.alike-off .alike-scale { visibility: hidden; }
+@media (max-width: 900px) {
+  .alike-row { grid-template-columns: 1fr auto; }
+  .alike-scale { grid-column: 1 / -1; grid-row: 2; }
+}
 
 /* Review find row: name search, size and type filters */
 .find-row { padding: 5px 24px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; background: var(--bg); }

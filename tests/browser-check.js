@@ -82,10 +82,10 @@ function assert(condition, msg) {
     assert(declPos < wirePos, 'deselectFilters (pos ' + declPos + ') should be before wireBar (pos ' + wirePos + ')');
   });
 
-  await test('Scan page has search depth control', async () => {
-    const r = await get('/js/scan.js');
-    assert(r.body.includes('search-depth'), 'search-depth input missing from scan.js');
-    assert(r.body.includes('searchDepth'), 'searchDepth config missing');
+  await test('Review page has the strictness slider', async () => {
+    const r = await get('/js/review.js');
+    assert(r.body.includes('alike-slider'), 'slider missing from review.js');
+    assert((await get('/js/grouping.js')).status === 200, 'grouping.js missing');
   });
 
   await test('Results API', async () => {

@@ -38,13 +38,13 @@ const Page_settings = (() => {
       <div class="settings-section">
         <div class="section-title" style="margin-top:0">Performance</div>
 
-        <label class="label">Hash cache</label>
+        <label class="label">Scan memory</label>
         <div class="text-muted text-sm" id="cache-stats">Loading…</div>
         <div style="display:flex;gap:8px;margin-top:8px">
           <button class="btn btn-ghost btn-sm" id="refresh-cache-stats">↺ Refresh stats</button>
           <button class="btn btn-danger btn-sm" id="clear-cache-btn">Clear cache</button>
         </div>
-        <div class="text-muted text-sm mt-2">Hash cache lets the app skip files it has already seen. Clearing forces a full recompute on next scan.</div>
+        <div class="text-muted text-sm mt-2">Lets the app skip files it has already read. After clearing, the next scan reads everything again.</div>
       </div>
 
       <hr class="divider">
@@ -53,7 +53,7 @@ const Page_settings = (() => {
       <div class="settings-section">
         <div class="section-title" style="margin-top:0">Integrations</div>
 
-        <label class="label">Video thumbnails (ffmpeg)</label>
+        <label class="label">Videos (ffmpeg)</label>
         <div class="text-sm" id="ffmpeg-status">Checking…</div>
 
         <label class="label mt-4">HuggingFace token <span class="tag">Optional</span></label>
@@ -121,7 +121,7 @@ const Page_settings = (() => {
   function loadCacheStats() {
     API.get('/cache/stats').then(s => {
       const el2 = document.getElementById('cache-stats');
-      if (el2 && s) el2.textContent = (s.count||0) + ' cached hashes · ' + (s.size_fmt||'');
+      if (el2 && s) el2.textContent = (s.count||0).toLocaleString('en-GB') + ' files remembered · ' + Math.round((s.bytes||0) / 1048576).toLocaleString('en-GB') + ' MB';
     }).catch(() => {
       const el2 = document.getElementById('cache-stats');
       if (el2) el2.textContent = 'Cache info unavailable';
@@ -167,7 +167,7 @@ const Page_settings = (() => {
     // Cache
     el('refresh-cache-stats')?.addEventListener('click', loadCacheStats);
     el('clear-cache-btn')?.addEventListener('click', async () => {
-      if (!await confirm('Clear cache', 'Clear the hash cache? The next scan will recompute all hashes from scratch.', 'Clear')) return;
+      if (!await confirm('Clear scan memory', 'Clear the scan memory? The next scan will read every file again.', 'Clear')) return;
       await API.clearCache().catch(e => toast(e.message, 'error'));
       loadCacheStats();
       toast('Cache cleared', 'success');
@@ -177,8 +177,8 @@ const Page_settings = (() => {
     API.get('/health').then(h => {
       const el2 = el('ffmpeg-status');
       if (el2) el2.innerHTML = h.ffmpegAvailable
-        ? '<span style="color:var(--green)">✓ ffmpeg found — video thumbnails enabled</span>'
-        : '<span style="color:var(--text-3)">✗ ffmpeg not found — install ffmpeg to enable video thumbnails</span>';
+        ? '<span style="color:var(--green)">✓ ffmpeg found. Videos are compared by what they show.</span>'
+        : '<span style="color:var(--text-3)">✗ ffmpeg not found. Without it, videos are only matched as exact copies and have no thumbnails.</span>';
     }).catch(() => {});
 
     // HF token

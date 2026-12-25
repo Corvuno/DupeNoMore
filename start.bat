@@ -44,7 +44,7 @@ if not exist "data"  mkdir data
 if not exist "scans" mkdir scans
 
 :: ── npm packages ──────────────────────────────────────────────────────────────
-if not exist "node_modules\express\package.json" (
+if not exist "node_modules\heic-decode\package.json" (
     echo [!] Installing packages ^(first run, ~30 seconds^)...
     call npm install --omit=dev
     if !ERRORLEVEL! NEQ 0 (

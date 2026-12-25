@@ -2,8 +2,7 @@
 const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
-const os      = require('os');
-const { exec, execSync } = require('child_process');
+const { exec } = require('child_process');
 const archiver = require('archiver');
 
 const configMgr  = require('../core/config');
@@ -27,10 +26,14 @@ function isPathAllowed(filePath) {
   });
 }
 const scanManager= require('../core/scanManager');
-const { getResultFiles, loadResult, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups } = require('../core/results');
+const { getResultFiles, loadResult, saveLevel, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups } = require('../core/results');
 const { executeActions, getUndoLog, undo, getTrashStats, emptyTrash } = require('../core/actions');
 const hashCache  = require('../core/hashCache');
 const ignoreList = require('../core/ignoreList');
+const Grouping   = require('../../ui/js/grouping');
+const { findFfmpeg, frameAt } = require('../core/ffmpeg');
+const { isVideoFile } = require('../core/fileTypes');
+const { withPicture } = require('../core/picture');
 
 const router = express.Router();
 
@@ -40,7 +43,7 @@ router.get('/version', (req, res) => {
   const fs2  = require('fs');
   const pkg  = JSON.parse(fs2.readFileSync(path.join(__dirname,'../../package.json'), 'utf8'));
   const coreFiles = [
-    'src/core/config.js','src/core/hasher.js','src/core/comparator.js',
+    'src/core/config.js','src/core/matcher.js','src/core/matchWorker.js',
     'src/core/collector.js','src/core/actions.js','src/core/scanManager.js'
   ];
   const missing = coreFiles.filter(f => !fs2.existsSync(path.join(__dirname,'../../',f)));
@@ -54,20 +57,7 @@ router.get('/version', (req, res) => {
 });
 
 router.get('/health', (req, res) => {
-  // Check ffmpeg availability
-  const { execSync } = require('child_process');
-  const candidates = [
-    'ffmpeg',
-    'C:\\ffmpeg\\bin\\ffmpeg.exe',
-    'C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe',
-    path.join(require('../core/config').APP_DIR, 'ffmpeg.exe'),
-    path.join(require('../core/config').APP_DIR, 'bin', 'ffmpeg.exe'),
-  ];
-  let ffmpegAvailable = false;
-  for (const candidate of candidates) {
-    try { execSync(`"${candidate}" -version`, { stdio: 'ignore', timeout: 2000 }); ffmpegAvailable = true; break; }
-    catch {}
-  }
+  const ffmpegAvailable = !!findFfmpeg();
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../package.json'), 'utf8'));
   res.json({ ok: true, version: pkg.version, ts: Date.now(), ffmpegAvailable });
 });
@@ -109,16 +99,6 @@ router.post('/config', (req, res) => {
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
-});
-
-// ─── Profiles ────────────────────────────────────────────────────────────────
-router.get('/profiles', (req, res) => {
-  res.json(configMgr.loadProfiles());
-});
-
-router.post('/profiles', (req, res) => {
-  try { configMgr.saveProfiles(req.body); res.json({ ok: true }); }
-  catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ─── Folder picker (PowerShell — no compilation required) ───────────────────
@@ -180,12 +160,6 @@ router.post('/scans/:id/abort',  (req, res) => { scanManager.abort(req.params.id
 router.delete('/scans/:id',      (req, res) => { scanManager.dismiss(req.params.id); res.json({ ok: true }); });
 
 // ─── Thumbnail ───────────────────────────────────────────────────────────────
-const VIDEO_EXTS = new Set(['mp4','mov','avi','mkv','wmv','flv','webm','m4v','mpg','mpeg','3gp','ts','mts','m2ts']);
-
-function isVideoPath(p) {
-  return VIDEO_EXTS.has(path.extname(p).toLowerCase().replace('.',''));
-}
-
 // Thumbnail cache in memory (path → jpeg buffer) — avoids re-extracting on every page load
 const _thumbCache = new Map();
 const MAX_THUMB_CACHE = 2000;
@@ -196,70 +170,26 @@ router.get('/thumbnail', async (req, res) => {
   if (!filePath) return res.status(400).end();
   if (!fs.existsSync(filePath)) return res.status(404).end();
 
-  // Serve from memory cache if available
-  if (_thumbCache.has(filePath)) {
+  // Zoomed-in and small pictures of one file are different pictures
+  const full = req.query.full === '1', key = (full ? 'full:' : '') + filePath;
+  if (_thumbCache.has(key)) {
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    return res.send(_thumbCache.get(filePath));
+    return res.send(_thumbCache.get(key));
   }
 
   try {
+    const ffmpeg = findFfmpeg();
     let buf;
-
-    if (isVideoPath(filePath)) {
-      // Find ffmpeg — check PATH and common Windows install locations
-      const { execSync } = require('child_process');
-      let ffmpegPath = null;
-      const candidates = [
-        'ffmpeg', // on PATH
-        'C:\\ffmpeg\\bin\\ffmpeg.exe',
-        'C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe',
-        'C:\\Program Files (x86)\\ffmpeg\\bin\\ffmpeg.exe',
-        path.join(require('../core/config').APP_DIR, 'ffmpeg.exe'), // bundled next to app
-        path.join(require('../core/config').APP_DIR, 'bin', 'ffmpeg.exe'),
-      ];
-      for (const candidate of candidates) {
-        try {
-          execSync(`"${candidate}" -version`, { stdio: 'ignore', timeout: 3000 });
-          ffmpegPath = candidate;
-          break;
-        } catch {}
-      }
-
-      if (!ffmpegPath) {
-        // No ffmpeg found — return placeholder signal
-        return res.status(204).end();
-      }
-
-      // Direct ffmpeg call — simpler and more reliable than fluent-ffmpeg
-      const tmpOut = path.join(os.tmpdir(), 'dnm_thumb_' + Date.now() + '.jpg');
-      try {
-        execSync(
-          '"' + ffmpegPath + '" -i "' + filePath.replace(/"/g, '') + '" -vframes 1 -an -vf "scale=300:-1" -y "' + tmpOut + '"',
-          { timeout: 15000, stdio: 'pipe' }
-        );
-        buf = fs.readFileSync(tmpOut);
-        try { fs.unlinkSync(tmpOut); } catch {}
-      } catch (ffErr) {
-        console.error('[thumbnail] ffmpeg failed for', path.basename(filePath), ':', (ffErr.stderr||ffErr.message||'').toString().slice(0, 200));
-        try { fs.unlinkSync(tmpOut); } catch {}
-        return res.status(204).end();
-      }
+    if (isVideoFile(path.extname(filePath))) {
+      const png = ffmpeg && await frameAt(ffmpeg, filePath, 0, full ? 1600 : 300);
+      if (!png) return res.status(204).end();
+      buf = await require('sharp')(png).jpeg({ quality: full ? 90 : 75 }).toBuffer();
     } else {
-      const sharp = require('sharp');
-      const full  = req.query.full === '1';
-      if (full) {
-        // Full resolution for zoom overlay — resize to max 1600px, higher quality
-        buf = await sharp(filePath)
-          .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
-          .jpeg({ quality: 90 })
-          .toBuffer();
-      } else {
-        buf = await sharp(filePath)
-          .resize(300, 300, { fit: 'cover' })
-          .jpeg({ quality: 75 })
-          .toBuffer();
-      }
+      const small = image => (full
+        ? image.rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 })
+        : image.rotate().resize(300, 300, { fit: 'cover' }).jpeg({ quality: 75 })).toBuffer();
+      buf = (await withPicture(filePath, null, small, ffmpeg)).result;
     }
 
     // Cache it
@@ -267,7 +197,7 @@ router.get('/thumbnail', async (req, res) => {
       const firstKey = _thumbCache.keys().next().value;
       _thumbCache.delete(firstKey);
     }
-    _thumbCache.set(filePath, buf);
+    _thumbCache.set(key, buf);
 
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -310,6 +240,14 @@ router.post('/results/:filename/filter', (req, res) => {
     const r = filterGroups(resultPath(req.params.filename, cfg), req.body.type, req.body.value);
     res.json(r);
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Where the strictness slider was left for this result
+router.post('/results/:filename/level', (req, res) => {
+  const cfg = configMgr.load();
+  if (typeof req.body?.level !== 'number') return res.status(400).json({ error: 'level required' });
+  try { res.json(saveLevel(resultPath(req.params.filename, cfg), req.body.level)); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 router.post('/results/:filename/overrides', (req, res) => {
@@ -435,11 +373,7 @@ router.delete('/trash', (req, res) => res.json(emptyTrash()));
 router.get('/cache/stats', (req, res) => res.json(hashCache.stats()));
 router.delete('/cache', async (req, res) => {
   try {
-    hashCache.close();
-    const dbPath = path.join(configMgr.getDataDir(), 'hash_cache.db');
-    try { if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath); } catch {}
-    // Reinitialize so cache works immediately without restart
-    await hashCache.ensureInit();
+    await hashCache.clear();
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -640,7 +574,7 @@ router.post('/state/import', express.raw({ type: '*/*', limit: '500mb' }), async
 router.post('/results/import', express.text({ type: 'application/json', limit: '100mb' }), (req, res) => {
   try {
     const data = JSON.parse(typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
-    if (!Array.isArray(data.groups)) return res.status(400).json({ error: 'Invalid result file: missing groups array' });
+    if (!Array.isArray(data.groups) && !Grouping.canRegroup(data)) return res.status(400).json({ error: 'Invalid result file: missing groups array' });
     const ts   = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const fn   = `imported_${ts}.json`;
     const dest = path.join(configMgr.getScansDir(configMgr.load()), fn);
@@ -663,8 +597,8 @@ router.post('/scans/incremental', async (req, res) => {
       configMgr.save(cfg);
     }
 
-    // Start scan with new_files_only=true so cached files are skipped
-    const id = await scanManager.start({ ...cfg, scan: { ...cfg.scan, new_files_only: true } });
+    // Files that were read before come from the cache, so only the new ones take time
+    const id = await scanManager.start(cfg);
     res.json({ ok: true, id, message: 'Incremental scan started — existing hashes will be reused' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

@@ -89,13 +89,6 @@ describe('Config API', () => {
 });
 
 // ── Profiles ──────────────────────────────────────────────────────────────────
-describe('Profiles API', () => {
-  test('GET /api/profiles returns array', async () => {
-    const res = await request(app).get('/api/profiles');
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
-  });
-});
 
 // ── Scans ─────────────────────────────────────────────────────────────────────
 describe('Scans API', () => {
@@ -239,7 +232,6 @@ describe('No route returns HTML unexpectedly', () => {
   const apiRoutes = [
     ['GET',  '/api/health'],
     ['GET',  '/api/config'],
-    ['GET',  '/api/profiles'],
     ['GET',  '/api/scans'],
     ['GET',  '/api/results'],
     ['GET',  '/api/cache/stats'],

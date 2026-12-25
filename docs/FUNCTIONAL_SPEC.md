@@ -89,101 +89,46 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 ## 2. CONFIGURING HOW THE SCAN WORKS
 
-### US-010: Choosing scan intensity with profiles
+### US-010: Choosing how alike is a duplicate, while looking at the groups
 
-**Story:** As a user, I want to choose how aggressively the application searches for duplicates, so that I can balance between "find everything" and "only show me obvious copies" — without understanding the technical details.
+**Story:** As a user, I want to decide how alike two files must be while I look at the groups, so that I never have to guess settings before a scan.
 
-**Why:** Different situations call for different approaches. A quick cleanup needs speed and certainty. A first-time deep clean needs thoroughness even if it means reviewing some false matches.
+**Why:** What counts as a duplicate differs per collection and per moment, and nobody can tell from a number in a form what a scan will find. Earlier versions had profiles, thresholds and algorithm switches to set before a scan; they were guesswork and are gone.
 
 **Acceptance Criteria:**
-- I can choose from a range of pre-built scan intensity levels
-- Each level has a plain-language description of what it finds, what it misses, how fast it is, and how many false positives to expect
-- Choosing a level automatically configures all technical settings
-- I can create, edit, save, and delete my own custom profiles
-- Built-in profiles cannot be deleted
+- There is nothing to set about matching before a scan
+- One slider on the Review page goes from exact copies to same pose
+- The groups change while I drag it, without a new scan
+- Marked stops explain in plain words what each place on the slider means
+- The place I leave it at is remembered per result
+- Files I marked keep their mark when the groups change
+- Moving the slider never marks a file for removal that is not a byte-identical copy, and never leaves a group with everything marked for removal
 
 **Solution:**
-- 10 built-in profiles ranging from "exact copies only" to "maximum coverage":
-
-| Intent | What it finds | What it misses | Speed | False positives |
-|--------|--------------|----------------|-------|-----------------|
-| Exact only | Byte-identical copies | Everything else | Fastest | Zero |
-| Quick | Obvious copies, light recompression | Resized/edited | Fast | Very few |
-| Strict | Near-exact (both algorithms must agree) | Weaker matches | Fast | Minimal |
-| Balanced *(recommended)* | Recompressed, lightly edited | Heavy edits | Moderate | Few |
-| Large media library | Moderate, both algos agree | Weaker single-algo | Moderate | Minimal |
-| Thorough *(first clean)* | Resized, recompressed, three algorithms | Heavy crops | Slower | Some |
-| Loose | Cropped, watermarked, color-adjusted | Very different | Slower | More |
-| Aggressive | Heavily modified, web re-downloads | Very different | Slow | Many |
-| Web downloads | Internet re-compression/resizing | Non-web differences | Moderate | Some |
-| Maximum coverage | Everything remotely similar | Nothing | Slowest | Most |
-
-- Profile management: Apply, Edit, Delete, New profile buttons
+- Five stops: Exact copies, Same picture, Edited copies (where a new result opens), Variants, Same pose
+- A scan stores how alike files are as one tree; the slider cuts that tree
+- Clean-up acts on the groups as they are on screen
+- Results from older versions have fixed groups; the page says so and asks for a new scan
 
 ---
 
-### US-011: Tuning comparison algorithms
+### US-013: Finding every kind of copy
 
-**Story:** As a user, I want to fine-tune how images are compared, so that I can optimize for my specific collection.
-
-**Why:** No single comparison method catches everything. Different algorithms detect different types of similarity. Adjusting their sensitivity and how they combine lets the user match their collection's characteristics.
+**Story:** As a user, I want a scan to find copies whatever was done to them, so that no kind of copy needs its own switch.
 
 **Acceptance Criteria:**
-- I can enable/disable each comparison algorithm independently
-- I can adjust the sensitivity for each algorithm (how different two images can be and still count as matching)
-- I can set how many algorithms must agree for a match (requiring more agreement means fewer false positives but also fewer true matches)
-- I can set how thoroughly the system searches for candidate pairs (deeper search finds more at the cost of speed)
-- I can reset all settings to defaults
-- I can save current settings as a named profile for reuse
+- One scan finds copies that were resized, re-saved, converted, recolored, turned, mirrored, cropped, stretched, or given a border or text, and pictures that are only drawn or shot alike
+- The same method works for drawings, photos and videos
+- iPhone photos (HEIC), BMP and camera RAW files are compared like any other picture
+- Files that could not be opened are counted and named after the scan; exact copies of them are still found
 
 **Solution:**
+- Every picture gets one fingerprint: a small grey version plus up to 128 described details. Shared details tell how one picture lies on top of another; what overlaps is compared and gives the score
+- A video is compared as twelve pictures spread over its length (needs ffmpeg)
 
-*Six comparison algorithms available — each detects different types of similarity:*
-- **dHash** — compares brightness gradients between neighboring pixels. Catches: recompression, resize, brightness changes.
-- **pHash** — analyzes the image's frequency structure (the broad shapes, not fine details). Catches: color changes, contrast, format conversion.
-- **aHash** — compares each pixel to the average brightness. Fast but less precise — more false positives than others.
-- **wHash** — uses wavelet analysis to capture detail at multiple scales. Catches: compression artifacts, subtle edits.
-- **mHash** — like aHash but more robust to outlier pixels (lens flare, dead pixels, bright spots).
-- **bHash** — divides image into blocks and compares block averages. Catches: partial matches. Option for fast or full mode.
-- Each algorithm has a threshold slider (higher = more lenient, finds more but with more false positives)
-
-*How algorithms combine:*
-- **Ensemble minimum** (1–6): how many algorithms must independently agree. 1 = any single match is enough (maximum recall). 2+ = multiple must agree (fewer false positives).
-- **Search depth** (1–5, labeled Fast → Maximum): how broadly the system searches for candidate pairs before doing full comparison.
-- **Match logic**: three modes for combining algorithm results — each checks independently (default), any match counts, or all enabled must match.
-- **Anchor requirement**: optionally require one specific algorithm to always match, regardless of what others say.
-
----
-
-### US-012: Choosing fingerprint resolution
-
-**Story:** As a user, I want to control the level of detail in image fingerprints, so that I can trade off between precision and speed.
-
-**Why:** Higher-resolution fingerprints capture more detail and can distinguish more subtle differences, but take longer to compute and compare. Most users should use the default.
-
-**Acceptance Criteria:**
-- I can choose between standard, high, and maximum fingerprint detail
-- The application warns me that changing this setting requires clearing previously cached fingerprints (because old and new fingerprints are incompatible)
-- Sensitivity thresholds need proportional adjustment when detail level changes
-
-**Solution:**
-- Three settings: 8 (standard, 64-bit — all thresholds calibrated for this), 16 (high, 256-bit), 32 (maximum, 1024-bit)
-- Warning message when changed: "Clear fingerprint cache before rescanning"
-
----
-
-### US-013: Detecting transformed copies
-
-**Story:** As a user, I want to find copies that have been rotated, flipped, or converted to black-and-white, so that these common transformations don't prevent detection.
-
-**Acceptance Criteria:**
-- I can enable detection of rotated copies
-- I can enable detection of horizontally flipped (mirrored) copies
-- I can enable detection of color-to-grayscale conversions
-- Each detection type can be toggled independently
-
-**Solution:**
-- Three toggles on the Scan page: rotation detection, mirror detection, color change detection
+**Known limits:**
+- Nearly plain pictures and soft gradients have too little detail to recognise after a strong crop
+- A short clip taken out of a much longer video is not found
 
 ---
 
@@ -303,23 +248,6 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 ---
 
-### US-025: Guided scan setup (wizard)
-
-**Story:** As a user who is new to the application, I want a guided step-by-step process to set up and run my first scan, so that I don't need to understand all the settings upfront.
-
-**Acceptance Criteria:**
-- A wizard walks me through: choosing folders, selecting a scan intensity, and starting the scan
-- Each step is clearly explained in plain language
-- I can go back to previous steps
-- I can cancel the wizard at any time
-
-**Solution:**
-- Multi-step wizard accessible from the Scan page
-- Step 1: add folders, Step 2: choose intensity (simplified), Step 3: review and start
-- Back/Next/Cancel/Start navigation
-
----
-
 ## 4. MANAGING RESULTS
 
 ### US-030: Viewing past scan results
@@ -385,19 +313,13 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 ---
 
-### US-034: Scan settings recorded in results
+### US-034: How alike, recorded in results
 
-**Story:** As a user, I want each result to record what scan settings produced it, so that I can compare results from different configurations and understand why certain matches were or weren't found.
+**Story:** As a user, I want each result to remember how alike I asked for, so that I find it back the way I left it.
 
 **Acceptance Criteria:**
-- Each result permanently records the scan configuration used to produce it
-- When reviewing a result, I can see the settings at a glance
-- The results list shows a compact settings indicator per entry
-
-**Solution:**
-- Scan configuration embedded in every result file
-- Compact settings line at the top of the Review page (e.g., "dhash:10 · phash:12 · ensemble=1 · depth=normal · threshold")
-- Same settings shown in the Results list per entry
+- Each result remembers its place on the slider
+- The Review page shows it in words and as a percentage, with the number of groups and files
 
 ---
 
@@ -449,14 +371,12 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - Each non-identical match shows a percentage score
 - Byte-identical files show a distinct "identical" indicator instead of a percentage
 - The group header shows the range of scores in the group (e.g., "78–94%")
-- I can see which comparison algorithm produced the score and its raw values (on hover or interaction)
 - The score remains visible regardless of what other actions I take on the card
 
 **Solution:**
 - Match % badge on each card, colored by strength: green (≥95%), amber (80–94%), grey (<80%)
 - "MD5✓" badge for byte-identical files
 - Range badge in group header
-- Tooltip showing per-algorithm breakdown on hover
 
 ---
 
@@ -866,7 +786,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Story:** As a user, I want to permanently remove groups that fall below, above, or within a specific similarity range, so that I can discard entire bands of matches I'm not interested in.
 
-**Why:** Groups at 78% similarity are often false positives from aggressive scan profiles. Rather than reviewing each one, I can permanently discard the entire band and focus on higher-confidence matches.
+**Why:** Groups at 78% similarity are often not real copies. Rather than reviewing each one, I can permanently discard the entire band and focus on higher-confidence matches.
 
 **Acceptance Criteria:**
 - I can permanently remove all groups below a percentage threshold
@@ -875,7 +795,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - Each operation shows how many groups were removed and how many remain
 
 **Solution:**
-- "- Below %" button: prompts for threshold, shows helpful context (e.g., 84% is a common algorithm boundary)
+- "- Below %" button: prompts for threshold
 - "- Above %" button: prompts for threshold
 - "- Range %" button: prompts for range (e.g., "80-90")
 

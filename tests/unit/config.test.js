@@ -12,13 +12,6 @@ describe('DEFAULT_CONFIG', () => {
     expect(realConfig.DEFAULT_CONFIG).toHaveProperty('filters');
     expect(realConfig.DEFAULT_CONFIG).toHaveProperty('settings');
   });
-  test('scan.ensureMin defaults to 2', () => {
-    expect(realConfig.DEFAULT_SCAN.ensureMin).toBe(2);
-  });
-  test('scan.algorithms has dhash and phash enabled', () => {
-    expect(realConfig.DEFAULT_SCAN.algorithms.dhash).toBe(true);
-    expect(realConfig.DEFAULT_SCAN.algorithms.phash).toBe(true);
-  });
   test('filters.minSizeKB defaults to 10', () => {
     expect(realConfig.DEFAULT_FILTERS.minSizeKB).toBe(10);
   });
@@ -75,38 +68,6 @@ describe('getScansDir', () => {
   });
 });
 
-describe('loadProfiles', () => {
-  test('always returns all built-in profiles', () => {
-    const profiles = realConfig.loadProfiles();
-    expect(Array.isArray(profiles)).toBe(true);
-    expect(profiles.length).toBeGreaterThanOrEqual(5);
-  });
-  test('includes balanced profile', () => {
-    expect(realConfig.loadProfiles().some(p => p.id === 'balanced')).toBe(true);
-  });
-  test('includes exact_only profile', () => {
-    expect(realConfig.loadProfiles().some(p => p.id === 'exact_only')).toBe(true);
-  });
-  test('each profile has required fields', () => {
-    for (const p of realConfig.loadProfiles()) {
-      expect(p).toHaveProperty('id');
-      expect(p).toHaveProperty('name');
-      expect(p).toHaveProperty('description');
-      expect(p).toHaveProperty('scan');
-      expect(p.scan).toHaveProperty('algorithms');
-      expect(p.scan).toHaveProperty('ensureMin');
-    }
-  });
-  test('profiles never require manual deletion to update', () => {
-    // Built-in profiles come from code, not from profiles.json
-    // So they're always current regardless of what's on disk
-    const profiles = realConfig.loadProfiles();
-    const builtinIds = ['exact_only','quick','strict','balanced','media_library','thorough','loose','aggressive','web_downloads','max_coverage'];
-    for (const id of builtinIds) {
-      expect(profiles.some(p => p.id === id)).toBe(true);
-    }
-  });
-});
 
 describe('split file independence', () => {
   let tmpDir;
@@ -118,7 +79,7 @@ describe('split file independence', () => {
     const scanFile    = path.join(tmpDir, 'scan.json');
 
     fs.writeFileSync(foldersFile, JSON.stringify([{ path: 'C:\\Test', active: true }]));
-    fs.writeFileSync(scanFile, JSON.stringify({ ensureMin: 2 }));
+    fs.writeFileSync(scanFile, JSON.stringify({ scanType: 'images' }));
 
     // Simulate update: delete scan.json only
     fs.unlinkSync(scanFile);
@@ -133,7 +94,7 @@ describe('split file independence', () => {
   test('each section is a valid standalone JSON file', () => {
     const sections = {
       'folders.json': [{ path: 'C:\\Test' }],
-      'scan.json':    { ensureMin: 2, algorithms: { dhash: true } },
+      'scan.json':    { scanType: 'images' },
       'filters.json': { minSizeKB: 10, maxSizeMB: 0 },
       'app.json':     { theme: 'dark', scansDir: null }
     };
@@ -146,7 +107,7 @@ describe('split file independence', () => {
 
   test('what to delete per use case', () => {
     // Document the contract: what each file contains
-    expect(realConfig.DEFAULT_SCAN).toHaveProperty('algorithms');   // scan.json
+    expect(realConfig.DEFAULT_SCAN).toHaveProperty('scanType');     // scan.json
     expect(realConfig.DEFAULT_FILTERS).toHaveProperty('minSizeKB'); // filters.json
     expect(realConfig.DEFAULT_APP).toHaveProperty('theme');         // app.json
     // folders.json is user data — NEVER needs to be deleted

@@ -6,7 +6,7 @@
  * US-047: State export/import
  *
  * Checkpoint file: data/checkpoints/{scanId}.json
- * Contains: config, collected files, hashed files so far, groups so far, phase
+ * Contains: config and the collected files. What was read of them is in the hash cache.
  */
 const fs   = require('fs');
 const path = require('path');
@@ -47,8 +47,6 @@ function listCheckpoints(dataDir) {
           phase:     data.phase,
           savedAt:   data.savedAt,
           fileCount: data.files?.length || 0,
-          hashedCount: data.hashedFiles?.length || 0,
-          groupCount:  data.groups?.length || 0,
           config:    data.config
         };
       } catch { return null; }

@@ -28,7 +28,7 @@ async function quickScan(api, folders, filters = {}, scan = {}) {
   const cfg = (await api.get('/api/config')).body;
   cfg.folders = folders;
   cfg.filters = { ...cfg.filters, minSizeKB: 0, extensions: ['jpg', 'png', 'txt'], ...filters };
-  cfg.scan    = { ...cfg.scan, algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false }, ensureMin:1, ...scan };
+  cfg.scan    = { scanType: 'images', ...scan };
   await api.post('/api/config').send(cfg);
   const r = await api.post('/api/scans/start').send({});
   const s = await waitForScan(api, r.body.id);
@@ -72,7 +72,7 @@ describe('Collector: min/max size filters', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
     cfg.filters = { ...cfg.filters, minSizeKB: 10, maxSizeMB: 0, extensions: ['jpg'] };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false } };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -90,7 +90,7 @@ describe('Collector: min/max size filters', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
     cfg.filters = { ...cfg.filters, minSizeKB: 0, maxSizeMB: 2, extensions: ['jpg'] };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false } };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -111,7 +111,7 @@ describe('Collector: recursive vs non-recursive', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:d, active:true, recursive:false, index:0 }]; // recursive=false
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false } };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -128,7 +128,7 @@ describe('Collector: recursive vs non-recursive', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:d, active:true, recursive:true, index:0 }]; // recursive=true
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false } };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -149,7 +149,7 @@ describe('Collector: extension filter', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'], includeVideos:false };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false } };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -169,7 +169,7 @@ describe('Collector: exclude patterns', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:d, active:true, recursive:true, index:0 }];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'], excludePatterns:['*skip_me*'] };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false } };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -180,7 +180,7 @@ describe('Collector: exclude patterns', () => {
 });
 
 // ── Comparator: folder priority ───────────────────────────────────────────────
-describe('Comparator: folder priority (index order)', () => {
+describe('Groups: folder priority (index order)', () => {
   test('folder with lower index (higher priority) is the source', async () => {
     const fa = path.join(tmpDir, 'prio_a');
     const fb = path.join(tmpDir, 'prio_b');
@@ -194,7 +194,7 @@ describe('Comparator: folder priority (index order)', () => {
       { path:fb, active:true, recursive:false, index:1 }
     ];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false }, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -219,7 +219,7 @@ describe('Comparator: folder priority (index order)', () => {
       { path:fa, active:true, recursive:false, index:1 }
     ];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false }, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -247,7 +247,7 @@ describe('Actions: reproduce folder structure', () => {
       { path:rb,                       active:true, recursive:false, index:1 }
     ];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, scanType:'images', algorithms: { dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false }, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -297,7 +297,7 @@ describe('Actions: dry run with different strategies', () => {
       { path:sb, active:true, recursive:false, index:1 }
     ];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, algorithms:{dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false}, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
     const r = await api.post('/api/scans/start').send({});
     await waitForScan(api, r.body.id);
@@ -351,7 +351,7 @@ describe('US-071: Deselect filters', () => {
       { path:db, active:true, recursive:false, index:1 }
     ];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, algorithms:{dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false}, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
     const r = await api.post('/api/scans/start').send({});
     await waitForScan(api, r.body.id);
@@ -444,34 +444,6 @@ describe('US-071: Deselect filters', () => {
   }, 30000);
 });
 
-// ── US-031: Search depth ─────────────────────────────────────────────────────
-describe('US-031: Search depth config', () => {
-  test('searchDepth setting saves and loads', async () => {
-    const cfg = (await api.get('/api/config')).body;
-    cfg.scan.searchDepth = 3;
-    await api.post('/api/config').send(cfg);
-    const get = (await api.get('/api/config')).body;
-    expect(get.scan.searchDepth).toBe(3);
-  });
-
-  test('scan log includes searchDepth when set', async () => {
-    const d = path.join(tmpDir, 'depth_test');
-    writeFile(path.join(d, 'a.jpg'), 'depth content xxx');
-    writeFile(path.join(d, 'b.jpg'), 'depth content xxx');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, searchDepth:2, algorithms:{dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false}, ensureMin:1 };
-    await api.post('/api/config').send(cfg);
-
-    const r = await api.post('/api/scans/start').send({});
-    const s = await waitForScan(api, r.body.id);
-    expect(s.status).toBe('done');
-    // Scan should complete without errors
-    expect(s.error).toBeFalsy();
-  }, 30000);
-});
 
 // ── US-054: Import result file ────────────────────────────────────────────────
 describe('US-054: Import result file', () => {
@@ -554,31 +526,6 @@ describe('US-049: Incremental scan', () => {
   });
 });
 
-// ── Scan: log contains settings ───────────────────────────────────────────────
-describe('Scan log: settings logged correctly', () => {
-  test('log shows algorithms and thresholds', async () => {
-    const d = path.join(tmpDir, 'logtest');
-    writeFile(path.join(d, 'a.jpg'), 'logtest xxx');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan,
-      algorithms:{dhash:true,phash:false,ahash:false,whash:false,mhash:false,bhash:false},
-      thresholds:{dhash:6,phash:12,ahash:10,whash:10,mhash:10,bhash:10},
-      ensureMin:2
-    };
-    await api.post('/api/config').send(cfg);
-
-    const r = await api.post('/api/scans/start').send({});
-    const s = await waitForScan(api, r.body.id);
-    const msgs = s.log.map(l => l.message).join('\n');
-
-    expect(msgs).toMatch(/dhash/);
-    expect(msgs).toMatch(/ensureMin=2/);
-    expect(msgs).toMatch(/dhash:6/);
-  }, 30000);
-});
 
 // ── Export: TXT format has content ───────────────────────────────────────────
 describe('Export: TXT format', () => {
@@ -610,7 +557,7 @@ describe('Filter: empty groups', () => {
       { path:fb, active:true, recursive:false, index:1 }
     ];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { ...cfg.scan, algorithms:{dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false}, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
     const r = await api.post('/api/scans/start').send({});
     await waitForScan(api, r.body.id);
@@ -627,30 +574,6 @@ describe('Filter: empty groups', () => {
 });
 
 // ── Profile: applying profile changes scan config ─────────────────────────────
-describe('Profiles: applying profile updates scan config', () => {
-  test('GET profile scan settings match expected values', async () => {
-    const profiles = (await api.get('/api/profiles')).body;
-    const strict = profiles.find(p => p.id === 'quick');
-    expect(strict).toBeTruthy();
-    expect(strict.scan.ensureMin).toBe(2);
-    expect(strict.scan.thresholds.dhash).toBeLessThan(8); // strict = lower threshold
-  });
-
-  test('quick profile has ensureMin=2', async () => {
-    const profiles = (await api.get('/api/profiles')).body;
-    const ml = profiles.find(p => p.id === 'quick');
-    expect(ml.scan.ensureMin).toBe(2);
-    expect(ml.scan.algorithms.dhash).toBe(true);
-    expect(ml.scan.algorithms.phash).toBe(true);
-  });
-
-  test('exact_only profile has all perceptual algos off', async () => {
-    const profiles = (await api.get('/api/profiles')).body;
-    const eo = profiles.find(p => p.id === 'exact_only');
-    expect(eo.scan.algorithms.dhash).toBe(false);
-    expect(eo.scan.algorithms.phash).toBe(false);
-  });
-});
 
 // ── US-073/074: File scan ─────────────────────────────────────────────────────
 describe('US-073/074: Non-image file scan', () => {

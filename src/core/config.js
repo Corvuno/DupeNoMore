@@ -6,8 +6,7 @@
  *   data/folders.json  — folder list + per-folder settings. NEVER deleted by updates.
  *   data/filters.json  — file filters (size, date, extension). User data.
  *   data/app.json      — app settings (theme, scansDir, HF token). User data.
- *   data/scan.json     — algorithm settings. Can be reset without losing folders.
- *   data/profiles.json — scan profiles. Auto-regenerated from code on every update.
+ *   data/scan.json     — what kind of scan to run. Can be reset without losing folders.
  *
  * The public API presents a single unified config object for compatibility.
  * POST /api/config saves the relevant fields to the correct files automatically.
@@ -24,7 +23,6 @@ const FILES = {
   filters:  path.join(DATA_DIR, 'filters.json'),
   app:      path.join(DATA_DIR, 'app.json'),
   scan:     path.join(DATA_DIR, 'scan.json'),
-  profiles: path.join(DATA_DIR, 'profiles.json'),
   // Legacy — read-only migration source
   legacy:   path.join(DATA_DIR, 'config.json'),
 };
@@ -44,17 +42,9 @@ const DEFAULT_FILTERS = {
   includeVideos:      false
 };
 
+// How pictures are matched has no settings: strictness is chosen on the Review page.
 const DEFAULT_SCAN = {
-  algorithms:  { dhash: true, phash: true, ahash: false, whash: false, mhash: false, bhash: false },
-  thresholds:  { dhash: 8, phash: 12, ahash: 10, whash: 10, mhash: 10, bhash: 10 },
-  ensureMin:   2,
-  bhashMode:   'fast',
-  compareSize: 16,
-  rotation:    false,
-  mirror:      false,
-  colorChange: false,
-  matchLogic:  'threshold',
-  anchorHash:  null
+  scanType: 'images'      // 'images' | 'files' | 'both'; fileScanOptions hold the options of a file scan
 };
 
 const DEFAULT_APP = {
@@ -132,16 +122,13 @@ function load() {
   const folders = readJSON(FILES.folders, DEFAULT_FOLDERS);
   const filters = mergeDeep(DEFAULT_FILTERS, readJSON(FILES.filters, {}));
   const app     = mergeDeep(DEFAULT_APP,     readJSON(FILES.app, {}));
-  let   scan    = mergeDeep(DEFAULT_SCAN,    readJSON(FILES.scan, {}));
+  // Older versions kept matching settings in this file; they mean nothing any more
+  const { scanType = DEFAULT_SCAN.scanType, fileScanOptions } = readJSON(FILES.scan, {});
+  const scan = fileScanOptions ? { scanType, fileScanOptions } : { scanType };
 
-  // Migrations for scan settings
   if (process.platform === 'win32' && app.scansDir && app.scansDir.startsWith('/')) {
     app.scansDir = null; // stale Linux path from dev environment
     writeJSON(FILES.app, app);
-  }
-  // ensureMin=1 caused giant groups — silently fix unless user explicitly chose it
-  if (scan.ensureMin === 1 && !readJSON(FILES.scan, {})._userChosen) {
-    scan.ensureMin = 2;
   }
 
   return {
@@ -158,11 +145,7 @@ function save(cfg) {
   // Each section goes to its own file — user's folders are always safe
   if (Array.isArray(cfg.folders))  writeJSON(FILES.folders, cfg.folders);
   if (cfg.filters && typeof cfg.filters === 'object') writeJSON(FILES.filters, cfg.filters);
-  if (cfg.scan    && typeof cfg.scan    === 'object') {
-    // Mark that ensureMin was explicitly set by user
-    const scanToSave = { ...cfg.scan, _userChosen: true };
-    writeJSON(FILES.scan, scanToSave);
-  }
+  if (cfg.scan    && typeof cfg.scan    === 'object') writeJSON(FILES.scan, cfg.scan);
   if (cfg.settings && typeof cfg.settings === 'object') {
     // Guard against stale Linux paths
     const appToSave = { ...cfg.settings };
@@ -175,89 +158,9 @@ function save(cfg) {
 
 // Partial save — update only specific sections without touching others
 function saveFolders(folders) { ensureDataDir(); writeJSON(FILES.folders, folders); }
-function saveScan(scan)       { ensureDataDir(); writeJSON(FILES.scan, { ...scan, _userChosen: true }); }
+function saveScan(scan)       { ensureDataDir(); writeJSON(FILES.scan, scan); }
 function saveFilters(filters) { ensureDataDir(); writeJSON(FILES.filters, filters); }
 function saveApp(app)         { ensureDataDir(); writeJSON(FILES.app, app); }
-
-// ── Profiles ──────────────────────────────────────────────────────────────────
-// Profiles are always regenerated from code — never user data, always up to date.
-const BUILTIN_PROFILES = [
-  {
-    id:   'exact_only',
-    name: 'Exact duplicates only (MD5)',
-    description: 'Only finds byte-for-byte identical files. Zero false positives. Fast.',
-    scan: { ...DEFAULT_SCAN, algorithms: { dhash:false, phash:false, ahash:false, whash:false, mhash:false, bhash:false }, ensureMin:1, searchDepth:1 }
-  },
-  {
-    id:   'quick',
-    name: 'Quick — obvious copies',
-    description: 'Fast. Finds exact + near-identical images. Very few false positives.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true}, thresholds:{dhash:6,phash:8,ahash:10,whash:10,mhash:10,bhash:10}, ensureMin:2, searchDepth:1 }
-  },
-  {
-    id:   'strict',
-    name: 'Strict — high confidence',
-    description: 'Both dhash+phash must agree. Only near-exact copies.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true}, thresholds:{dhash:4,phash:6,ahash:10,whash:10,mhash:10,bhash:10}, ensureMin:2, searchDepth:1 }
-  },
-  {
-    id:   'balanced',
-    name: 'Balanced — recommended',
-    description: 'Finds recompressed JPEGs, light edits. Any single algorithm match is enough.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true}, thresholds:{dhash:10,phash:12,ahash:10,whash:10,mhash:10,bhash:10}, ensureMin:1, searchDepth:2 }
-  },
-  {
-    id:   'media_library',
-    name: 'Large media library',
-    description: 'For large personal libraries with downloads from multiple sources. Both algos must agree.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true}, thresholds:{dhash:8,phash:10,ahash:10,whash:10,mhash:10,bhash:10}, ensureMin:2, searchDepth:2 }
-  },
-  {
-    id:   'thorough',
-    name: 'Thorough — deep clean',
-    description: 'Finds resized, recompressed, lightly edited. Three algorithms. Recommended for first-time cleaning.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true,ahash:true}, thresholds:{dhash:12,phash:14,ahash:12,whash:10,mhash:10,bhash:10}, ensureMin:1, searchDepth:3 }
-  },
-  {
-    id:   'loose',
-    name: 'Loose — similar images',
-    description: 'Also finds cropped, watermarked, color-adjusted versions. Any single match is enough.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true,ahash:true}, thresholds:{dhash:12,phash:16,ahash:12,whash:10,mhash:10,bhash:10}, ensureMin:1, searchDepth:3 }
-  },
-  {
-    id:   'aggressive',
-    name: 'Aggressive — maximum recall',
-    description: 'Finds heavily recompressed, cropped, watermarked, color-shifted versions. More false positives.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true,ahash:true}, thresholds:{dhash:14,phash:16,ahash:14,whash:10,mhash:10,bhash:10}, ensureMin:1, searchDepth:4 }
-  },
-  {
-    id:   'web_downloads',
-    name: 'Web downloads — scattered copies',
-    description: 'For images downloaded from the internet multiple times. Catches recompression and resizing.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true}, thresholds:{dhash:14,phash:16,ahash:10,whash:10,mhash:10,bhash:10}, ensureMin:1, searchDepth:3 }
-  },
-  {
-    id:   'max_coverage',
-    name: 'Maximum coverage',
-    description: 'All algorithms, highest thresholds, deepest search. Will find everything — at the cost of many false positives.',
-    scan: { ...DEFAULT_SCAN, algorithms:{dhash:true,phash:true,ahash:true}, thresholds:{dhash:16,phash:18,ahash:16,whash:10,mhash:10,bhash:10}, ensureMin:1, searchDepth:5 }
-  }
-];
-
-function loadProfiles() {
-  // Built-in profiles always come from code — always current.
-  // User-saved custom profiles are appended from profiles.json.
-  const custom = readJSON(FILES.profiles, []).filter(p =>
-    !BUILTIN_PROFILES.some(b => b.id === p.id) // don't duplicate builtins
-  );
-  return [...BUILTIN_PROFILES, ...custom];
-}
-
-function saveProfiles(profiles) {
-  // Only save non-builtin profiles (user custom ones)
-  const custom = profiles.filter(p => !BUILTIN_PROFILES.some(b => b.id === p.id));
-  writeJSON(FILES.profiles, custom);
-}
 
 function getDataDir()   { return DATA_DIR; }
 function getScansDir(cfg) {
@@ -268,7 +171,6 @@ function getScansDir(cfg) {
 
 module.exports = {
   load, save, saveFolders, saveScan, saveFilters, saveApp,
-  loadProfiles, saveProfiles,
   getDataDir, getScansDir,
   DEFAULT_CONFIG, DEFAULT_SCAN, DEFAULT_FILTERS, DEFAULT_APP,
   APP_DIR, DATA_DIR,

@@ -4,15 +4,14 @@ const path    = require('path');
 const fs      = require('fs');
 const { v4: uuidv4 } = require('uuid');
 const { collectFiles }   = require('./collector');
-const { computeHashes, expectedHashLength } = require('./hasher');
-const os                 = require('os');
-const { buildGroups }    = require('./comparator');
+const { isVideoFile }    = require('./fileTypes');
+const { Matcher }        = require('./matcher');
+const { packResult }     = require('./results');
 const hashCache          = require('./hashCache');
 const configMgr          = require('./config');
 const { saveCheckpoint, loadCheckpoint, deleteCheckpoint } = require('./checkpoint');
 
 const MAX_CONCURRENT_SCANS = 3;
-const CHECKPOINT_EVERY = 1000; // save checkpoint every N files hashed
 
 class ScanManager extends EventEmitter {
   constructor() {
@@ -78,6 +77,7 @@ class ScanManager extends EventEmitter {
     this._emit(state, 'started');
 
     this._runScan(state, resumeCheckpointId).catch(err => {
+      if (state.aborted) return;            // stopping makes the work in progress fail; that is no error
       state.status    = 'error';
       state.error     = err.message;
       state.finishedAt = Date.now();
@@ -108,6 +108,7 @@ class ScanManager extends EventEmitter {
     if (s) {
       s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now();
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
+      s.matcher?.close();
       this._emit(s, 'aborted');
     }
   }
@@ -126,7 +127,7 @@ class ScanManager extends EventEmitter {
     }
     if (scanType === 'both') {
       // Run image scan first, then file scan, merge results
-      await this._runImageScan(state, resumeCheckpointId);
+      await this._runImageScan(state, resumeCheckpointId, true);
       if (!state.aborted && state.status !== 'error') {
         const imageScanFile = state.resultFile;
         await this._runFileScan(state, imageScanFile);
@@ -136,269 +137,106 @@ class ScanManager extends EventEmitter {
     return this._runImageScan(state, resumeCheckpointId);
   }
 
-  async _runImageScan(state, resumeCheckpointId) {
+  // moreToCome: a file scan follows and will finish the scan
+  async _runImageScan(state, resumeCheckpointId, moreToCome = false) {
     const { config } = state;
     const dataDir  = configMgr.getDataDir();
     const scansDir = configMgr.getScansDir(config);
     if (!fs.existsSync(scansDir)) fs.mkdirSync(scansDir, { recursive: true });
-
     await hashCache.ensureInit();
+    hashCache.compact();
 
-    // Log settings for easy debugging
-    const sc = config.scan || {};
     const fi = config.filters || {};
-    const activeAlgos = Object.entries(sc.algorithms || {}).filter(([,v]) => v).map(([k]) => k).join(', ') || 'none';
     const folders = (config.folders || []).filter(f => f.active !== false);
-    this._log(state, `Settings: algorithms=[${activeAlgos}] ensureMin=${sc.ensureMin ?? 2} matchLogic=${sc.matchLogic || 'threshold'}`);
-    this._log(state, `Thresholds: ${Object.entries(sc.thresholds || {}).filter(([k]) => (sc.algorithms||{})[k]).map(([k,v]) => `${k}:${v}`).join(' ')}`);
-    this._log(state, `Filters: minSize=${fi.minSizeKB || 10}KB maxSize=${fi.maxSizeMB || 0}MB extensions=${(fi.extensions||[]).join(',') || 'all images'}`);
+    this._log(state, `Filters: minSize=${fi.minSizeKB || 0}KB maxSize=${fi.maxSizeMB || 0}MB extensions=${(fi.extensions||[]).join(',') || 'all images'}${fi.includeVideos ? ' + videos' : ''}`);
     this._log(state, `Folders: ${folders.map(f => f.path).join(' | ')}`);
 
-    // ── Check for resumable checkpoint ────────────────────────────────────────
-    let checkpoint = null;
-    if (resumeCheckpointId) {
-      checkpoint = loadCheckpoint(dataDir, resumeCheckpointId);
-      if (checkpoint) {
-        this._log(state, `Resuming from checkpoint: phase=${checkpoint.phase} files=${checkpoint.files?.length || 0} hashed=${checkpoint.hashedFiles?.length || 0}`);
-      }
-    }
-
     // ── Phase 1: Collect ──────────────────────────────────────────────────────
-    let files;
-    if (checkpoint?.phase !== 'collect' && checkpoint?.files?.length > 0) {
-      // Resume: skip collect, use saved file list
-      files = checkpoint.files;
-      this._log(state, `Resumed collect: ${files.length} files from checkpoint`);
+    // A checkpoint only holds the file list: every file read so far is in the cache
+    let files = resumeCheckpointId && loadCheckpoint(dataDir, resumeCheckpointId)?.files;
+    if (files?.length) {
+      this._log(state, `Resuming with ${files.length} files; what was already read is reused`);
     } else {
       this._setPhase(state, 'collect', 'Collecting files...');
       if (folders.length === 0) throw new Error('No active folders configured');
-
       files = await collectFiles(folders.map((f,i) => ({ ...f, index: i })), fi, msg => {
         this._log(state, `[collect] ${msg.message}`);
       });
       this._log(state, `Collected ${files.length} files`);
       if (state.aborted) return;
-
       if (files.length === 0) {
-        state.status = 'done'; state.finishedAt = Date.now(); state.groupCount = 0;
         this._log(state, 'No files found matching filters');
-        this._emit(state, 'done');
+        if (!moreToCome) { state.status = 'done'; state.finishedAt = Date.now(); this._emit(state, 'done'); }
         return;
       }
-
-      // Save checkpoint after collect
-      saveCheckpoint(dataDir, state.id, { phase: 'hash', files, hashedFiles: [], groups: [], config, savedAt: new Date().toISOString() });
+      saveCheckpoint(dataDir, state.id, { phase: 'hash', files, config, savedAt: new Date().toISOString() });
     }
+    files.forEach(f => { f.video = isVideoFile(path.extname(f.path)); });
 
-    // ── Phase 2: Hash ─────────────────────────────────────────────────────────
-    // Build list of what we're computing
-    const activeAlgoList = Object.entries(sc.algorithms||{}).filter(([,v])=>v).map(([k])=>k);
-    const algoLabel = activeAlgoList.length ? activeAlgoList.join(' + ') : 'MD5 only';
-    this._setPhase(state, 'hash', `Hashing ${files.length} files — computing: ${algoLabel}`);
-    let hashedFiles = checkpoint?.hashedFiles || [];
-    const alreadyHashed = new Set(hashedFiles.map(f => f.path));
-    const toHash = files.filter(f => !alreadyHashed.has(f.path));
-    const cacheHits = { count: 0 };
-    const skipped = { count: 0, reasons: {} };
-    const hashStart = Date.now();
-
-    if (hashedFiles.length > 0) {
-      this._log(state, `Resuming: ${hashedFiles.length}/${files.length} already hashed, ${toHash.length} remaining`);
-    } else {
-      this._log(state, `Step 1/2: Computing ${algoLabel} for ${files.length} files...`);
-    }
-
-    // Read several photos at once so every CPU core is busy (decoding is done
-    // by sharp/libvips on the libuv thread pool, sized in server.js).
-    const CONCURRENCY = Math.max(2, Math.min(32, os.cpus().length));
-    const neededAlgos = activeAlgoList.filter(a => a !== 'md5');
-    const compareSize = sc.compareSize || 16;
-    // A cache entry is only usable when it has every hash this scan needs,
-    // computed at the same compareSize. Otherwise those files could never match.
-    const cacheUsable = c => neededAlgos.every(a => c[a] && c[a].length === expectedHashLength(a, compareSize));
-    let processed = 0;
-    let nextIdx = 0;
-
-    const hashOne = async (file) => {
-      const cached = await hashCache.getAsync(file.path, file.mtime, file.size);
-      if (cached && cacheUsable(cached)) {
-        cacheHits.count++;
-        hashedFiles.push({ ...file, ...cached });
-        return;
-      }
-      try {
-        const hashes = await computeHashes(file.path, sc);
-        hashedFiles.push({ ...file, ...hashes });
-        if (hashes.error) {
-          // Pixels could not be decoded: keep the file for MD5 matching, but
-          // don't cache the incomplete result so it is retried next scan.
-          skipped.perceptual = (skipped.perceptual || 0) + 1;
-          this._log(state, `[warn] No image fingerprint for ${path.basename(file.path)} (MD5 only): ${hashes.error}`);
-        } else {
-          await hashCache.setAsync(file.path, file.mtime, file.size, hashes);
+    const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
+    const matcher = state.matcher = new Matcher({ gate });
+    let joins;
+    try {
+      // ── Phase 2: Read ───────────────────────────────────────────────────────
+      const videos = files.filter(f => f.video).length;
+      this._setPhase(state, 'hash', `Reading ${files.length} files on ${matcher.cores} CPU cores`);
+      if (videos && !matcher.ffmpeg)
+        this._log(state, `⚠ ffmpeg is not installed, so ${videos} video${videos > 1 ? 's are' : ' is'} only matched as exact copies`);
+      const start = Date.now(), unread = {}, noPicture = [];
+      let done = 0, reused = 0;
+      await matcher.read(files, hashCache, (file, facts, fromCache) => {
+        done++;
+        if (fromCache) reused++;
+        if (facts.error) {
+          const why = /EACCES|EPERM/.test(facts.code) ? 'no permission' : facts.code === 'ENOENT' ? 'missing' : 'unreadable';
+          unread[why] = (unread[why] || 0) + 1;
+          this._log(state, `[warn] Cannot read ${path.basename(file.path)}: ${facts.error}`);
+        } else if (facts.problem && (!file.video || matcher.ffmpeg)) {
+          noPicture.push(file);
+          this._log(state, `[warn] ${path.basename(file.path)} is only matched as an exact copy: ${facts.problem}`);
         }
-      } catch (e) {
-        skipped.count++;
-        const reason = /permission|EACCES|EPERM/i.test(e.message) ? 'permission'
-                     : /ENOENT|no such/i.test(e.message) ? 'missing'
-                     : 'unreadable';
-        skipped.reasons[reason] = (skipped.reasons[reason] || 0) + 1;
-        this._log(state, `[warn] Cannot hash ${path.basename(file.path)}: ${e.message}`);
-      }
-    };
-
-    const worker = async () => {
-      while (true) {
-        await this._checkPause(state);
-        if (state.aborted) return;
-        // Claim the next file only after the await above: other workers may
-        // have taken the last files while this one was suspended.
-        if (nextIdx >= toHash.length) return;
-        const file = toHash[nextIdx++];
-        await hashOne(file);
-        processed++;
-
-        const total = files.length;
-        const pct   = Math.round((hashedFiles.length / total) * 100);
-        this._setProgress(state, 'hash', pct, hashedFiles.length, total);
-
-        if (processed % 100 === 0) {
-          const elapsedMs = Date.now() - hashStart;
-          const rate      = processed / (elapsedMs / 1000);
-          const remaining = toHash.length - processed;
-          const etaSec    = rate > 0 ? Math.round(remaining / rate) : 0;
-          this._log(state, `Hashing: ${hashedFiles.length}/${total} (${pct}%) — ${Math.round(rate)} files/s — ETA ${fmtDur(etaSec * 1000)} — cache: ${cacheHits.count}`);
-          this._emit(state, 'progress');
-        } else if (processed % 50 === 0) {
-          this._emit(state, 'progress');
+        Object.assign(file, { md5: facts.md5, width: facts.width, height: facts.height, exif_date: facts.exif_date });
+        const percent = Math.round(done / files.length * 100);
+        this._setProgress(state, 'hash', percent, done, files.length);
+        if (done % 100 === 0) {
+          const rate = done / ((Date.now() - start) / 1000);
+          this._log(state, `Hashing: ${done}/${files.length} (${percent}%), ${Math.round(rate)} files/s, about ${fmtDur((files.length - done) / rate * 1000)} left, ${reused} already known`);
         }
+        if (done % 25 === 0) this._emit(state, 'progress');
+      });
+      this._log(state, `Read ${files.length} files in ${fmtDur(Date.now() - start)} (${reused} already known from an earlier scan)`);
+      const missed = Object.values(unread).reduce((a, b) => a + b, 0);
+      if (missed) this._log(state, `⚠ Skipped ${missed} file${missed > 1 ? 's' : ''} (${Object.entries(unread).map(([w, n]) => `${n} ${w}`).join(', ')}); they were left untouched`);
+      if (noPicture.length) this._log(state, `⚠ ${noPicture.length} file${noPicture.length > 1 ? 's' : ''} could not be opened as a picture and ${noPicture.length > 1 ? 'are' : 'is'} only matched as exact copies`);
 
-        if (processed % CHECKPOINT_EVERY === 0) {
-          saveCheckpoint(dataDir, state.id, { phase: 'hash', files, hashedFiles, groups: [], config, savedAt: new Date().toISOString() });
-        }
-      }
-    };
-
-    this._log(state, `Reading ${CONCURRENCY} files in parallel`);
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, toHash.length) }, worker));
-    if (state.aborted) return;
-    // Parallel workers finish in random order; restore the collect order so
-    // results (e.g. which file becomes a group's source) are deterministic.
-    const order = new Map(files.map((f, i) => [f.path, i]));
-    hashedFiles.sort((a, b) => (order.get(a.path) ?? 0) - (order.get(b.path) ?? 0));
-
-    const totalMs   = Date.now() - hashStart;
-    const totalRate = toHash.length / Math.max(totalMs / 1000, 0.001);
-    this._log(state, `Hashed ${hashedFiles.length} files in ${fmtDur(totalMs)} (${Math.round(totalRate)} files/s, ${cacheHits.count} from cache)`);
-    if (skipped.count > 0) {
-      const detail = Object.entries(skipped.reasons).map(([r, n]) => `${n} ${r}`).join(', ');
-      this._log(state, `⚠ Skipped ${skipped.count} file${skipped.count > 1 ? 's' : ''} (${detail}) — these could not be read and were left untouched`);
-      state.skippedCount = skipped.count;
-      state.skippedReasons = skipped.reasons;
+      // ── Phase 3: Compare ────────────────────────────────────────────────────
+      this._setPhase(state, 'compare', `Comparing ${files.length - missed} files...`);
+      const from = Date.now();
+      joins = await matcher.compare((current, total) => {
+        this._setProgress(state, 'compare', Math.round(current / total * 100), current, total);
+        this._emit(state, 'progress');
+      });
+      this._log(state, `Compared in ${fmtDur(Date.now() - from)} (${matcher.compared || 0} pairs looked at closely)`);
+    } finally {
+      matcher.close();
+      state.matcher = null;
     }
-    if (skipped.perceptual) {
-      this._log(state, `⚠ ${skipped.perceptual} file${skipped.perceptual > 1 ? 's' : ''} could not be decoded as images — they are only matched as exact (byte-identical) copies`);
-    }
-    if (state.aborted) return;
-
-    // Final checkpoint after hashing complete
-    saveCheckpoint(dataDir, state.id, { phase: 'compare', files, hashedFiles, groups: [], config, savedAt: new Date().toISOString() });
-
-    // ── Phase 3: Compare ──────────────────────────────────────────────────────
-    this._setPhase(state, 'compare', `Comparing ${hashedFiles.length} files...`);
-    this._log(state, `Step 2/2: Comparing ${hashedFiles.length} files using ${algoLabel} — ensureMin=${sc.ensureMin??2}, thresholds: ${activeAlgoList.map(a=>`${a}:${(sc.thresholds||{})[a]??10}`).join(' ')}`);
-
-    // Check for existing checkpoint to resume from
-    let compareCP = null;
-    const compareCPFile = path.join(scansDir, `checkpoint_compare.json`);
-    if (fs.existsSync(compareCPFile)) {
-      try {
-        const cp = JSON.parse(fs.readFileSync(compareCPFile, 'utf8'));
-        // Only resume if same file count and same config (otherwise stale checkpoint)
-        if (cp.totalFiles === hashedFiles.length && JSON.stringify(cp.scanConfigHash) === JSON.stringify({
-          algos: sc.algorithms, thresholds: sc.thresholds, ensureMin: sc.ensureMin,
-          matchLogic: sc.matchLogic, searchDepth: sc.searchDepth
-        })) {
-          compareCP = cp;
-          this._log(state, `[resume] Found checkpoint at ${cp.startIndex}/${cp.totalFiles} with ${cp.groups.length} groups — resuming...`);
-        } else {
-          this._log(state, `[resume] Checkpoint found but settings changed — starting fresh`);
-          fs.unlinkSync(compareCPFile);
-        }
-      } catch (e) {
-        this._log(state, `[resume] Could not load checkpoint: ${e.message}`);
-      }
-    }
-
-    const groups = await buildGroups(hashedFiles, sc, (current, total, groupCount, groupsSoFar, resumeState) => {
-      // Update progress
-      state.progress = { phase: 'compare', current, total, groups: groupCount };
-      this._setPhase(state, 'compare', `Comparing ${current}/${total} files…`);
-      this._emit(state, 'progress');
-
-      // Save checkpoint every 500 groups or every 2000 files compared
-      if (resumeState && (groupCount % 500 === 0 || current % 2000 === 0)) {
-        try {
-          fs.writeFileSync(compareCPFile, JSON.stringify({
-            totalFiles: hashedFiles.length,
-            scanConfigHash: {
-              algos: sc.algorithms, thresholds: sc.thresholds, ensureMin: sc.ensureMin,
-              matchLogic: sc.matchLogic, searchDepth: sc.searchDepth
-            },
-            groups: groupsSoFar,
-            assignedPaths: resumeState.assignedPaths,
-            startIndex: resumeState.startIndex
-          }));
-          this._log(state, `[checkpoint] ${groupCount} groups, ${current}/${total} files`);
-        } catch (e) { this._log(state, `[checkpoint] Save failed: ${e.message}`); }
-      }
-    }, compareCP);
-    this._log(state, `Found ${groups.length} duplicate groups`);
-
-    // Warn about threshold looseness
-    const algEntries = Object.entries(sc.algorithms || {}).filter(([,v]) => v && arguments[0] !== 'md5');
-    const maxThresh  = Math.max(...Object.entries(sc.thresholds || {}).filter(([k]) => (sc.algorithms||{})[k]).map(([,v]) => v), 0);
-    if (maxThresh > 15)
-      this._log(state, `[warn] Thresholds are very loose (max ${maxThresh} bits). Consider lowering if you see too many false positives.`);
-
-    if (state.aborted) return;
 
     // ── Phase 4: Save ─────────────────────────────────────────────────────────
     this._setPhase(state, 'save', 'Saving results...');
-    const ts         = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const resultFile = path.join(scansDir, `duplicates_${ts}.json`);
-
-    // Clean up checkpoint file on successful completion
-    try {
-      if (fs.existsSync(compareCPFile)) fs.unlinkSync(compareCPFile);
-      const interimFile = path.join(scansDir, `interim_${state.scanId}.json`);
-      if (fs.existsSync(interimFile)) fs.unlinkSync(interimFile);
-    } catch {}
-
+    const result = packResult(files, joins);
+    const resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);
     fs.writeFileSync(resultFile, JSON.stringify({
-      version:    '1.0.0',
-      scannedAt:  new Date().toISOString(),
-      scanConfig: config,
-      totalFiles: files.length,
-      groupCount: groups.length,
-      groups
-    }, null, 2));
-    this._log(state, `Results saved to ${path.basename(resultFile)}`);
-
-    // Clean up checkpoint — scan complete
+      version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: config, totalFiles: files.length, ...result
+    }));
+    this._log(state, `Found ${result.groupCount} duplicate groups. Results saved to ${path.basename(resultFile)}`);
     deleteCheckpoint(dataDir, state.id);
 
-    // Clean up interim files for this scan
-    try {
-      fs.readdirSync(scansDir)
-        .filter(f => f.startsWith(`interim_${state.id.slice(0,8)}_`))
-        .forEach(f => { try { fs.unlinkSync(path.join(scansDir, f)); } catch {} });
-    } catch {}
-
-    state.status     = 'done';
-    state.finishedAt = Date.now();
     state.resultFile  = resultFile;
-    state.groupCount  = groups.length;
+    state.groupCount  = result.groupCount;
+    if (moreToCome) return;
+    state.status      = 'done';
+    state.finishedAt  = Date.now();
     this._setProgress(state, 'done', 100, files.length, files.length);
     this._emit(state, 'done');
   }
@@ -463,29 +301,23 @@ class ScanManager extends EventEmitter {
 
       if (state.aborted) { state.status = 'aborted'; this._emit(state, 'aborted'); return; }
 
-      // Merge with existing image scan result if 'both' mode
-      let groups = result.groups;
+      // With 'both', the picture groups come first and these are added to them
+      let merged = { scanType: 'files', groups: result.groups }, groupCount = result.groups.length;
       if (existingResultFile && fs.existsSync(existingResultFile)) {
-        const existing = JSON.parse(fs.readFileSync(existingResultFile, 'utf8'));
-        groups = [...(existing.groups || []), ...groups];
+        const pictures = JSON.parse(fs.readFileSync(existingResultFile, 'utf8'));
+        groupCount += pictures.groupCount;
+        merged = { ...pictures, scanType: 'both', fixed: result.groups };
+        fs.unlinkSync(existingResultFile);     // replaced by the combined result below
       }
-
-      // Save result in same format as image scan
-      const ts  = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const fn  = `duplicates_${ts}.json`;
-      const out = path.join(scansDir, fn);
-      fs.writeFileSync(out, JSON.stringify({
-        version:    '1.0.0',
-        scannedAt:  new Date().toISOString(),
-        scanType:   'files',
-        scanConfig: config,
-        totalFiles: result.totalFiles,
-        groupCount: groups.length,
-        groups
-      }, null, 2));
+      const { groups } = result;
+      const fn = `duplicates_${stamp()}.json`;
+      fs.writeFileSync(path.join(scansDir, fn), JSON.stringify({
+        version: '1.0.0', scannedAt: new Date().toISOString(), scanConfig: config, ...merged,
+        totalFiles: result.totalFiles, groupCount
+      }));
 
       state.resultFile  = fn;
-      state.groupCount  = groups.length;
+      state.groupCount  = groupCount;
       state.status      = 'done';
       state.finishedAt  = Date.now();
       const elapsed = fmtDur(Date.now() - state.startedAt);
@@ -541,6 +373,8 @@ class ScanManager extends EventEmitter {
     this.emit('scan:any',      { id: state.id, event, state: this.publicState(state) });
   }
 }
+
+const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
 function fmtDur(ms) {
   if (!ms || ms < 0) return '0s';
