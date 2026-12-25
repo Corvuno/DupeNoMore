@@ -23,7 +23,7 @@ const Grouping = (() => {
   const AGREE   = 3;       // so many checks must agree; one alone is right too often by chance
   const FLOOR   = 0.55;    // the loosest level that is worth looking at
   const DEFAULT = 0.9;
-  const SLACK   = 0.1;     // how much less alike two may be when others already join them
+  const SLACK   = 0.15;    // how much less alike two may be when others already join them
   const WHOLE   = 88;      // from here on a picture counts as entirely in the overlap
 
   // Named places on the slider, strict to loose

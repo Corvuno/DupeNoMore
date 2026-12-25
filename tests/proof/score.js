@@ -27,8 +27,8 @@ function score(groups, files) {
 
 function show(table, saved, edited) {
   const share = (row, list) => { let f = 0, n = 0; for (const k of list) if (row.kinds[k]) { f += row.kinds[k].found; n += row.kinds[k].of; } return n ? `${(100 * f / n).toFixed(1)}% of ${n}` : '-'; };
-  const lines = ['| version | pictures | saved differently: found | edited: found | groups with unlike pictures | most unlike in one group | wrong pairs | seconds |', '|---|---|---|---|---|---|---|---|'];
-  for (const r of table) lines.push(`| ${r.version} | ${r.pictures} | ${share(r, saved)} | ${share(r, edited)} | ${r.mixed} of ${r.groups} | ${r.biggest} | ${r.wrongPairs} | ${r.seconds ?? ''} |`);
+  const lines = ['| version | pictures | saved differently: found | edited: found | groups with unlike pictures | most unlike in one group | wrong pairs | seconds, of which reading |', '|---|---|---|---|---|---|---|---|'];
+  for (const r of table) lines.push(`| ${r.version} | ${r.pictures} | ${share(r, saved)} | ${share(r, edited)} | ${r.mixed} of ${r.groups} | ${r.biggest} | ${r.wrongPairs} | ${r.seconds === undefined ? '' : r.seconds + ', ' + r.reading} |`);
   const last = table.filter(r => r.version === 'new').pop();
   if (last) lines.push('', 'New, per kind: ' + [...saved, ...edited].map(k => last.kinds[k] ? `${k} ${last.kinds[k].found}/${last.kinds[k].of}` : k).join(', '));
   return lines.join('\n') + '\n';

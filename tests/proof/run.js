@@ -70,9 +70,9 @@ async function doubtful(saved, files, to) {
     const key = [files[p[0]].truth, files[p[1]].truth].sort().join();
     if (seen.has(key)) continue;
     seen.add(key); rows.push(p);
-    if (rows.length === 96) break;
+    if (rows.length === 72) break;
   }
-  const S = 110, across = 12, tiles = [];
+  const S = 150, across = 6, tiles = [];
   for (const [k, p] of rows.entries()) for (const side of [0, 1]) {
     const input = await sharp(files[p[side]].path).resize(S, S, { fit: 'contain', background: '#000' }).flatten().toBuffer();
     tiles.push({ input, left: (k % across) * (S * 2 + 8) + side * S, top: Math.floor(k / across) * (S + 8) });

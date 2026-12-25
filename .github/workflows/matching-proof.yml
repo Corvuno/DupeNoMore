@@ -38,3 +38,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: proof, path: /tmp/out, retention-days: 14 }
+      - name: The doubtful pairs, as text
+        run: base64 -w 1000 /tmp/out/doubtful.jpg | sed 's/^/IMG /'

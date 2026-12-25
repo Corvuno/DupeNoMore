@@ -713,6 +713,13 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
 .review-group.group-deselected { border-style: dashed; }
 .review-group.group-deselected .review-cards-row { opacity: 0.4; }
 
+.tb-look-only { font-size: 11px; font-weight: 600; color: var(--orange); background: var(--orange-bg); border-radius: 4px; padding: 2px 8px; white-space: nowrap; }
+.tb-look-only.hidden { display: none; }
+.also-like { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-2); }
+.also-like-file { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 3px 10px 3px 3px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-3); color: var(--text); font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.also-like-file:hover, .also-like-file:focus-visible { border-color: var(--accent); }
+.also-like-file img { width: 36px; height: 36px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
+
 /* How alike: the slider that regroups a result */
 .alike-row { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(320px, 2.4fr) auto; gap: 8px 28px; align-items: center; padding: 12px 24px 10px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
 .alike-name { display: block; font-size: 14px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }

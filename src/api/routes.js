@@ -27,7 +27,7 @@ function isPathAllowed(filePath) {
 }
 const scanManager= require('../core/scanManager');
 const { getResultFiles, loadResult, saveLevel, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups } = require('../core/results');
-const { executeActions, getUndoLog, undo, getTrashStats, emptyTrash } = require('../core/actions');
+const { LOOK_ONLY, mayChangeFiles, executeActions, getUndoLog, undo, getTrashStats, emptyTrash } = require('../core/actions');
 const hashCache  = require('../core/hashCache');
 const ignoreList = require('../core/ignoreList');
 const Grouping   = require('../../ui/js/grouping');
@@ -59,7 +59,7 @@ router.get('/version', (req, res) => {
 router.get('/health', (req, res) => {
   const ffmpegAvailable = !!findFfmpeg();
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../package.json'), 'utf8'));
-  res.json({ ok: true, version: pkg.version, ts: Date.now(), ffmpegAvailable });
+  res.json({ ok: true, version: pkg.version, ts: Date.now(), ffmpegAvailable, lookOnly: LOOK_ONLY });
 });
 
 // ─── Config ──────────────────────────────────────────────────────────────────
@@ -367,7 +367,9 @@ router.post('/actions/undo/:index', (req, res) => {
 
 // ─── App trash ───────────────────────────────────────────────────────────────
 router.get('/trash/stats', (req, res) => res.json(getTrashStats()));
-router.delete('/trash', (req, res) => res.json(emptyTrash()));
+router.delete('/trash', (req, res) => {
+  try { res.json(emptyTrash()); } catch (e) { res.status(403).json({ error: e.message }); }
+});
 
 // ─── Cache & system ───────────────────────────────────────────────────────────
 router.get('/cache/stats', (req, res) => res.json(hashCache.stats()));
@@ -520,6 +522,7 @@ router.post('/rename', (req, res) => {
   if (fs.existsSync(newPath)) return res.status(409).json({ error: 'A file with that name already exists in the folder' });
 
   try {
+    mayChangeFiles();
     fs.renameSync(filePath, newPath);
     console.log('[rename]', path.basename(filePath), '→', safeName);
     res.json({ ok: true, oldPath: filePath, newPath });
