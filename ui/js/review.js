@@ -782,8 +782,8 @@ const Page_review = (() => {
   function allFiles(g) {
     const si = g.source_info || {};
     return [
-      { path:g.source, isSource:true, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
-      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, clip:m.clip, differs:m.differs, distances:m.distances }))
+      { path:g.source, isSource:true, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
+      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, differs:m.differs, distances:m.distances }))
     ];
   }
 
@@ -1276,6 +1276,7 @@ const Page_review = (() => {
 
   function bloatCheck(file, group, threshold) {
     const thr = threshold ?? 1.5;
+    if (isClipGroup(group)) return false;       // a longer video is always the bigger file
     const fileMp = (file.width && file.height) ? file.width * file.height : 0;
     if (!fileMp || !file.size) return false;
     return allFiles(group).some(other => {
@@ -1404,6 +1405,7 @@ const Page_review = (() => {
       + '<tr><td class="rml">Size</td><td' + statStyle(isBestSize, bests.sizeCount) + '>' + (file.size_fmt||'—') + '</td></tr>'
       + (isFileScan ? '' : '<tr><td class="rml">Dimensions</td><td' + statStyle(isBestMp, bests.mpCount) + '>'
           + dims + (mpStr ? ' · ' + mpStr : '') + '</td></tr>')
+      + (file.seconds ? '<tr><td class="rml">Length</td><td>' + clock(file.seconds) + '</td></tr>' : '')
       + dateRows
       + '</tbody></table>';
 

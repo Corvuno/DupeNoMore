@@ -131,7 +131,30 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Known limits:**
 - Nearly plain pictures and soft gradients have too little detail to recognise after a strong crop
-- A short clip taken out of a much longer video is not found
+
+---
+
+### US-015: Finding short clips inside longer videos
+
+**Story:** As a user, I want to see which short videos are a piece of a longer one I also have, so that I can decide what to do with them.
+
+**Why:** A clip is not a copy. The longer video holds more, and a clip may have been cut out on purpose, so neither can simply go.
+
+**Acceptance Criteria:**
+- A clip is found when it was only cut, and also when it was saved smaller, cropped, mirrored, recolored, or given bars or text
+- A longer video and its clips are shown together, each clip with the place it comes from and both pictures at that same moment
+- When the longer video or the clip is already in a group of copies, the other is mentioned at that group; no file is in two groups
+- Nothing in a group of clips is marked for removal by itself, and choices that keep one file and remove the rest skip it
+- Two videos of clearly different length are never called copies of each other
+
+**Solution:**
+- Every video is looked at once over its whole length and more closely in a few stretches; this is kept, so a next scan is fast
+- Videos that share details at the same distance in time are laid side by side: they must show the same picture, and what moves must move the same way at the same moment
+- Needs ffmpeg and "Include video files"
+
+**Known limits:**
+- A clip that was sped up or slowed down is not found
+- A clip in which nothing changes can't be told from another moment of the same scene, so it is not shown
 
 ---
 
