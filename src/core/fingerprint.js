@@ -8,7 +8,8 @@
  *   - up to MAX_POINTS detail points, each with a 256-bit description of its
  *     surroundings, used to find HOW two pictures lay on top of each other
  *     (moved, scaled, turned, cropped, inside a border). Every point is also
- *     described as it would look in a mirror.
+ *     described as it would look in a mirror;
+ *   - which colours are in it and how much of each, whatever way it is turned.
  *
  * Packed layout (little endian), VIEW_BYTES long:
  *   0  u8  grey width     1  u8 grey height
@@ -17,6 +18,7 @@
  *   P  points: x u16, y u16 (1/64 px in the frame)  × MAX_POINTS
  *   D  descriptions: 8 × u32 × MAX_POINTS
  *   M  mirrored descriptions: 8 × u32 × MAX_POINTS
+ *   C  colours: COLOURS × u8, the square root of each colour's share × 255
  */
 
 const sharp = require('sharp');
@@ -34,7 +36,10 @@ const OFF_GREY   = 8;
 const OFF_POINTS = OFF_GREY + GREY * GREY;
 const OFF_DESC   = OFF_POINTS + MAX_POINTS * 4;
 const OFF_MIRROR = OFF_DESC + MAX_POINTS * 32;
-const VIEW_BYTES = OFF_MIRROR + MAX_POINTS * 32;
+const OFF_COLOUR = OFF_MIRROR + MAX_POINTS * 32;
+const LIGHTS = 3, HUES = 5;                // steps from dark to light, green to red and blue to yellow
+const COLOURS = LIGHTS * HUES * HUES;
+const VIEW_BYTES = Math.ceil((OFF_COLOUR + COLOURS) / 4) * 4;
 
 // Which 256 pairs of pixels are compared to describe a point, as x1 y1 x2 y2 from
 // -RADIUS to RADIUS, one base-36 digit each. They were picked from thousands of
@@ -42,7 +47,7 @@ const VIEW_BYTES = OFF_MIRROR + MAX_POINTS * 32;
 // half the time and says something the others don't; random pairs make details of
 // different pictures look alike. Changing them makes stored fingerprints useless,
 // so raise FINGERPRINT_VERSION when touching this.
-const FINGERPRINT_VERSION = 2;
+const FINGERPRINT_VERSION = 3;
 const PAIRS =
   'hpgflmki6397ojndk7kgaf9mdcdi1d6fg6gcb2ce9a8lg4hp456l6h4lo7pebjbojdlj5i684e38gjgf6i8eh4hl949omgpdhbj2' +
   'mml7g7hmlbp91c2j1d39eaep9e63did1f7fi2g6c899gbjb4f4f8b1c82768dod22i6ikdphbmb1hhhcheha1a36n7lcdmd5ngoa' +
@@ -160,9 +165,38 @@ function describe(img, w, x, y, angle, table) {
 // image: a sharp image. Returns a packed view.
 async function viewOf(image) {
   // .rotate() applies the camera's "turn me" note; transparent parts become white
-  const { data, info } = await image.rotate().flatten({ background: '#ffffff' })
-    .resize(FRAME, FRAME, { fit: 'inside' }).greyscale().raw().toBuffer({ resolveWithObject: true });
-  return packView(data, info.width, info.height);
+  const { data: rgb, info } = await image.rotate().flatten({ background: '#ffffff' })
+    .resize(FRAME, FRAME, { fit: 'inside' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const raw = { width: info.width, height: info.height, channels: info.channels };
+  const grey = await sharp(rgb, { raw }).greyscale().raw().toBuffer();
+  const view = await packView(grey, info.width, info.height);
+  coloursOf(rgb, info.channels).copy(view, OFF_COLOUR);
+  return view;
+}
+
+const LINEAR = Float32Array.from({ length: 256 }, (_, v) => v <= 10 ? v / 3294.6 : Math.pow((v / 255 + 0.055) / 1.055, 2.4));
+
+// Share of each colour. Every pixel is spread over the colours it lies between, so a
+// slightly different shade gives a slightly different result and never a jump.
+function coloursOf(rgb, channels) {
+  const share = new Float64Array(COLOURS), n = rgb.length / channels;
+  const spread = (v, steps) => { const x = Math.min(steps - 1, Math.max(0, v * (steps - 1))), i = Math.min(steps - 2, x | 0); return [i, x - i]; };
+  for (let k = 0; k < n; k += 5) {
+    const o = k * channels, r = LINEAR[rgb[o]], g = LINEAR[rgb[o + (channels > 2 ? 1 : 0)]], b = LINEAR[rgb[o + (channels > 2 ? 2 : 0)]];
+    // Oklab: equal steps look equally different to the eye
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const [li, lf] = spread(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, LIGHTS);
+    const [ai, af] = spread((1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s) / 0.36 + 0.5, HUES);
+    const [bi, bf] = spread((0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s) / 0.36 + 0.5, HUES);
+    for (let c = 0; c < 8; c++) {
+      const x = c & 1, y = (c >> 1) & 1, z = c >> 2;
+      share[((li + x) * HUES + ai + y) * HUES + bi + z] += (x ? lf : 1 - lf) * (y ? af : 1 - af) * (z ? bf : 1 - bf);
+    }
+  }
+  const total = share.reduce((p, q) => p + q, 0) || 1;
+  return Buffer.from(share.map(v => Math.round(Math.sqrt(v / total) * 255)));
 }
 
 async function packView(data, w, h) {
@@ -195,4 +229,4 @@ async function packView(data, w, h) {
   return buf;
 }
 
-module.exports = { viewOf, VIEW_BYTES, GREY, FRAME, MAX_POINTS, OFF_GREY, OFF_POINTS, OFF_DESC, OFF_MIRROR, FINGERPRINT_VERSION };
+module.exports = { viewOf, VIEW_BYTES, GREY, FRAME, MAX_POINTS, OFF_GREY, OFF_POINTS, OFF_DESC, OFF_MIRROR, OFF_COLOUR, COLOURS, FINGERPRINT_VERSION };
