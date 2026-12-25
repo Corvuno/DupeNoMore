@@ -55,6 +55,22 @@ test('groups that were not on the page (ignored ones) are never touched', async 
   expect([a, b, c, d, e].map(there)).toEqual([true, true, true, true, false]);
 });
 
+test('a skipped group stays skipped at every level', async () => {
+  const { saved, a, b, c, d, e } = scan();
+  const selections = { [a]: 'keep', [b]: 'remove', [c]: 'remove', [d]: 'keep', [e]: 'remove' };
+  await run(saved, { level: 0.6, selections, deselectedGroups: [b] });     // unticked where b was in another group
+  expect([a, b, c, d, e].map(there)).toEqual([true, true, true, true, false]);
+});
+
+test('what clean-up took away does not come back in the result', async () => {
+  const { saved, a, b, c } = scan();
+  await run(saved, { level: 1, selections: { [a]: 'remove', [b]: 'keep' } });
+  const groups = results.loadResult(saved, 0.9).groups;
+  expect(groups.map(g => [g.source, ...g.matches.map(m => m.path)].sort())).toEqual([[b, c]]);
+  await run(saved, { level: 0.9, groups: [b], selections: { [b]: 'keep', [c]: 'remove' } });
+  expect(there(c)).toBe(false);
+});
+
 test('without marks only byte-for-byte copies are removed', async () => {
   const { saved, a, b, c, d, e } = scan();
   await run(saved, { level: 0.6 });

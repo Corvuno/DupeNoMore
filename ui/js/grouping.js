@@ -13,8 +13,8 @@ const Grouping = (() => {
   // Named places on the slider, strict to loose
   const STOPS = [
     { level: 1,    name: 'Exact copies',  hint: 'The same file, byte for byte' },
-    { level: 0.95, name: 'Same picture',  hint: 'Resized, re-saved, turned or mirrored' },
-    { level: 0.9,  name: 'Edited copies', hint: 'Also cropped, recolored, with a border or text' },
+    { level: 0.95, name: 'Same picture',  hint: 'Resized, re-saved, recolored, turned or mirrored' },
+    { level: 0.9,  name: 'Edited copies', hint: 'Also cropped, with text on it or lightly edited' },
     { level: 0.75, name: 'Variants',      hint: 'Other versions of the same picture' },
     { level: 0.6,  name: 'Same pose',     hint: 'Looks alike, though drawn or shot differently' },
   ];

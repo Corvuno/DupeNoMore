@@ -80,6 +80,15 @@ function saveLevel(filePath, level) {
   return { level: result.level, groupCount: result.groupCount };
 }
 
+/** Files that clean-up took away stay out of a result the slider can regroup. */
+function markGone(filePath, paths) {
+  const result = loadResult(filePath);
+  if (!Grouping.canRegroup(result)) return;
+  for (const f of result.files) if (paths.has(f.path)) f.out = true;
+  result.groupCount = Grouping.countAt(result, result.level).groups;
+  saveResult(filePath, result);
+}
+
 function deleteResult(filePath) {
   if (!fs.existsSync(filePath)) throw new Error('File not found');
   fs.unlinkSync(filePath);
@@ -170,4 +179,4 @@ function loadDeselectedGroups(dataDir, resultFile) {
   } catch { return []; }
 }
 
-module.exports = { packResult, getResultFiles, loadResult, saveLevel, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };
+module.exports = { packResult, getResultFiles, loadResult, saveLevel, markGone, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };

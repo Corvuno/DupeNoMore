@@ -2,7 +2,7 @@
 const fs   = require('fs');
 const path = require('path');
 const configMgr = require('../core/config');
-const { loadResult } = require('./results');
+const { loadResult, markGone } = require('./results');
 
 // ── Persistent undo log ──────────────────────────────────────────────────────
 // The app auto-restarts on crash, so an in-memory undo log would be lost while
@@ -189,8 +189,8 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
 
   const { actions, removeTarget, keepTarget, reproduceStructure, selections, locked, deselectFilters, deselectedGroups } = actionSpec;
   const lockedSet = new Set(locked || []);
-  // Groups the user unticked in the review screen, identified by their source path.
-  // Every file in such a group is left untouched (not removed, not moved).
+  // Files of the groups the user unticked in the review screen. A group with any of them
+  // is left untouched (not removed, not moved), at whatever level it was unticked.
   const deselectedSet = new Set(deselectedGroups || []);
 
   // Groups the user was looking at. Ignored groups are not among them and must be left alone.
@@ -211,8 +211,8 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
   }
 
   for (const group of chosen) {
-    if (deselectedSet.has(group.source)) {
-      const paths = [group.source, ...(group.matches || []).map(m => m.path)];
+    const paths = [group.source, ...(group.matches || []).map(m => m.path)];
+    if (paths.some(p => deselectedSet.has(p))) {
       for (const p of paths) {
         log.push({ file: p, action: 'skipped', reason: 'group deselected', ts: Date.now() });
         stats.skipped++;
@@ -298,6 +298,10 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
     }
   }
 
+  if (!dryRun) {
+    const gone = log.filter(l => ['move_remove', 'recycle', 'delete'].includes(l.action) || l.reason === 'not found on disk');
+    if (gone.length) markGone(resultFile, new Set(gone.map(l => l.file)));
+  }
   return { stats, log, dryRun };
 }
 

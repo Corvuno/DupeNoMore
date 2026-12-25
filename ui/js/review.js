@@ -11,7 +11,7 @@ const Page_review = (() => {
   let showMultiKeep = false;
   let showNoSel     = false;
   let showDeselOnly = false;
-  // Groups the user unticked: skipped entirely when actions run. Keyed by group source path.
+  // Groups the user unticked, by source path: skipped entirely when actions run. Follows from skippedFiles.
   let deselectedGroups = new Set();
   // Every file of those groups, so a skipped group stays skipped when the slider regroups it
   let skippedFiles = new Set();
@@ -24,8 +24,8 @@ const Page_review = (() => {
   let _hifiThr  = 1.5;
   window._bloatThreshold = 1.5;
   let deselectFilters = [];
-  let ignoreEntries = [];
-  let ignoredFiles = new Set();  // individually ignored file paths
+  let ignoredFiles = new Set();  // every file on the ignore list
+  let hiddenFiles  = new Set();  // those ignored one by one: their card is not shown either
   let _changeCount = 0;
   const AUTO_SAVE_INTERVAL = 50;
   let _page = 0;
@@ -405,11 +405,11 @@ const Page_review = (() => {
 
     // Auto-save on page leave / browser close
     window.addEventListener('beforeunload', () => {
-      if (currentFile && (Object.keys(overrides).length || deselectedGroups.size)) {
+      if (currentFile && (Object.keys(overrides).length || skippedFiles.size)) {
         fetch('/api/results/' + encodeURIComponent(currentFile) + '/overrides', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ overrides, deselectedGroups: [...deselectedGroups] }),
+          body: JSON.stringify({ overrides, deselectedGroups: [...skippedFiles] }),
           keepalive: true
         }).catch(() => {});
       }
@@ -676,12 +676,11 @@ const Page_review = (() => {
       if (filename !== currentFile) return;        // another result was opened meanwhile
       result = data;
       level  = Grouping.clamp(data.level);
-      try { ignoreEntries = (await API.get('/ignore')).map(e => ({ ...e, set: new Set(e.paths) })); } catch { ignoreEntries = []; }
-      ignoredFiles = new Set(ignoreEntries.filter(e => e.paths.length === 1).map(e => e.paths[0]));
       overrides = data.overrides || {};
       locked = {};
-      const wasSkipped = new Set(data.deselectedGroups || []);
-      skippedFiles = new Set(Grouping.groupsAt(result, level).filter(g => wasSkipped.has(g.source)).flatMap(g => allFiles(g).map(f => f.path)));
+      skippedFiles = new Set(data.deselectedGroups || []);
+      ignoredFiles = new Set(); hiddenFiles = new Set();
+      (await API.get('/ignore')).forEach(e => leaveAlone(e.paths));
       showAlike();
       regroup();
       await populateDropdown();
@@ -693,7 +692,7 @@ const Page_review = (() => {
   // Make the groups for the current level. Marks belong to files, not to groups, so
   // they stay as they are whichever way the files are grouped.
   function regroup() {
-    groups = Grouping.groupsAt(result, level).filter(g => !isGroupIgnored(allFiles(g).map(f => f.path)));
+    groups = Grouping.groupsAt(result, level).filter(g => !allFiles(g).every(f => ignoredFiles.has(f.path)));
     deselectedGroups = new Set(groups.filter(g => allFiles(g).some(f => skippedFiles.has(f.path))).map(g => g.source));
     applyDefaults();
     countShown();
@@ -714,6 +713,10 @@ const Page_review = (() => {
         keptCopy.add(code(f));
       });
     });
+    // Marks made at another level can leave a group with nothing to keep. Never let regrouping do that.
+    const emptied = groups.filter(g => allFiles(g).every(f => overrides[f.path] === 'remove'));
+    emptied.forEach(g => { overrides[g.source] = 'keep'; });
+    if (emptied.length) toast(emptied.length + (emptied.length === 1 ? ' group had' : ' groups had') + ' every file marked for removal. One file is kept in each.', 'info', 5000);
   }
 
   // Ignored groups are left out, which the quick count while dragging can't see
@@ -741,14 +744,8 @@ const Page_review = (() => {
   function settle() {
     _page = 0;
     regroup();
-    // Marks made at another level can leave a group with nothing to keep. Never let regrouping do that.
-    const emptied = groups.filter(g => allFiles(g).every(f => overrides[f.path] === 'remove'));
-    emptied.forEach(g => { overrides[g.source] = 'keep'; });
-    if (emptied.length) {
-      renderPage();
-      toast(emptied.length + (emptied.length === 1 ? ' new group had' : ' new groups had') + ' every file marked for removal. One file is kept in each.', 'info', 5000);
-    }
-    API.saveLevel(currentFile, level).then(populateDropdown).catch(e => toast(e.message, 'error'));
+    const file = currentFile;
+    API.saveOverrides(file, overrides, [...skippedFiles]).then(() => API.saveLevel(file, level)).then(populateDropdown).catch(e => toast(e.message, 'error'));
   }
 
   // Name, place and counts of the current level; cheap enough to run while dragging
@@ -1056,10 +1053,6 @@ const Page_review = (() => {
     // Ignore group button
     div.querySelector('.ignore-group-btn')?.addEventListener('click', async () => {
       await ignore(allFiles(group).map(f => f.path));
-      div.style.display = 'none';
-      groups = groups.filter(g => g.id !== group.id);
-      countShown();
-      applyFilters();
       toast('Group ignored — will not appear in future reviews', 'success', 2000);
     });
 
@@ -1132,8 +1125,7 @@ const Page_review = (() => {
       card.querySelector('.btn-ignore-image')?.addEventListener('click', async e => {
         e.stopPropagation();
         await ignore([path]);
-        card.style.display = 'none';
-        toast('Image ignored in future scans', 'success', 1500);
+        toast('Image ignored. It is locked, so clean-up leaves it alone', 'success', 1500);
       });
       card.querySelector('.btn-view')?.addEventListener('click', e => {
         e.stopPropagation();
@@ -1169,7 +1161,7 @@ const Page_review = (() => {
   // Quiet save after a single checkbox toggle (the 💾 button toasts; this should not)
   function persistDeselected() {
     if (!currentFile) return;
-    API.saveOverrides(currentFile, overrides, [...deselectedGroups]).catch(e => toast(e.message, 'error'));
+    API.saveOverrides(currentFile, overrides, [...skippedFiles]).catch(e => toast(e.message, 'error'));
   }
 
   function syncGroupEl(div, group) {
@@ -1181,15 +1173,19 @@ const Page_review = (() => {
     if (lbl) lbl.textContent = isDesel ? 'Skipped' : '';
   }
 
-  // Save it, and know it from now on: the slider rebuilds the groups while the page is open
-  async function ignore(paths) {
-    await API.post('/ignore', { paths });
-    ignoreEntries.push({ paths, set: new Set(paths) });
-    if (paths.length === 1) ignoredFiles.add(paths[0]);
+  // Ignoring belongs to the file, not to the group it was in when the slider stood there:
+  // an ignored file that turns up in another group is kept and locked, so nothing happens
+  // to it unless the user unlocks it. A group of only ignored files isn't shown at all.
+  function leaveAlone(paths) {
+    if (paths.length === 1) hiddenFiles.add(paths[0]);
+    paths.forEach(p => { ignoredFiles.add(p); locked[p] = true; overrides[p] = 'keep'; });
   }
 
-  function isGroupIgnored(groupPaths) {
-    return ignoreEntries.some(entry => groupPaths.every(p => entry.set.has(p)));
+  async function ignore(paths) {
+    await API.post('/ignore', { paths });
+    leaveAlone(paths);
+    regroup();
+    await API.saveOverrides(currentFile, overrides, [...skippedFiles]);
   }
 
   // Name quality scoring — higher = better, more descriptive name
@@ -1226,7 +1222,7 @@ const Page_review = (() => {
   function matchDetail(file) {
     if (file.md5_match) return 'The same file, byte for byte';
     const pct = matchPct(file);
-    return pct === null ? '' : pct + '% like the first file of this group';
+    return pct === null ? '' : pct + '% like the files it was grouped with';
   }
 
   function bloatCheck(file, group, threshold) {
@@ -1362,7 +1358,7 @@ const Page_review = (() => {
       + '</tbody></table>';
 
     // Build HTML using array join to avoid quote escaping issues
-    const isIgnoredFile = ignoredFiles.has(path);
+    const isIgnoredFile = hiddenFiles.has(path);
     const parts = [
       '<div class="rev-card ' + cls + (isIgnoredFile ? ' card-ignored' : '') + '" data-path="' + escH(path) + '" data-conf="' + conf + '"' + (isIgnoredFile ? ' style="display:none"' : '') + '>',
 
@@ -1612,10 +1608,6 @@ const Page_review = (() => {
       try {
         await ignore(visiblePaths);
         toast(visiblePaths.length + ' images added to ignore list', 'success', 3000);
-        // Hide them from UI
-        document.querySelectorAll('.rev-card').forEach(card => {
-          if (visiblePaths.includes(card.dataset.path)) card.style.display = 'none';
-        });
       } catch(e) { toast(e.message, 'error'); }
       return;
     }
@@ -1715,7 +1707,7 @@ const Page_review = (() => {
 
   async function saveOverrides() {
     if (!currentFile) return;
-    try { await API.saveOverrides(currentFile, overrides, [...deselectedGroups]); toast('Selections saved.','success'); }
+    try { await API.saveOverrides(currentFile, overrides, [...skippedFiles]); toast('Selections saved.','success'); }
     catch(e) { toast(e.message,'error'); }
   }
 
@@ -1731,9 +1723,9 @@ const Page_review = (() => {
       keepTarget:   el('keep-target')?.value.trim()||null,
       reproduceStructure: el('reproduce-structure')?.checked!==false,
       selections: {...overrides},
-      deselectedGroups: [...deselectedGroups],
+      deselectedGroups: [...skippedFiles],
       deselectFilters: [...deselectFilters],
-      locked: Object.keys(locked).filter(p=>locked[p]).concat([...ignoredFiles])   // ignored files are hidden, so they stay where they are
+      locked: Object.keys(locked).filter(p=>locked[p])
     };
     if (!dryRun && Object.values(actions).includes('delete_permanent')) {
       if (!await confirm('⚠ Permanent delete','Files will be permanently deleted — no recovery possible.','Yes, delete permanently')) return;
