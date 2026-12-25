@@ -6,7 +6,7 @@
  * one lies on the other. The numbers are percentages on one scale for every check:
  * 0 is what two unrelated pictures get, 100 means no difference. Read by ui/js/grouping.js.
  */
-const { WIDTH, UNKNOWN } = require('../../ui/js/grouping');
+const { UNKNOWN } = require('../../ui/js/grouping');
 
 // What unrelated pictures get, and what a clean copy gets. Shared spots never reach 100%
 // in a copy of another size, because the smallest details are gone.

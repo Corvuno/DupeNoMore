@@ -190,7 +190,7 @@ function pointLookalikes(V, tables, i, least, keep, { votes, last, weight }) {
   return found;
 }
 
-const TOGETHER = 300;        // up to this many pictures, all of them are compared with each other
+const TOGETHER = 1000;       // up to this many pictures, all of them are compared with each other
 const HUBS = 100;            // in a larger set, each one is compared with the best connected ones
 
 /**

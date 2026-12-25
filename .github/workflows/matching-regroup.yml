@@ -20,5 +20,3 @@ jobs:
         with: { name: proof, path: out, run-id: "${{ env.run }}", github-token: "${{ github.token }}" }
       - run: npm ci --no-audit --no-fund
       - run: node tests/proof/regroup.js out
-      - name: The doubtful pairs, as text
-        run: base64 -w 1000 out/doubtful.jpg | sed 's/^/IMG /'

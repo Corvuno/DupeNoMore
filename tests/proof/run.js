@@ -33,7 +33,7 @@ async function main([dir, out, old]) {
     m.close();
     const saved = { files: some.map((f, i) => ({ path: f.name, md5: facts[i].md5, width: facts[i].width, height: facts[i].height })),
       same: r.same.map(p => p.map(x => at.get(x))), pairs: r.pairs.map(([a, b, ...x]) => [at.get(a), at.get(b), ...x]) };
-    const groups = Grouping.groupsAt(saved).map(g => [g.index, ...g.matches.map(x => x.index)]);
+    const { groups } = Grouping.gather(saved, Grouping.DEFAULT);
     table.push({ version: 'new', pictures: size, seconds: Math.round((Date.now() - start) / 1000), reading: Math.round(read / 1000), ...score(groups, some) });
     if (size === files.length) {
       fs.writeFileSync(path.join(out, 'pairs.json'), JSON.stringify(saved));
@@ -64,8 +64,8 @@ async function main([dir, out, old]) {
 
 /** The pairs that look most alike though the names say they differ: real copies in the public set, or mistakes. */
 async function doubtful(saved, files, to) {
-  const s = Grouping.tidy(), seen = new Set(), rows = [];
-  const worst = saved.pairs.filter(p => files[p[0]].truth !== files[p[1]].truth).map(p => [Grouping.margin(p, s), p]).sort((a, b) => b[0] - a[0]);
+  const seen = new Set(), rows = [];
+  const worst = saved.pairs.filter(p => files[p[0]].truth !== files[p[1]].truth).map(p => [Grouping.scoreOf(p), p]).sort((a, b) => b[0] - a[0]);
   for (const [, p] of worst) {
     const key = [files[p[0]].truth, files[p[1]].truth].sort().join();
     if (seen.has(key)) continue;
