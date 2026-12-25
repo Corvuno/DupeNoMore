@@ -894,6 +894,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Solution:**
 - "Dry run" button: simulates and shows results without modifying any files
 - "Run" button: executes after confirmation dialog
+- Run covers every group that is not deselected, also those a filter hides, because marks set under one filter still count under the next. The confirmation says how many it covers and how many of those are hidden
 - Permanent deletion shows a prominent warning about irreversibility
 
 ---

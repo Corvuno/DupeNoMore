@@ -1753,7 +1753,7 @@ const Page_review = (() => {
       if (!await confirm('⚠ Permanent delete','Files will be permanently deleted — no recovery possible.','Yes, delete permanently')) return;
     }
     const deselNote = deselectedGroups.size ? ' ('+deselectedGroups.size+' deselected groups will be skipped)' : '';
-    const count = groups.length - deselectedGroups.size, hidden = groups.length - getVisible().length;
+    const { count, hidden } = ReviewFilters.runScope(groups, getVisible(), deselectedGroups);
     if (!dryRun && !await confirm('Run actions','Apply to '+count+' groups?'+(hidden ? ' That includes '+hidden+' that your filters hide right now.' : '')+deselNote,'Run')) return;
     const res = el('action-result');
     if (res) { res.innerHTML='<div class="text-muted">Running…</div>'; res.classList.remove('hidden'); }
