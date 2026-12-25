@@ -114,69 +114,15 @@ describe('1. Test image properties', () => {
     expect(md5(orig)).not.toBe(md5(jpeg));
     expect(md5(orig)).not.toBe(md5(bright));
   });
-
-  test('hasher computes dhash for all images', async () => {
-    const { computeHashes, hammingDistance } = require('../../src/core/hasher');
-    for (const f of fs.readdirSync(imgDir)) {
-      const fp = path.join(imgDir, f);
-      const h = await computeHashes(fp, { algorithms:{dhash:true,phash:true}, thresholds:{} });
-      expect(h).toBeTruthy();
-      expect(h.md5).toBeTruthy();
-      if (f.endsWith('.png') || f.endsWith('.jpg')) {
-        expect(typeof h.dhash).toBe('string');
-        expect(h.dhash.length).toBeGreaterThanOrEqual(16); // 16+ chars (may include variants)
-        expect(typeof h.phash).toBe('string');
-      }
-    }
-  }, 30000);
-
-  test('identical images have identical dhash', async () => {
-    const { computeHashes, hammingDistance } = require('../../src/core/hasher');
-    const h1 = await computeHashes(path.join(imgDir,'Image.1.1.1.png'), { algorithms:{dhash:true}, thresholds:{} });
-    const h2 = await computeHashes(path.join(imgDir,'Image.1.2.1.png'), { algorithms:{dhash:true}, thresholds:{} });
-    expect(h1.dhash).toBe(h2.dhash);
-    expect(h1.md5).toBe(h2.md5);
-  });
-
-  test('visual variants have near-identical dhash (distance ≤ threshold)', async () => {
-    const { computeHashes, hammingDistance } = require('../../src/core/hasher');
-    const h1 = await computeHashes(path.join(imgDir,'Image.1.1.1.png'), { algorithms:{dhash:true}, thresholds:{} });
-    const h3 = await computeHashes(path.join(imgDir,'Image.1.3.2.jpg'), { algorithms:{dhash:true}, thresholds:{} });
-    const h4 = await computeHashes(path.join(imgDir,'Image.1.4.2.png'), { algorithms:{dhash:true}, thresholds:{} });
-
-    const dist13 = hammingDistance(h1.dhash, h3.dhash);
-    const dist14 = hammingDistance(h1.dhash, h4.dhash);
-    console.log(`  dhash dist 1.1↔1.3(jpeg): ${dist13}`);
-    console.log(`  dhash dist 1.1↔1.4(+bright): ${dist14}`);
-    expect(dist13).toBeLessThanOrEqual(12); // within typical threshold
-    expect(dist14).toBeLessThanOrEqual(8);
-  }, 30000);
-
-  test('different groups have large dhash distance', async () => {
-    const { computeHashes, hammingDistance } = require('../../src/core/hasher');
-    const h1 = await computeHashes(path.join(imgDir,'Image.1.1.1.png'), { algorithms:{dhash:true}, thresholds:{} });
-    const h2 = await computeHashes(path.join(imgDir,'Image.2.1.2.jpg'), { algorithms:{dhash:true}, thresholds:{} });
-    const h3 = await computeHashes(path.join(imgDir,'Image.3.1.1.png'), { algorithms:{dhash:true}, thresholds:{} });
-    const dist12 = hammingDistance(h1.dhash, h2.dhash);
-    const dist13 = hammingDistance(h1.dhash, h3.dhash);
-    console.log(`  dhash dist group1↔group2: ${dist12}, group1↔group3: ${dist13}`);
-    // Different patterns should be clearly distinct
-    expect(dist12).toBeGreaterThan(8);
-  }, 30000);
 });
 
 // ── Full scan with perceptual hashing ─────────────────────────────────────────
-describe('2. Full scan — MD5 + dhash + phash on real images', () => {
+describe('2. Full scan on real images', () => {
   test('scan finds all expected groups', async () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path: imgDir, active:true, recursive:false, index:0 }];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg','png'] };
-    cfg.scan = { ...cfg.scan, scanType:'images',
-      algorithms: { dhash:true, phash:true, ahash:false, whash:false, mhash:false, bhash:false },
-      thresholds: { dhash:8, phash:12, ahash:10, whash:10, mhash:10, bhash:10 },
-      ensureMin: 1,
-      matchLogic: 'threshold'
-    };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -199,12 +145,18 @@ describe('2. Full scan — MD5 + dhash + phash on real images', () => {
     }
   }, 90000);
 
-  test('MD5 identical pairs are CERTAIN groups', () => {
-    const md5Groups = state.result.groups.filter(g => g.matches?.some(m => m.md5_match));
-    expect(md5Groups.length).toBeGreaterThanOrEqual(2); // groups 1 and 3
-    for (const g of md5Groups) {
-      expect(g.confidenceLabel).toBe('certain');
+  test('byte-identical files are marked as such, and only pure exact groups are certain', () => {
+    const exact = state.result.groups.filter(g => g.matches.some(m => m.md5_match));
+    expect(exact.length).toBeGreaterThanOrEqual(2); // groups 1 and 3
+    for (const g of state.result.groups) {
+      expect(g.confidenceLabel === 'certain').toBe(g.matches.every(m => m.md5_match));
     }
+  });
+
+  test('re-saved and brightened versions are in the group of their original', () => {
+    const g = state.result.groups.find(x => x.source.includes('Image.1.'));
+    const names = [g.source, ...g.matches.map(m => m.path)].map(p => path.basename(p)).sort();
+    expect(names).toEqual(['Image.1.1.1.png', 'Image.1.2.1.png', 'Image.1.3.2.jpg', 'Image.1.4.2.png']);
   });
 
   test('Image.1 and Image.3 MD5 pairs are found', () => {
@@ -221,17 +173,6 @@ describe('2. Full scan — MD5 + dhash + phash on real images', () => {
     expect(uniqueInGroup).toBe(false);
   });
 
-  test('scan log shows algorithms and thresholds used', () => {
-    const msgs = state.result && (async()=>{})(); // loaded in scan test
-    const scan = { log: [] };
-    // Check via GET /api/scans/:id
-    return api.get('/api/scans/' + state.scanId).then(res => {
-      const msgs = res.body.log.map(l=>l.message).join('\n');
-      expect(msgs).toMatch(/dhash/);
-      expect(msgs).toMatch(/dhash:8/);
-      expect(msgs).toMatch(/ensureMin=1/);
-    });
-  });
 });
 
 // ── Review: smart defaults ────────────────────────────────────────────────────
@@ -349,7 +290,7 @@ describe('6. Export with real result data', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:imgDir, active:true, recursive:false, index:0 }];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg','png'] };
-    cfg.scan = { ...cfg.scan, algorithms:{dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false}, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
     const r = await api.post('/api/scans/start').send({});
     await waitForScan(api, r.body.id);
@@ -403,7 +344,7 @@ describe('8. Scan control: pause / resume / abort', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:imgDir, active:true, recursive:false, index:0 }];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg','png'] };
-    cfg.scan = { ...cfg.scan, algorithms:{dhash:true,phash:true,ahash:false,whash:false,mhash:false,bhash:false}, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
 
     const r = await api.post('/api/scans/start').send({});
@@ -428,22 +369,10 @@ describe('8. Scan control: pause / resume / abort', () => {
 
 // ── Config persistence ────────────────────────────────────────────────────────
 describe('9. Config round-trip', () => {
-  test('all scan settings persist correctly', async () => {
+  test('scan settings of older versions are dropped, the kind of scan is kept', async () => {
     const before = (await api.get('/api/config')).body;
-    before.scan.algorithms.dhash = true;
-    before.scan.algorithms.phash = true;
-    before.scan.thresholds.dhash = 6;
-    before.scan.ensureMin = 2;
-    before.scan.matchLogic = 'threshold';
-    before.scan.searchDepth = 3;
-
-    await api.post('/api/config').send(before);
-    const after = (await api.get('/api/config')).body;
-
-    expect(after.scan.algorithms.dhash).toBe(true);
-    expect(after.scan.thresholds.dhash).toBe(6);
-    expect(after.scan.ensureMin).toBe(2);
-    expect(after.scan.searchDepth).toBe(3);
+    await api.post('/api/config').send({ ...before, scan: { scanType: 'images', ensureMin: 2, thresholds: { dhash: 6 } } });
+    expect((await api.get('/api/config')).body.scan).toEqual({ scanType: 'images' });
   });
 
   test('folder list persists after multiple saves', async () => {
@@ -470,7 +399,7 @@ describe('10. Filter operations on real result', () => {
     const cfg = (await api.get('/api/config')).body;
     cfg.folders = [{ path:imgDir, active:true, recursive:false, index:0 }];
     cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg','png'] };
-    cfg.scan = { ...cfg.scan, algorithms:{dhash:false,phash:false,ahash:false,whash:false,mhash:false,bhash:false}, ensureMin:1 };
+    cfg.scan = { scanType: 'images' };
     await api.post('/api/config').send(cfg);
     const r = await api.post('/api/scans/start').send({});
     await waitForScan(api, r.body.id);

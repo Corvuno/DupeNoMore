@@ -1,124 +1,147 @@
 'use strict';
+/**
+ * What earlier scans learned about each file, so unchanged files are not read again.
+ *
+ *   hash_cache.db     one row per file: size, date, exact-copy code, dimensions,
+ *                     and where its fingerprints are kept
+ *   fingerprints.bin  the fingerprints themselves, one record after another. Too big
+ *                     for the database, which is rewritten as a whole on every save.
+ *
+ * A record starts with the file's exact-copy code (16 bytes), which is checked on
+ * reading, so a database and a fingerprint file that don't belong together do no harm.
+ */
 const path = require('path');
 const fs = require('fs');
 const { getDataDir } = require('./config');
+const { VIEW_BYTES, FINGERPRINT_VERSION } = require('./fingerprint');
 
-// Resolve wasm path relative to this file — works regardless of cwd
 const WASM_PATH = path.join(__dirname, '../../node_modules/sql.js/dist/sql-wasm.wasm');
+const HEAD = 16;
 
-let db = null;
-let dirty = false;
-let saveTimer = null;
-let _initPromise = null;
+let db = null, dirty = false, bin = null, binEnd = 0, timer = null, ready = null, hooked = false;
+const dbPath  = () => path.join(getDataDir(), 'hash_cache.db');
+const binPath = () => path.join(getDataDir(), 'fingerprints.bin');
 
 async function init() {
   try {
-    const initSqlJs = require('sql.js');
-    const SQL = await initSqlJs({ locateFile: () => WASM_PATH });
-
-    const dataDir = getDataDir();
-    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-    const dbPath = path.join(dataDir, 'hash_cache.db');
-
-    if (fs.existsSync(dbPath)) {
-      db = new SQL.Database(fs.readFileSync(dbPath));
-    } else {
-      db = new SQL.Database();
-    }
-
-    db.run(`CREATE TABLE IF NOT EXISTS file_hashes (
-      path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL,
-      md5 TEXT, dhash TEXT, phash TEXT, ahash TEXT, whash TEXT, mhash TEXT, bhash TEXT,
-      width INTEGER, height INTEGER, exif_date TEXT, updated_at INTEGER NOT NULL
+    const SQL = await require('sql.js')({ locateFile: () => WASM_PATH });
+    fs.mkdirSync(getDataDir(), { recursive: true });
+    db = fs.existsSync(dbPath()) ? new SQL.Database(fs.readFileSync(dbPath())) : new SQL.Database();
+    // Hashes of the matching method before version 2 are of no use any more
+    db.run('DROP TABLE IF EXISTS file_hashes');
+    db.run(`CREATE TABLE IF NOT EXISTS files (
+      path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL, md5 TEXT,
+      width INTEGER, height INTEGER, exif_date TEXT, version INTEGER, views INTEGER, offset INTEGER
     )`);
-
-    // Schema/hash versions. v1: wHash was broken before (same value for every
-    // image), so drop cached wHash values; they are recomputed on next scan.
-    const ver = db.exec('PRAGMA user_version')[0]?.values[0][0] || 0;
-    if (ver < 1) {
-      db.run('UPDATE file_hashes SET whash=NULL');
-      db.run('PRAGMA user_version = 1');
-      dirty = true;
+    bin = fs.openSync(binPath(), fs.constants.O_RDWR | fs.constants.O_CREAT);
+    binEnd = fs.fstatSync(bin).size;
+    timer = setInterval(flush, 5000);
+    timer.unref();
+    if (!hooked) {
+      hooked = true;
+      process.on('exit', flush);
+      process.on('SIGINT', () => { flush(); process.exit(0); });
     }
-
-    // Save DB to disk every 3s when dirty
-    setInterval(() => { if (dirty) _flush(dbPath); }, 3000);
-    process.on('exit', () => _flush(dbPath));
-    process.on('SIGINT', () => { _flush(dbPath); process.exit(0); });
-
-    return db;
   } catch (e) {
     console.warn('[hash_cache] Init failed, running without cache:', e.message);
-    return null;
+    db = null;
   }
 }
 
-function _flush(dbPath) {
+function ensureInit() { return ready || (ready = init()); }
+
+function flush() {
   if (!db || !dirty) return;
   try {
-    fs.writeFileSync(dbPath, Buffer.from(db.export()));
+    // Write next to it and swap, so a crash halfway leaves the old one whole
+    fs.writeFileSync(dbPath() + '.new', Buffer.from(db.export()));
+    fs.renameSync(dbPath() + '.new', dbPath());
     dirty = false;
-  } catch (e) {
-    console.warn('[hash_cache] Save failed:', e.message);
-  }
+  } catch (e) { console.warn('[hash_cache] Save failed:', e.message); }
 }
 
-function ensureInit() {
-  if (!_initPromise) _initPromise = init();
-  return _initPromise;
+function row(sql, args) {
+  const stmt = db.prepare(sql);
+  try { stmt.bind(args); return stmt.step() ? stmt.getAsObject() : null; } finally { stmt.free(); }
 }
 
-function get(filePath, mtime, size) {
+/** Facts about an unchanged file, with its fingerprints copied into `into` (a Buffer). Null when unknown. */
+function get(file, mtime, size, into) {
   if (!db) return null;
   try {
-    const stmt = db.prepare('SELECT * FROM file_hashes WHERE path=? AND mtime=? AND size=?');
-    stmt.bind([filePath, mtime, size]);
-    const row = stmt.step() ? stmt.getAsObject() : null;
-    stmt.free();
-    return row;
+    const r = row('SELECT * FROM files WHERE path=? AND mtime=? AND size=? AND version=?', [file, mtime, size, FINGERPRINT_VERSION]);
+    if (!r) return null;
+    if (r.views > 0) {
+      const bytes = r.views * VIEW_BYTES, head = Buffer.alloc(HEAD);
+      if (!into || into.length < bytes) return null;
+      if (fs.readSync(bin, head, 0, HEAD, r.offset) !== HEAD || head.toString('hex') !== r.md5) return null;
+      if (fs.readSync(bin, into, 0, bytes, r.offset + HEAD) !== bytes) return null;
+    }
+    return { md5: r.md5, width: r.width || 0, height: r.height || 0, exif_date: r.exif_date, views: r.views };
   } catch { return null; }
 }
 
-function set(filePath, mtime, size, hashes) {
+/**
+ * Remember a file. facts: { md5, width, height, exif_date, views }, prints: the fingerprints as one Buffer.
+ * views 0: nothing in it could be shown; -1: the same, but ffmpeg was not there to try.
+ */
+function set(file, mtime, size, facts, prints) {
   if (!db) return;
   try {
-    db.run(
-      `INSERT OR REPLACE INTO file_hashes
-        (path,mtime,size,md5,dhash,phash,ahash,whash,mhash,bhash,width,height,exif_date,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [filePath, mtime, size,
-       hashes.md5||null, hashes.dhash||null, hashes.phash||null,
-       hashes.ahash||null, hashes.whash||null, hashes.mhash||null, hashes.bhash||null,
-       hashes.width||null, hashes.height||null, hashes.exif_date||null, Date.now()]
-    );
+    const offset = binEnd;
+    if (facts.views > 0) {
+      fs.writeSync(bin, Buffer.from(facts.md5, 'hex'), 0, HEAD, offset);
+      fs.writeSync(bin, prints, 0, prints.length, offset + HEAD);
+      binEnd = offset + HEAD + prints.length;
+    }
+    db.run('INSERT OR REPLACE INTO files (path,mtime,size,md5,width,height,exif_date,version,views,offset) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      [file, mtime, size, facts.md5, facts.width || 0, facts.height || 0, facts.exif_date || null, FINGERPRINT_VERSION, facts.views || 0, offset]);
     dirty = true;
   } catch (e) { console.warn('[hash_cache] set error:', e.message); }
 }
 
-function invalidate(filePath) {
-  if (!db) return;
-  try { db.run('DELETE FROM file_hashes WHERE path=?', [filePath]); dirty = true; } catch {}
+/** Drop fingerprints that no row points to any more, once they take up most of the file. */
+function compact(least = 200 * 1024 * 1024) {
+  if (!db) return false;
+  const used = row(`SELECT COALESCE(SUM(${HEAD} + views * ${VIEW_BYTES}), 0) AS bytes FROM files WHERE views > 0`, []).bytes;
+  if (binEnd < least || binEnd < used * 2) return false;
+  const rows = db.exec('SELECT path, offset, views FROM files WHERE views > 0 ORDER BY offset')[0]?.values || [];
+  const tmp = binPath() + '.new', out = fs.openSync(tmp, 'w+');
+  let end = 0;
+  db.run('BEGIN');
+  for (const [file, offset, views] of rows) {
+    const rec = Buffer.alloc(HEAD + views * VIEW_BYTES);
+    fs.readSync(bin, rec, 0, rec.length, offset);
+    fs.writeSync(out, rec, 0, rec.length, end);
+    db.run('UPDATE files SET offset=? WHERE path=?', [end, file]);
+    end += rec.length;
+  }
+  db.run('COMMIT');
+  fs.closeSync(bin); fs.closeSync(out);
+  fs.renameSync(tmp, binPath());
+  bin = fs.openSync(binPath(), 'r+'); binEnd = end; dirty = true;
+  flush();
+  return true;
 }
 
 function close() {
-  const dbPath = path.join(getDataDir(), 'hash_cache.db');
-  _flush(dbPath);
+  flush();
+  clearInterval(timer);
+  if (bin !== null) { try { fs.closeSync(bin); } catch {} bin = null; }
   if (db) { try { db.close(); } catch {} db = null; }
+  ready = null; dirty = false;
+}
+
+/** Forget everything and start afresh. */
+async function clear() {
+  close();
+  for (const p of [dbPath(), binPath()]) fs.rmSync(p, { force: true });
+  await ensureInit();
 }
 
 function stats() {
-  if (!db) return { count: 0 };
-  try {
-    const res = db.exec('SELECT COUNT(*) FROM file_hashes');
-    return { count: res[0]?.values[0][0] || 0 };
-  } catch { return { count: 0 }; }
+  if (!db) return { count: 0, bytes: 0 };
+  return { count: row('SELECT COUNT(*) AS n FROM files', []).n, bytes: binEnd };
 }
 
-async function getAsync(filePath, mtime, size) {
-  await ensureInit(); return get(filePath, mtime, size);
-}
-async function setAsync(filePath, mtime, size, hashes) {
-  await ensureInit(); return set(filePath, mtime, size, hashes);
-}
-
-module.exports = { get, set, getAsync, setAsync, invalidate, close, stats, ensureInit };
+module.exports = { ensureInit, get, set, compact, clear, close, stats };

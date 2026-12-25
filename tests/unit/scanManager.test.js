@@ -19,7 +19,7 @@ function getManager() {
 
 const EMPTY_CONFIG = {
   folders: [], filters: { minSizeKB: 0, extensions: ['jpg'], includeVideos: false, excludePatterns: [], skipSystemFolders: false },
-  scan: { algorithms: { dhash: true }, thresholds: { dhash: 8 }, ensureMin: 1, matchLogic: 'threshold' },
+  scan: { scanType: 'images' },
   settings: { scansDir: null }
 };
 

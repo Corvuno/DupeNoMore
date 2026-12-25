@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const Grouping = require('../../ui/js/grouping');
 
 function getResultFiles(scansDir) {
   if (!fs.existsSync(scansDir)) return [];
@@ -8,30 +9,84 @@ function getResultFiles(scansDir) {
     .filter(f => f.endsWith('.json') && (f.startsWith('duplicates_') || f.startsWith('imported_') || f.startsWith('interim_') || f.startsWith('filescan_')))
     .map(f => {
       const full = path.join(scansDir, f);
-      let groupCount = 0;
-      let scannedAt = null;
+      let groupCount = 0, scannedAt = null, scanType = 'images', settingsSummary = '';
       try {
-        const raw = fs.readFileSync(full, 'utf8');
-        const parsed = JSON.parse(raw);
+        const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
         groupCount = parsed.groupCount || parsed.groups?.length || 0;
         scannedAt = parsed.scannedAt || null;
-        // Extract scan settings summary for display
-        const sc = parsed.scanConfig?.scan || {};
-        const algos = Object.entries(sc.algorithms||{}).filter(([,v])=>v).map(([k])=>k);
-        const ths = sc.thresholds || {};
-        var settingsSummary = algos.length
-          ? algos.map(a => a + ':' + (ths[a]??10)).join(' ') + ' eMin=' + (sc.ensureMin??1) + ' d=' + (sc.searchDepth??1)
-          : (parsed.scanType === 'files' ? 'file scan' : 'MD5 only');
-        var scanType = parsed.scanType || 'images';
+        scanType = parsed.scanType || 'images';
+        settingsSummary = scanType === 'files' ? 'file scan' : `${(parsed.totalFiles || 0).toLocaleString('en-GB')} files`;
       } catch {}
-      return { filename: f, path: full, groupCount, scannedAt, scanType: scanType || 'images', settingsSummary: settingsSummary || '' };
+      return { filename: f, path: full, groupCount, scannedAt, scanType, settingsSummary };
     })
     .sort((a, b) => (b.filename || '').localeCompare(a.filename || ''));
 }
 
-function loadResult(filePath) {
-  const raw = fs.readFileSync(filePath, 'utf8');
-  return JSON.parse(raw);
+// ── What a scan saves ────────────────────────────────────────────────────────
+// Not groups, but the files that look like another one and how much (the joins),
+// so the groups can be made for any strictness later. See ui/js/grouping.js.
+function packResult(files, joins, level = Grouping.DEFAULT) {
+  const used = new Set(joins.flatMap(([a, b]) => [a, b]));
+  const kept = files.filter(f => used.has(f.path));       // in folder order: the first of a group is the one to keep
+  const at = new Map(kept.map((f, i) => [f.path, i]));
+  const result = {
+    level,
+    files: kept.map(fileFacts),
+    tree: joins.map(([a, b, score]) => [at.get(a), at.get(b), Math.round(score * 1e4) / 1e4])
+  };
+  result.groupCount = Grouping.countAt(result, level).groups;
+  return result;
+}
+
+function fileFacts(f) {
+  const w = f.width || 0, h = f.height || 0;
+  return {
+    path: f.path, md5: f.md5, size: f.size, size_fmt: fmtSize(f.size), width: w, height: h,
+    megapixels: Math.round(w * h / 100000) / 10,
+    mtime_fmt: f.mtime ? new Date(f.mtime).toISOString().split('T')[0] : null,
+    exif_date: f.exif_date || null
+  };
+}
+
+function fmtSize(b) {
+  if (!b) return '0 B';
+  if (b < 1024)    return b + ' B';
+  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+  return (b / 1048576).toFixed(2) + ' MB';
+}
+
+/** A saved result, with its groups at the given level (or the level it was last viewed at). */
+function loadResult(filePath, level) {
+  const result = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  if (Grouping.canRegroup(result)) {
+    result.level = Grouping.clamp(level ?? result.level);
+    result.groups = Grouping.groupsAt(result, result.level);
+    result.groupCount = result.groups.length;
+  }
+  return result;
+}
+
+// The groups follow from the files and joins, so they are not written next to them
+function saveResult(filePath, result) {
+  const { groups, ...rest } = result;
+  fs.writeFileSync(filePath, JSON.stringify(Grouping.canRegroup(result) ? rest : result));
+}
+
+/** Remember where the slider was left. */
+function saveLevel(filePath, level) {
+  const result = loadResult(filePath, level);
+  if (!Grouping.canRegroup(result)) throw new Error('This older result has fixed groups');
+  saveResult(filePath, result);
+  return { level: result.level, groupCount: result.groupCount };
+}
+
+/** Files that clean-up took away stay out of a result the slider can regroup. */
+function markGone(filePath, paths) {
+  const result = loadResult(filePath);
+  if (!Grouping.canRegroup(result)) return;
+  for (const f of result.files) if (paths.has(f.path)) f.out = true;
+  result.groupCount = Grouping.countAt(result, result.level).groups;
+  saveResult(filePath, result);
 }
 
 function deleteResult(filePath) {
@@ -39,90 +94,55 @@ function deleteResult(filePath) {
   fs.unlinkSync(filePath);
 }
 
-// Filter groups from result file and save back
+// Take groups out of a saved result. In a result the slider can regroup, taking a
+// group out means taking its files out, so they don't come back at another level.
 function filterGroups(filePath, filterType, filterValue) {
   const result = loadResult(filePath);
-  const before = result.groups.length;
-  let removed = 0;
+  const before = result.groups;
+  const live = Grouping.canRegroup(result);
+  const out = new Set();                       // files to take out of a live result
   let missingFiles = 0;
 
   if (filterType === 'missing') {
-    // Re-check the disk: drop files that were moved/deleted outside the app since the scan.
-    // If a group's source is gone, the first remaining match becomes the source. Groups left
-    // with fewer than two files are no longer duplicates and are removed.
-    const exists = p => { try { return fs.existsSync(p); } catch { return false; } };
-    result.groups = result.groups.filter(g => {
-      const matches = (g.matches || []).filter(m => exists(m.path));
-      missingFiles += (g.matches || []).length - matches.length;
-      let sourceOk = exists(g.source);
-      if (!sourceOk) {
-        missingFiles++;
-        const promoted = matches.shift();
-        if (promoted) {
-          const { path: p, distances, md5_match, ...info } = promoted;
-          g.source = p;
-          g.source_info = { ...(g.source_info || {}), ...info };
-          sourceOk = true;
-        }
-      }
-      g.matches = matches;
-      const keep = sourceOk && matches.length > 0;
-      if (!keep) removed++;
-      return keep;
-    });
-  } else if (filterType === 'folder') {
-    result.groups = result.groups.filter(g => {
-      const inFolder = g.source.startsWith(filterValue) ||
-        (g.matches || []).some(m => m.path.startsWith(filterValue));
-      if (inFolder) removed++;
-      return !inFolder;
-    });
-  } else if (filterType === 'singletons') {
-    result.groups = result.groups.filter(g => {
-      const isSingleton = !g.matches || g.matches.length === 0;
-      if (isSingleton) removed++;
-      return !isSingleton;
-    });
-  } else if (filterType === 'empty') {
-    result.groups = result.groups.filter(g => {
-      const isEmpty = !g.matches || g.matches.length === 0;
-      if (isEmpty) removed++;
-      return !isEmpty;
-    });
-  } else if (filterType === 'match_pct_below' || filterType === 'match_pct_above' || filterType === 'match_pct_range') {
-    let thresholdLo, thresholdHi;
-    if (filterType === 'match_pct_range') {
-      const parts = String(filterValue).split(/[-–]/);
-      thresholdLo = parseFloat(parts[0]) || 0;
-      thresholdHi = parseFloat(parts[1]) || 100;
-    } else {
-      thresholdLo = thresholdHi = parseFloat(filterValue) || 0;
-    }
-    result.groups = result.groups.filter(g => {
-      let bestPct = 0;
-      for (const m of (g.matches || [])) {
-        if (m.md5_match) { bestPct = 100; break; }
-        if (m.distances) {
-          const vals = Object.values(m.distances).filter(v => typeof v === 'number');
-          if (vals.length) {
-            const pct = Math.round((1 - Math.min(...vals) / 64) * 100);
-            if (pct > bestPct) bestPct = pct;
-          }
-        }
-      }
-      let shouldRemove;
-      if (filterType === 'match_pct_below') shouldRemove = bestPct < thresholdLo;
-      else if (filterType === 'match_pct_above') shouldRemove = bestPct > thresholdHi;
-      else shouldRemove = bestPct >= thresholdLo && bestPct <= thresholdHi; // range: remove BETWEEN
-      if (shouldRemove) removed++;
-      return !shouldRemove;
-    });
+    // Re-check the disk: drop files that were moved or deleted outside the app since the
+    // scan. When the file to keep is gone, the next one takes its place.
+    const gone = p => { try { return !fs.existsSync(p); } catch { return true; } };
+    if (live) for (const f of result.files) if (!f.out && gone(f.path)) out.add(f.path);
+    const fix = groups => groups.map(g => {
+      const matches = g.matches.filter(m => !gone(m.path));
+      if (!gone(g.source)) return { ...g, matches };
+      const { path: source, distances, md5_match, score, ...info } = matches.shift() || {};
+      return { ...g, source, source_info: { ...g.source_info, ...info }, matches };
+    }).filter(g => g.source && g.matches.length);
+    for (const g of before) missingFiles += [g.source, ...(g.matches || []).map(m => m.path)].filter(gone).length;
+    if (live) result.fixed = fix(result.fixed || []); else result.groups = fix(before.map(g => ({ ...g, matches: g.matches || [] })));
+  } else {
+    const best = g => Math.max(0, ...(g.matches || []).map(m => Grouping.percent(m) ?? 0));
+    const [lo, hi] = filterType === 'match_pct_range'
+      ? String(filterValue).split(/[-–]/).map((v, i) => parseFloat(v) || (i ? 100 : 0))
+      : [parseFloat(filterValue) || 0, parseFloat(filterValue) || 0];
+    const unwanted = {
+      folder:          g => [g.source, ...(g.matches || []).map(m => m.path)].some(p => p.startsWith(filterValue)),
+      singletons:      g => !g.matches?.length,
+      empty:           g => !g.matches?.length,
+      match_pct_below: g => best(g) < lo,
+      match_pct_above: g => best(g) > lo,
+      match_pct_range: g => best(g) >= lo && best(g) <= hi
+    }[filterType] || (() => false);
+    if (live) {
+      const own = new Set(result.files.map(f => f.path)), fixed = new Set(result.fixed || []);
+      for (const g of before) if (!fixed.has(g) && unwanted(g)) for (const p of [g.source, ...g.matches.map(m => m.path)]) if (own.has(p)) out.add(p);
+      result.fixed = (result.fixed || []).filter(g => !unwanted(g));
+    } else result.groups = before.filter(g => !unwanted(g));
   }
 
+  if (live) {
+    for (const f of result.files) if (out.has(f.path)) f.out = true;
+    result.groups = Grouping.groupsAt(result, result.level);
+  }
   result.groupCount = result.groups.length;
-  fs.writeFileSync(filePath, JSON.stringify(result, null, 2));
-
-  return { removed, remaining: result.groups.length, missingFiles };
+  saveResult(filePath, result);
+  return { removed: before.length - result.groups.length, remaining: result.groups.length, missingFiles };
 }
 
 // Save/load selection overrides
@@ -159,4 +179,4 @@ function loadDeselectedGroups(dataDir, resultFile) {
   } catch { return []; }
 }
 
-module.exports = { getResultFiles, loadResult, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };
+module.exports = { packResult, getResultFiles, loadResult, saveLevel, markGone, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };

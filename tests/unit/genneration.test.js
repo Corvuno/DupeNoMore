@@ -1,174 +1,118 @@
 'use strict';
 /**
- * Real-image matching tests on the "Genneration" set (215 AI-generated
- * drawings supplied by the project owner, see tests/fixtures/genneration).
+ * Accuracy of the matching on real pictures: the "Genneration" set (AI-generated
+ * drawings supplied by the project owner) and copies made of them here.
  *
- * truth.exact — the same picture saved again (different file size / JPEG
- *               compression, same pixels to the eye). Every perceptual
- *               preset should put each of these in one group.
- * truth.near  — the same drawing with small visible differences (contrast,
- *               a few strokes). Looser presets should group them.
- * Everything else is a different picture, even when it is another drawing
- * of the same pose (the set has ~50 of the woman-at-the-railing drawing).
- *
- * hashes.json holds the hashes of all 215 files, so the preset table below
- * runs on the whole set; images/ holds a 31-file subset so the hasher itself
- * is also tested on real files.
+ * truth.exact — the same picture saved again (other file size or compression).
+ * truth.near  — the same drawing with small visible differences.
+ * Everything else is a different picture, even when it is another drawing of the
+ * same pose. images/ holds a 31-file subset, enough to run the real thing on.
  */
+const path  = require('path');
+const fs    = require('fs');
+const os    = require('os');
+const sharp = require('sharp');
+const { Matcher } = require('../../src/core/matcher');
+const { packResult } = require('../../src/core/results');
+const Grouping = require('../../ui/js/grouping');
 
-const path = require('path');
-const fs   = require('fs');
-const { computeHashes, hammingDistance } = require('../../src/core/hasher');
-const { buildGroups } = require('../../src/core/comparator');
-const { loadProfiles } = require('../../src/core/config');
+const FIX  = path.join(__dirname, '../fixtures/genneration');
+const DATA = JSON.parse(fs.readFileSync(path.join(FIX, 'hashes.json'), 'utf8'));
+const file = n => path.join(FIX, 'images', n);
 
-const FIX     = path.join(__dirname, '../fixtures/genneration');
-const DATA    = JSON.parse(fs.readFileSync(path.join(FIX, 'hashes.json'), 'utf8'));
-const ALGOS   = ['dhash', 'phash', 'ahash', 'whash', 'mhash', 'bhash'];
-const profile = id => loadProfiles().find(p => p.id === id).scan;
-
-// Score buildGroups output against the truth.
-function score(groups, names) {
-  const inSet = new Set(names);
-  const gid = new Map();
-  groups.forEach((g, k) => [g.source, ...g.matches.map(m => m.path)].forEach(p => gid.set(p, k)));
-  const same = (a, b) => gid.has(a) && gid.get(a) === gid.get(b);
-  const together = c => c.every(n => same(n, c[0]));
-  const exact = DATA.truth.exact.filter(c => c.every(n => inSet.has(n)));
-  const near  = DATA.truth.near.filter(c => c.every(n => inSet.has(n)));
-
-  const unit = new Map(); // file → its truth unit (near set, else exact group)
-  exact.forEach((c, k) => c.forEach(n => unit.set(n, 'e' + k)));
-  near.forEach((c, k)  => c.forEach(n => unit.set(n, 'n' + k)));
-  const exactOf = new Map();
-  exact.forEach((c, k) => c.forEach(n => exactOf.set(n, k)));
-
-  let nearPairs = 0, nearFound = 0;
-  for (const c of near) for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) {
-    if (exactOf.has(c[i]) && exactOf.get(c[i]) === exactOf.get(c[j])) continue;
-    nearPairs++;
-    if (same(c[i], c[j])) nearFound++;
-  }
-  let wrongGroups = 0, largest = 0;
-  for (const g of groups) {
-    const members = [g.source, ...g.matches.map(m => m.path)];
-    largest = Math.max(largest, members.length);
-    if (new Set(members.map(n => unit.get(n) || n)).size > 1) wrongGroups++;
-  }
-  return {
-    exactFound: exact.filter(together).length, exactTotal: exact.length,
-    nearFound, nearPairs, wrongGroups, largest
-  };
+async function match(paths) {
+  const files = paths.map(p => ({ path: p, mtime: 1, size: fs.statSync(p).size }));
+  const m = new Matcher();
+  try {
+    await m.read(files, null, (f, facts) => Object.assign(f, facts));
+    return packResult(files, await m.compare());
+  } finally { m.close(); }
 }
+const groupsAt = (result, level) => Grouping.groupsAt(result, level).map(g => [g.source, ...g.matches.map(m => m.path)]);
 
-const hashedFiles = () => DATA.files.map(f => ({ ...f, path: f.name }));
+describe('the drawings as they are', () => {
+  const names = DATA.imagesInRepo, inSet = new Set(names);
+  const exact = DATA.truth.exact.filter(c => c.every(n => inSet.has(n)));
+  let result;
+  beforeAll(async () => { result = await match(names.map(file)); }, 60000);
 
-describe('Genneration set — whole set (stored hashes)', () => {
-  test('truth covers the expected files', () => {
-    expect(DATA.files).toHaveLength(215);
-    expect(DATA.truth.exact).toHaveLength(53);
-    expect(DATA.truth.near).toHaveLength(4);
+  test.each([0.95, Grouping.DEFAULT, 0.75, 0.6])('at %s every re-saved copy is with its original', level => {
+    const groups = groupsAt(result, level);
+    expect(exact.length).toBeGreaterThan(5);
+    for (const c of exact) expect(groups.some(g => c.every(n => g.includes(file(n))))).toBe(true);
   });
 
-  test('re-saved copies stay within a few bits on every algorithm', () => {
-    const byName = new Map(DATA.files.map(f => [f.name, f]));
-    for (const c of DATA.truth.exact) {
-      for (let i = 1; i < c.length; i++) {
-        const a = byName.get(c[0]), b = byName.get(c[i]);
-        expect(hammingDistance(a.dhash, b.dhash)).toBeLessThanOrEqual(8);
-        expect(hammingDistance(a.phash, b.phash)).toBeLessThanOrEqual(2);
-        expect(hammingDistance(a.whash, b.whash)).toBeLessThanOrEqual(4);
-      }
-    }
+  test('at 97% nothing but the same picture is grouped', () => {
+    const unit = new Map();
+    [...DATA.truth.exact, ...DATA.truth.near].forEach((c, k) => c.forEach(n => unit.set(n, k)));
+    const mixed = groupsAt(result, 0.97).filter(g => new Set(g.map(p => unit.get(path.basename(p)) ?? p)).size > 1);
+    expect(mixed).toEqual([]);
   });
 
-  // Current behaviour of every built-in preset on this set. This is a
-  // baseline, not a target: when a preset or the comparator changes, update
-  // the numbers on purpose and say why in the commit.
-  //   exactFound/53  re-saved copies grouped together
-  //   nearFound/17   near-duplicate pairs grouped together
-  //   wrongGroups    groups that mix different pictures
-  //   largest        size of the largest group
-  const BASELINE = {
-    exact_only:    { exactFound:  0, nearFound:  0, wrongGroups:  0, largest:  0 },
-    quick:         { exactFound: 48, nearFound:  4, wrongGroups:  0, largest:  3 },
-    strict:        { exactFound: 46, nearFound:  4, wrongGroups:  0, largest:  3 },
-    balanced:      { exactFound: 53, nearFound: 17, wrongGroups: 14, largest: 54 },
-    media_library: { exactFound: 53, nearFound:  8, wrongGroups:  0, largest:  4 },
-    thorough:      { exactFound: 53, nearFound: 17, wrongGroups: 14, largest: 56 },
-    loose:         { exactFound: 53, nearFound: 17, wrongGroups: 16, largest: 63 },
-    aggressive:    { exactFound: 53, nearFound: 17, wrongGroups: 16, largest: 63 },
-    web_downloads: { exactFound: 53, nearFound: 17, wrongGroups: 16, largest: 63 },
-    max_coverage:  { exactFound: 53, nearFound: 17, wrongGroups: 17, largest: 91 },
-  };
-
-  test.each(Object.keys(BASELINE))('preset %s matches its baseline', async (id) => {
-    const groups = await buildGroups(hashedFiles(), profile(id));
-    const s = score(groups, DATA.files.map(f => f.name));
-    expect(s.exactTotal).toBe(53);
-    expect(s.nearPairs).toBe(17);
-    expect({ exactFound: s.exactFound, nearFound: s.nearFound, wrongGroups: s.wrongGroups, largest: s.largest })
-      .toEqual(BASELINE[id]);
-  });
-
-  test('raising a threshold never splits a group (monotonic)', async () => {
-    const pairsTogether = groups => {
-      const set = new Set();
-      for (const g of groups) {
-        const m = [g.source, ...g.matches.map(x => x.path)].sort();
-        for (let i = 0; i < m.length; i++) for (let j = i + 1; j < m.length; j++) set.add(m[i] + '|' + m[j]);
-      }
-      return set;
-    };
-    let prev = null;
-    for (const t of [4, 8, 12, 16, 20]) {
-      const sc = { algorithms: { dhash: true, phash: true, ahash: true }, thresholds: { dhash: t, phash: t, ahash: t }, ensureMin: 1 };
-      const cur = pairsTogether(await buildGroups(hashedFiles(), sc));
-      if (prev) for (const p of prev) expect(cur.has(p)).toBe(true);
-      prev = cur;
+  test('moving the slider looser only ever joins groups', () => {
+    let before = [];
+    for (let level = 1; level >= Grouping.FLOOR; level -= 0.05) {
+      const now = groupsAt(result, level);
+      for (const g of before) expect(now.some(h => g.every(p => h.includes(p)))).toBe(true);
+      before = now;
     }
   });
 });
 
-describe('Genneration set — real files', () => {
-  const names = DATA.imagesInRepo;
-  const stored = new Map(DATA.files.map(f => [f.name, f]));
-  let hashed;
+describe('every kind of copy, with no setting for any of them', () => {
+  const EDITS = {
+    'half size':        s => s.resize({ width: 512 }),
+    'heavily compressed': s => s.jpeg({ quality: 15 }),
+    'mirrored':         s => s.flop(),
+    'turned a quarter': s => s.rotate(90),
+    'upside down':      s => s.rotate(180),
+    'turned a little':  s => s.rotate(7, { background: '#fff' }),
+    'grey':             s => s.greyscale(),
+    'other colours':    s => s.modulate({ hue: 120, saturation: 1.5 }),
+    'darker':           s => s.linear(0.6, 0),
+    'with a border':    s => s.extend({ top: 80, bottom: 80, left: 80, right: 80, background: '#222' }),
+    'cropped':          (s, m) => s.extract({ left: Math.round(m.width * .15), top: Math.round(m.height * .1), width: Math.round(m.width * .75), height: Math.round(m.height * .75) }),
+    'cropped and mirrored': (s, m) => s.extract({ left: 0, top: Math.round(m.height * .2), width: m.width, height: Math.round(m.height * .75) }).flop(),
+    'windows bitmap':   null,
+  };
+  let dir, result, originals;
+
+  // A 24-bit bitmap, which sharp can neither write nor read
+  async function bitmap(from, to) {
+    const { data, info } = await sharp(from).resize({ width: 600 }).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+    const { width: w, height: h } = info, row = Math.ceil(w * 3 / 4) * 4, out = Buffer.alloc(54 + row * h);
+    out.write('BM'); out.writeUInt32LE(out.length, 2); out.writeUInt32LE(54, 10); out.writeUInt32LE(40, 14);
+    out.writeInt32LE(w, 18); out.writeInt32LE(h, 22); out.writeUInt16LE(1, 26); out.writeUInt16LE(24, 28);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++)
+      out[54 + (h - 1 - y) * row + x * 3 + 2 - c] = data[(y * w + x) * 3 + c];
+    fs.writeFileSync(to, out);
+  }
 
   beforeAll(async () => {
-    const cfg = { compareSize: 16, algorithms: Object.fromEntries(ALGOS.map(a => [a, true])) };
-    hashed = await Promise.all(names.map(async n => ({ name: n, path: n, ...(await computeHashes(path.join(FIX, 'images', n), cfg)) })));
-  }, 60000);
-
-  test('all subset images are present', () => {
-    for (const n of names) expect(fs.existsSync(path.join(FIX, 'images', n))).toBe(true);
-  });
-
-  test('hashes of the real files match the stored hashes', () => {
-    // A different libvips/libjpeg build may round a few pixels differently,
-    // so allow a couple of bits; anything more means the hasher changed.
-    for (const h of hashed) {
-      const s = stored.get(h.name);
-      expect(h.md5).toBe(s.md5);
-      for (const a of ALGOS) expect(hammingDistance(h[a], s[a])).toBeLessThanOrEqual(a === 'dhash' || a === 'ahash' ? 4 : 2);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-edits-'));
+    // One picture of each kind, so any mix-up between them is a mistake
+    const seen = new Set(DATA.truth.exact.concat(DATA.truth.near).flatMap(c => c.slice(1)));
+    originals = DATA.imagesInRepo.filter(n => !seen.has(n)).filter((n, i) => i % 4 === 0).slice(0, 4);
+    const all = [];
+    for (const [k, n] of originals.entries()) {
+      const own = path.join(dir, `${k}-original.jpg`);
+      fs.copyFileSync(file(n), own); all.push(own);
+      const meta = await sharp(own).metadata();
+      await Promise.all(Object.entries(EDITS).map(async ([name, edit]) => {
+        const to = path.join(dir, `${k}-${name}.${edit ? 'jpg' : 'bmp'}`);
+        if (edit) await edit(sharp(own), meta).toFile(to); else await bitmap(own, to);
+        all.push(to);
+      }));
     }
-  });
+    result = await match(all.sort());
+  }, 120000);
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  test('wHash differs between different pictures', () => {
-    expect(new Set(hashed.map(h => h.whash)).size).toBeGreaterThan(names.length / 2);
-  });
-
-  test('media_library groups every re-saved copy in the subset without mixing pictures', async () => {
-    const groups = await buildGroups(hashed.map(h => ({ ...h })), profile('media_library'));
-    const s = score(groups, names);
-    expect(s.exactFound).toBe(s.exactTotal);
-    expect(s.wrongGroups).toBe(0);
-  });
-
-  test('strict finds the re-saved copies in the subset that it can see', async () => {
-    const groups = await buildGroups(hashed.map(h => ({ ...h })), profile('strict'));
-    const s = score(groups, names);
-    expect(s.wrongGroups).toBe(0);
-    expect(s.exactFound).toBeGreaterThan(0);
+  test.each(Object.keys(EDITS))('%s', name => {
+    const groups = groupsAt(result, 0.85);
+    originals.forEach((_, k) => {
+      const g = groups.find(x => x.includes(path.join(dir, `${k}-original.jpg`))) || [];
+      expect(g.map(p => path.parse(p).name)).toContain(`${k}-${name}`);
+    });
   });
 });

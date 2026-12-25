@@ -2,6 +2,7 @@
 const fs   = require('fs');
 const path = require('path');
 const configMgr = require('../core/config');
+const { loadResult, markGone } = require('./results');
 
 // ── Persistent undo log ──────────────────────────────────────────────────────
 // The app auto-restarts on crash, so an in-memory undo log would be lost while
@@ -182,33 +183,36 @@ function pickWinner(allFiles, strategy) {
 }
 
 async function executeActions(resultFile, actionSpec, dryRun = false) {
-  const raw    = fs.readFileSync(resultFile, 'utf8');
-  const result = JSON.parse(raw);
+  const { groups } = loadResult(resultFile, actionSpec.level);      // the groups as the user saw them
   const log    = [];
   const stats  = { recycled: 0, moved: 0, deleted: 0, kept: 0, skipped: 0, errors: 0 };
 
   const { actions, removeTarget, keepTarget, reproduceStructure, selections, locked, deselectFilters, deselectedGroups } = actionSpec;
   const lockedSet = new Set(locked || []);
-  // Groups the user unticked in the review screen, identified by their source path.
-  // Every file in such a group is left untouched (not removed, not moved).
+  // Files of the groups the user unticked in the review screen. A group with any of them
+  // is left untouched (not removed, not moved), at whatever level it was unticked.
   const deselectedSet = new Set(deselectedGroups || []);
 
-  // Auto-populate selections for groups where none are set
+  // Groups the user was looking at. Ignored groups are not among them and must be left alone.
+  const onPage = Array.isArray(actionSpec.groups) ? new Set(actionSpec.groups) : null;
+  const chosen = groups.filter(g => !onPage || onPage.has(g.source));
+
+  // Groups without any mark: only byte-for-byte copies go, whatever merely looks alike stays
   const effectiveSelections = { ...(selections || {}) };
-  for (const group of result.groups) {
+  for (const group of chosen) {
     const allF = [
       { path: group.source },
       ...(group.matches || []).map(m => ({ path: m.path }))
     ];
     if (!allF.some(f => effectiveSelections[f.path])) {
       effectiveSelections[group.source] = 'keep';
-      (group.matches || []).forEach(m => { effectiveSelections[m.path] = 'remove'; });
+      (group.matches || []).forEach(m => { effectiveSelections[m.path] = m.md5_match ? 'remove' : 'keep'; });
     }
   }
 
-  for (const group of result.groups) {
-    if (deselectedSet.has(group.source)) {
-      const paths = [group.source, ...(group.matches || []).map(m => m.path)];
+  for (const group of chosen) {
+    const paths = [group.source, ...(group.matches || []).map(m => m.path)];
+    if (paths.some(p => deselectedSet.has(p))) {
       for (const p of paths) {
         log.push({ file: p, action: 'skipped', reason: 'group deselected', ts: Date.now() });
         stats.skipped++;
@@ -294,6 +298,10 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
     }
   }
 
+  if (!dryRun) {
+    const gone = log.filter(l => ['move_remove', 'recycle', 'delete'].includes(l.action) || l.reason === 'not found on disk');
+    if (gone.length) markGone(resultFile, new Set(gone.map(l => l.file)));
+  }
   return { stats, log, dryRun };
 }
 

@@ -2,6 +2,8 @@
 
 const Page_review = (() => {
   let currentFile = null;
+  let result      = null;    // the loaded scan; groups are cut from it at `level`
+  let level       = Grouping.DEFAULT;
   let groups      = [];
   let overrides   = {};
   let locked      = {};
@@ -9,8 +11,10 @@ const Page_review = (() => {
   let showMultiKeep = false;
   let showNoSel     = false;
   let showDeselOnly = false;
-  // Groups the user unticked: skipped entirely when actions run. Keyed by group source path.
+  // Groups the user unticked, by source path: skipped entirely when actions run. Follows from skippedFiles.
   let deselectedGroups = new Set();
+  // Every file of those groups, so a skipped group stays skipped when the slider regroups it
+  let skippedFiles = new Set();
   let actionsOpen   = false;
 
   // Filter state (must be before wireBar)
@@ -20,8 +24,8 @@ const Page_review = (() => {
   let _hifiThr  = 1.5;
   window._bloatThreshold = 1.5;
   let deselectFilters = [];
-  let ignoreEntries = [];
-  let ignoredFiles = new Set();  // individually ignored file paths
+  let ignoredFiles = new Set();  // every file on the ignore list
+  let hiddenFiles  = new Set();  // those ignored one by one: their card is not shown either
   let _changeCount = 0;
   const AUTO_SAVE_INTERVAL = 50;
   let _page = 0;
@@ -109,6 +113,21 @@ const Page_review = (() => {
         <button class="btn btn-primary btn-sm" id="actions-toggle-btn">⚡ Actions</button>
       </div>
 
+      <!-- How alike: regroups this result live, without a new scan -->
+      <div class="alike-row" id="alike-row">
+        <div class="alike-now">
+          <span class="alike-name" id="alike-name"></span>
+          <span class="alike-hint" id="alike-hint"></span>
+        </div>
+        <div class="alike-scale">
+          <input type="range" id="alike-slider" min="0" max="1" step="0.005" aria-label="How alike files must be to form a group">
+          <div class="alike-stops">
+            ${Grouping.STOPS.map(st => `<button class="alike-stop" data-level="${st.level}" title="${st.hint}" style="left:${Grouping.placeOf(st.level) * 100}%">${st.name}</button>`).join('')}
+          </div>
+        </div>
+        <div class="alike-count" id="alike-count"></div>
+      </div>
+
       <!-- Find row: name search (+ mark matching), size and type filters -->
       <div class="find-row" id="review-find-row">
         <input id="find-name" class="input" type="search" placeholder="🔎 Search file names… (* ? work)" style="max-width:240px" title="Show only groups with a file whose name contains this text. * and ? work as wildcards.">
@@ -189,7 +208,6 @@ const Page_review = (() => {
         <button class="btn btn-ghost btn-xs" onclick="el('interim-banner').classList.add('hidden')" style="margin-left:auto">✕</button>
       </div>
       </div>
-      <div id="diag-banner" style="display:none;margin:12px 24px;padding:10px 16px;background:var(--bg-3);border:1px solid var(--accent);border-radius:8px"></div>
       <div id="review-groups" style="padding:16px 24px"></div>
       <div class="kbd-hint" id="kbd-hint">
         <kbd>j</kbd>/<kbd>↓</kbd> next group &nbsp;
@@ -336,6 +354,7 @@ const Page_review = (() => {
       } catch(e) { toast(e.message, 'error'); }
     });
     wireFind();
+    wireAlike();
     el('save-overrides-btn')?.addEventListener('click', saveOverrides);
     el('actions-toggle-btn')?.addEventListener('click', () => { actionsOpen=!actionsOpen; el('actions-panel').classList.toggle('hidden',!actionsOpen); });
     el('review-result-select')?.addEventListener('change', e => { if (e.target.value) loadFile(e.target.value); });
@@ -381,16 +400,16 @@ const Page_review = (() => {
     }
 
     if (_sortEl) {
-      _sortEl.onchange = function() { sortGroups(this.value); };
+      _sortEl.onchange = function() { regroup(); };
     }
 
     // Auto-save on page leave / browser close
     window.addEventListener('beforeunload', () => {
-      if (currentFile && (Object.keys(overrides).length || deselectedGroups.size)) {
+      if (currentFile && (Object.keys(overrides).length || skippedFiles.size)) {
         fetch('/api/results/' + encodeURIComponent(currentFile) + '/overrides', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ overrides, deselectedGroups: [...deselectedGroups] }),
+          body: JSON.stringify({ overrides, deselectedGroups: [...skippedFiles] }),
           keepalive: true
         }).catch(() => {});
       }
@@ -434,7 +453,7 @@ const Page_review = (() => {
         case ' ': // Toggle keep/remove on first non-source card in focused group
           e.preventDefault();
           { const cards = getFocusedCards();
-            if (cards.length > 1) {
+            if (cards.length > 1 && !locked[cards[1].dataset.path]) {
               const path = cards[1].dataset.path;
               overrides[path] = overrides[path] === 'remove' ? 'keep' : 'remove';
               updateCard(cards[1], path); applyFilters(); saveOverrides();
@@ -654,71 +673,113 @@ const Page_review = (() => {
     if (wrap) wrap.innerHTML = '<div class="text-muted" style="padding:20px">Loading…</div>';
     try {
       const data = await API.getResult(filename);
-      groups = data.groups || [];
-      const resultConfig = data.scanConfig || null;
-      showDiagnostics(resultConfig);
-
-      // Load ignore list and filter out ignored groups
-      try { ignoreEntries = await API.get('/ignore'); } catch { ignoreEntries = []; }
-      const beforeCount = groups.length;
-      groups = groups.filter(g => {
-        const paths = allFiles(g).map(f => f.path);
-        return !isGroupIgnored(paths);
-      });
-      renderTypeChips();
-      if (groups.length < beforeCount) console.log('[ignore] Filtered ' + (beforeCount - groups.length) + ' ignored groups');
-      // Build set of individually ignored files
-      ignoredFiles = new Set();
-      ignoreEntries.forEach(e => { if (e.paths.length === 1) ignoredFiles.add(e.paths[0]); });
-      if (ignoredFiles.size) console.log('[ignore] ' + ignoredFiles.size + ' individually ignored files');
+      if (filename !== currentFile) return;        // another result was opened meanwhile
+      result = data;
+      level  = Grouping.clamp(data.level);
       overrides = data.overrides || {};
-      deselectedGroups = new Set(data.deselectedGroups || []);
       locked = {};
-      applyDefaults();
+      skippedFiles = new Set(data.deselectedGroups || []);
+      ignoredFiles = new Set(); hiddenFiles = new Set();
+      (await API.get('/ignore')).forEach(e => leaveAlone(e.paths));
+      showAlike();
+      regroup();
       await populateDropdown();
-      renderGroups();
     } catch(e) {
       if (wrap) wrap.innerHTML = '<div class="text-muted" style="padding:20px">Error: ' + escH(e.message) + '</div>';
     }
   }
 
+  // Make the groups for the current level. Marks belong to files, not to groups, so
+  // they stay as they are whichever way the files are grouped.
+  function regroup() {
+    groups = Grouping.groupsAt(result, level).filter(g => !allFiles(g).every(f => ignoredFiles.has(f.path)));
+    deselectedGroups = new Set(groups.filter(g => allFiles(g).some(f => skippedFiles.has(f.path))).map(g => g.source));
+    applyDefaults();
+    countShown();
+    renderTypeChips();
+    sortGroups(el('sort-groups')?.value || 'default');
+  }
+
+  // Marks for files that have none yet. Only a byte-for-byte copy is marked for removal
+  // by itself; anything that merely looks alike is kept until the user decides.
   function applyDefaults() {
     groups.forEach(g => {
-      const files = allFiles(g);
-      files.forEach(f => { if (overrides[f.path]) return; });
-      const anySet = files.some(f => overrides[f.path]);
-      if (anySet) return;
-      if (g.confidenceLabel === 'certain') {
-        const hasMd5 = (g.matches||[]).some(m => m.md5_match);
-        if (hasMd5) {
-          overrides[g.source] = 'keep';
-          (g.matches||[]).forEach(m => { overrides[m.path] = m.md5_match ? 'remove' : 'keep'; });
-        } else {
-          // Sort: 1) most megapixels, 2) largest file, 3) newest EXIF or mtime (US-060)
-          const dateMs = f => {
-            const d = f.exif_date || f.mtime;
-            const ms = d ? new Date(d).getTime() : 0;
-            return isNaN(ms) ? 0 : ms;
-          };
-          const sorted = [...files].sort((a,b) =>
-            ((b.width||0)*(b.height||0)) - ((a.width||0)*(a.height||0)) ||
-            (b.size||0) - (a.size||0) ||
-            dateMs(b) - dateMs(a)
-          );
-          overrides[sorted[0].path] = 'keep';
-          sorted.slice(1).forEach(f => { overrides[f.path] = 'remove'; });
-        }
-      } else {
-        files.forEach(f => { overrides[f.path] = overrides[f.path] || 'keep'; });
-      }
+      const keptCopy = new Set();       // exact-copy codes of which one file is being kept
+      const files = allFiles(g), code = f => f.md5 || (f.isSource || f.md5_match ? 'source' : f.path);
+      files.forEach(f => { if (overrides[f.path] === 'keep') keptCopy.add(code(f)); });
+      files.forEach(f => {
+        if (overrides[f.path]) return;
+        overrides[f.path] = keptCopy.has(code(f)) ? 'remove' : 'keep';
+        keptCopy.add(code(f));
+      });
     });
+    // Marks made at another level can leave a group with nothing to keep. Never let regrouping do that.
+    const emptied = groups.filter(g => allFiles(g).every(f => overrides[f.path] === 'remove'));
+    emptied.forEach(g => { overrides[g.source] = 'keep'; });
+    if (emptied.length) toast(emptied.length + (emptied.length === 1 ? ' group had' : ' groups had') + ' every file marked for removal. One file is kept in each.', 'info', 5000);
+  }
+
+  // Ignored groups are left out, which the quick count while dragging can't see
+  const countShown = () => showCount({ groups: groups.length, files: groups.reduce((n, g) => n + allFiles(g).length, 0) });
+
+  let sliding = false;
+
+  // ── How alike ─────────────────────────────────────────────────────────────
+  function wireAlike() {
+    const slider = el('alike-slider');
+    if (!slider) return;
+    let wait = null, frame = null;
+    const go = to => {
+      level = Grouping.clamp(to);
+      if (!frame) frame = requestAnimationFrame(() => { frame = null; showAlike(); });
+      clearTimeout(wait);
+      wait = setTimeout(settle, 150);
+    };
+    slider.addEventListener('input', () => { sliding = true; go(Grouping.levelAt(Number(slider.value))); });
+    slider.addEventListener('change', () => { sliding = false; });
+    container.querySelectorAll('.alike-stop').forEach(b => b.addEventListener('click', () => go(Number(b.dataset.level))));
+  }
+
+  // The slider came to rest: show the new groups and remember the place for this result
+  function settle() {
+    _page = 0;
+    regroup();
+    const file = currentFile;
+    API.saveOverrides(file, overrides, [...skippedFiles]).then(() => API.saveLevel(file, level)).then(populateDropdown).catch(e => toast(e.message, 'error'));
+  }
+
+  // Name, place and counts of the current level; cheap enough to run while dragging
+  function showAlike() {
+    const row = el('alike-row');
+    if (!row || !result) return;
+    const live = Grouping.canRegroup(result);
+    row.classList.toggle('alike-off', !live);
+    el('alike-slider').disabled = !live;
+    if (!live) {
+      el('alike-name').textContent = 'Fixed groups';
+      el('alike-hint').textContent = result.scanType === 'files' ? 'A file scan matches on names and exact copies' : 'This scan is from an older version. Scan again to use the slider.';
+      el('alike-count').textContent = '';
+      return;
+    }
+    const pct = Math.round(level * 100), stop = [...Grouping.STOPS].reverse().find(st => Math.round(st.level * 100) >= pct);
+    if (!sliding) el('alike-slider').value = Grouping.placeOf(level);      // don't pull the knob from under the finger
+    el('alike-slider').style.setProperty('--at', Grouping.placeOf(level) * 100 + '%');
+    el('alike-name').textContent = stop.name + ' · ' + pct + '%' + (pct < 100 ? ' or more alike' : '');
+    el('alike-hint').textContent = stop.hint;
+    container.querySelectorAll('.alike-stop').forEach(b => b.classList.toggle('active', Number(b.dataset.level) === stop.level));
+    showCount(Grouping.countAt(result, level));
+  }
+
+  function showCount(n) {
+    const out = el('alike-count');
+    if (out && Grouping.canRegroup(result)) out.textContent = n.groups.toLocaleString('en-GB') + (n.groups === 1 ? ' group · ' : ' groups · ') + n.files.toLocaleString('en-GB') + ' files';
   }
 
   function allFiles(g) {
     const si = g.source_info || {};
     return [
-      { path:g.source, isSource:true, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date },
-      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5_match:m.md5_match, distances:m.distances }))
+      { path:g.source, isSource:true, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
+      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, distances:m.distances }))
     ];
   }
 
@@ -733,27 +794,6 @@ const Page_review = (() => {
         ).join('');
     } catch {}
   }
-
-  function showDiagnostics(resultConfig) {
-    const banner = el('diag-banner');
-    if (!banner) return;
-    if (!resultConfig) { banner.style.display = 'none'; return; }
-
-    const sc    = resultConfig.scan || {};
-    const algos = Object.entries(sc.algorithms||{}).filter(([,v])=>v).map(([k])=>k);
-    const ths   = sc.thresholds || {};
-    const depth = sc.searchDepth || 1;
-    const depthLabel = ['fast','fast+','normal','thorough','max'][depth-1] || depth;
-
-    banner.style.display = '';
-    banner.innerHTML = '<span style="font-size:11px;color:var(--text-3);font-family:var(--font-mono)">' +
-      (algos.length ? algos.map(a => a.charAt(0) + a.slice(1).replace('hash','Hash') + ' ' + (ths[a]??10)).join(' \xb7 ') : 'Exact copies only') +
-      ' \xb7 ' + (sc.ensureMin??1) + ' must agree' +
-      ' \xb7 Depth: ' + depthLabel +
-      ' \xb7 Match logic: ' + ({threshold:'threshold', and:'all must match', or:'any match'}[sc.matchLogic||'threshold'] || sc.matchLogic) +
-      '</span>';
-  }
-
 
   function getVisible() {
     return groups.filter(g => {
@@ -1012,11 +1052,7 @@ const Page_review = (() => {
 
     // Ignore group button
     div.querySelector('.ignore-group-btn')?.addEventListener('click', async () => {
-      const paths = allFiles(group).map(f => f.path);
-      await fetch('/api/ignore', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({paths}) });
-      div.style.display = 'none';
-      groups = groups.filter(g => g.id !== group.id);
-      applyFilters();
+      await ignore(allFiles(group).map(f => f.path));
       toast('Group ignored — will not appear in future reviews', 'success', 2000);
     });
 
@@ -1088,9 +1124,8 @@ const Page_review = (() => {
       });
       card.querySelector('.btn-ignore-image')?.addEventListener('click', async e => {
         e.stopPropagation();
-        await fetch('/api/ignore', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({paths:[path]}) });
-        card.style.display = 'none';
-        toast('Image ignored in future scans', 'success', 1500);
+        await ignore([path]);
+        toast('Image ignored. It is locked, so clean-up leaves it alone', 'success', 1500);
       });
       card.querySelector('.btn-view')?.addEventListener('click', e => {
         e.stopPropagation();
@@ -1118,6 +1153,7 @@ const Page_review = (() => {
   }
 
   function setGroupSelected(group, selected) {
+    allFiles(group).forEach(f => { if (selected) skippedFiles.delete(f.path); else skippedFiles.add(f.path); });
     if (selected) deselectedGroups.delete(group.source);
     else deselectedGroups.add(group.source);
   }
@@ -1125,7 +1161,7 @@ const Page_review = (() => {
   // Quiet save after a single checkbox toggle (the 💾 button toasts; this should not)
   function persistDeselected() {
     if (!currentFile) return;
-    API.saveOverrides(currentFile, overrides, [...deselectedGroups]).catch(e => toast(e.message, 'error'));
+    API.saveOverrides(currentFile, overrides, [...skippedFiles]).catch(e => toast(e.message, 'error'));
   }
 
   function syncGroupEl(div, group) {
@@ -1137,11 +1173,19 @@ const Page_review = (() => {
     if (lbl) lbl.textContent = isDesel ? 'Skipped' : '';
   }
 
-  function isGroupIgnored(groupPaths) {
-    const gpSet = new Set(groupPaths);
-    return ignoreEntries.some(entry =>
-      groupPaths.every(p => entry.paths.includes(p))
-    );
+  // Ignoring belongs to the file, not to the group it was in when the slider stood there:
+  // an ignored file that turns up in another group is kept and locked, so nothing happens
+  // to it unless the user unlocks it. A group of only ignored files isn't shown at all.
+  function leaveAlone(paths) {
+    if (paths.length === 1) hiddenFiles.add(paths[0]);
+    paths.forEach(p => { ignoredFiles.add(p); locked[p] = true; overrides[p] = 'keep'; });
+  }
+
+  async function ignore(paths) {
+    await API.post('/ignore', { paths });
+    leaveAlone(paths);
+    regroup();
+    await API.saveOverrides(currentFile, overrides, [...skippedFiles]);
   }
 
   // Name quality scoring — higher = better, more descriptive name
@@ -1173,22 +1217,12 @@ const Page_review = (() => {
     return '';
   }
 
-  function matchPct(file) {
-    if (file.md5_match) return 100;
-    if (!file.distances || !Object.keys(file.distances).length) return null;
-    const vals = Object.values(file.distances).filter(v => typeof v === 'number');
-    if (!vals.length) return null;
-    return Math.round((1 - Math.min(...vals) / 64) * 100);
-  }
+  const matchPct = file => Grouping.percent(file);
 
-  // Detailed match info for tooltip
   function matchDetail(file) {
-    if (file.md5_match) return 'MD5: byte-for-byte identical';
-    if (!file.distances || !Object.keys(file.distances).length) return '';
-    return Object.entries(file.distances)
-      .filter(([,v]) => typeof v === 'number')
-      .map(([algo, dist]) => algo + ': ' + Math.round((1-dist/64)*100) + '% (dist ' + dist + '/64)')
-      .join('\n');
+    if (file.md5_match) return 'The same file, byte for byte';
+    const pct = matchPct(file);
+    return pct === null ? '' : pct + '% like the files it was grouped with';
   }
 
   function bloatCheck(file, group, threshold) {
@@ -1324,7 +1358,7 @@ const Page_review = (() => {
       + '</tbody></table>';
 
     // Build HTML using array join to avoid quote escaping issues
-    const isIgnoredFile = ignoredFiles.has(path);
+    const isIgnoredFile = hiddenFiles.has(path);
     const parts = [
       '<div class="rev-card ' + cls + (isIgnoredFile ? ' card-ignored' : '') + '" data-path="' + escH(path) + '" data-conf="' + conf + '"' + (isIgnoredFile ? ' style="display:none"' : '') + '>',
 
@@ -1436,7 +1470,7 @@ const Page_review = (() => {
     if (action === 'dismiss_md5') {
       let count = 0;
       getVisible().forEach(g => {
-        if (!allFiles(g).some(f => f.md5_match)) return; // skip non-MD5 groups
+        if (!(g.matches||[]).length || !g.matches.every(m => m.md5_match)) return; // only groups that are exact copies through and through
         selectOptimal(g);
         count++;
       });
@@ -1572,16 +1606,8 @@ const Page_review = (() => {
       });
       if (!visiblePaths.length) { toast('No visible cards', 'info'); return; }
       try {
-        const r = await fetch('/api/ignore', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ paths: visiblePaths })
-        }).then(r => r.json());
+        await ignore(visiblePaths);
         toast(visiblePaths.length + ' images added to ignore list', 'success', 3000);
-        // Hide them from UI
-        document.querySelectorAll('.rev-card').forEach(card => {
-          if (visiblePaths.includes(card.dataset.path)) card.style.display = 'none';
-        });
       } catch(e) { toast(e.message, 'error'); }
       return;
     }
@@ -1681,7 +1707,7 @@ const Page_review = (() => {
 
   async function saveOverrides() {
     if (!currentFile) return;
-    try { await API.saveOverrides(currentFile, overrides, [...deselectedGroups]); toast('Selections saved.','success'); }
+    try { await API.saveOverrides(currentFile, overrides, [...skippedFiles]); toast('Selections saved.','success'); }
     catch(e) { toast(e.message,'error'); }
   }
 
@@ -1691,11 +1717,13 @@ const Page_review = (() => {
     container.querySelectorAll('.action-select').forEach(s => { actions[s.dataset.conf]=s.value; });
     const spec = {
       actions,
+      level,
+      groups: groups.map(g => g.source),     // ignored groups are not on this page, so nothing may happen to them
       removeTarget: el('remove-target')?.value.trim()||null,
       keepTarget:   el('keep-target')?.value.trim()||null,
       reproduceStructure: el('reproduce-structure')?.checked!==false,
       selections: {...overrides},
-      deselectedGroups: [...deselectedGroups],
+      deselectedGroups: [...skippedFiles],
       deselectFilters: [...deselectFilters],
       locked: Object.keys(locked).filter(p=>locked[p])
     };
@@ -1703,7 +1731,8 @@ const Page_review = (() => {
       if (!await confirm('⚠ Permanent delete','Files will be permanently deleted — no recovery possible.','Yes, delete permanently')) return;
     }
     const deselNote = deselectedGroups.size ? ' ('+deselectedGroups.size+' deselected groups will be skipped)' : '';
-    if (!dryRun && !await confirm('Run actions','Apply to '+getVisible().length+' visible groups?'+deselNote,'Run')) return;
+    const count = groups.length - deselectedGroups.size, hidden = groups.length - getVisible().length;
+    if (!dryRun && !await confirm('Run actions','Apply to '+count+' groups?'+(hidden ? ' That includes '+hidden+' that your filters hide right now.' : '')+deselNote,'Run')) return;
     const res = el('action-result');
     if (res) { res.innerHTML='<div class="text-muted">Running…</div>'; res.classList.remove('hidden'); }
     try {
@@ -1737,7 +1766,7 @@ const Page_review = (() => {
         ).map(l => l.file));
 
         const before = groups.length;
-        groups = groups.filter(g => {
+        const undecided = g => {
           const files = allFiles(g);
           const removes = files.filter(f => (overrides[f.path]||'keep') === 'remove');
           const keeps   = files.filter(f => (overrides[f.path]||'keep') === 'keep');
@@ -1754,9 +1783,15 @@ const Page_review = (() => {
 
           // Remove group once all removes are handled
           return !removes.every(f => gone.has(f.path));
-        });
+        };
+        if (Grouping.canRegroup(result)) {
+          // Take the files out of the loaded scan, so the slider doesn't bring them back
+          result.files.forEach(f => { if (gone.has(f.path)) f.out = true; });
+          result.fixed = (result.fixed || []).filter(undecided);
+        } else result.groups = groups.filter(undecided);
+        regroup();
+        showAlike(); countShown();
         if (groups.length < before) {
-          renderGroups();
           toast((before - groups.length) + ' groups cleared — ' + groups.length + ' remaining', 'success', 4000);
         }
         if (s.errors > 0) toast(s.errors + ' files had errors — see log above', 'error', 6000);

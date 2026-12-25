@@ -30,11 +30,11 @@ const Page_welcome = (() => {
             </div>
             <div class="welcome-step">
               <div class="welcome-step-num">2</div>
-              <div><b>Pick how thorough</b><br><span>Choose a scan intensity — from "exact copies only" to "find everything similar".</span></div>
+              <div><b>Scan</b><br><span>One scan finds every kind of copy: resized, cropped, turned, recolored. There is nothing to set up.</span></div>
             </div>
             <div class="welcome-step">
               <div class="welcome-step-num">3</div>
-              <div><b>Review &amp; clean up</b><br><span>Compare duplicates side by side and choose what to keep. Nothing is deleted until you say so.</span></div>
+              <div><b>Review &amp; clean up</b><br><span>Slide from "exact copies" to "same pose" and watch the groups change. Compare duplicates side by side and choose what to keep. Nothing is deleted until you say so.</span></div>
             </div>
           </div>
           <button class="btn btn-primary welcome-cta" id="welcome-start">Add folders to begin →</button>
