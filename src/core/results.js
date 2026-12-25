@@ -66,6 +66,7 @@ function loadResult(filePath, level) {
     result.groups = Grouping.groupsAt(result, result.level);
     result.groupCount = result.groups.length;
   }
+  result.groups = result.groups || [];       // a format this version can't regroup: it asks for a new scan
   return result;
 }
 

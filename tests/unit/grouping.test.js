@@ -53,6 +53,7 @@ test('the order of the files does not change who is together', () => {
 test('one check alone never makes a high score', () => {
   expect(G.scoreOf([0, 1, 100, 0, 0, 0, 100, 100, 0, 0])).toBeLessThan(G.FLOOR);
   expect(G.scoreOf([0, 1, 100, 100, 0, 0, 100, 100, 0, 0])).toBeLessThan(G.FLOOR);
+  expect(G.scoreOf([0, 1, 100, 20, G.UNKNOWN, 100, 100, 100, 0, 0])).toBeLessThan(G.FLOOR);   // a plain picture
   expect(G.scoreOf([0, 1, 100, 100, 100, 100, 100, 100, 0, 0])).toBe(0.99);
 });
 

@@ -46,13 +46,13 @@ const Grouping = (() => {
 
   /**
    * How alike a pair is: the strictest level at which enough checks agree, so never the
-   * outcome of the most favourable check alone. A check that can't tell doesn't vote; at
-   * least two must. Below 1, which is kept for byte-for-byte copies.
+   * outcome of the most favourable check alone. When a check can't tell (a plain picture has no
+   * distinct points), all the others must agree, and there must be two at least. Below 1, which is kept for byte-for-byte copies.
    */
   function scoreOf(p) {
     const room = [];
     for (const c of CHECKS) if (p[c.at] !== UNKNOWN) room.push(p[c.at] - c.need);
-    const votes = Math.max(2, AGREE - (CHECKS.length - room.length));
+    const votes = Math.max(2, Math.min(AGREE, room.length));
     if (room.length < votes) return 0;
     room.sort((x, y) => y - x);
     return Math.max(0, Math.min(0.99, Math.round(DEFAULT * 100 + room[votes - 1]) / 100));
