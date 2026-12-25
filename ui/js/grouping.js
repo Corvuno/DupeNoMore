@@ -3,7 +3,10 @@
  * A scan saves its files, which of them are the same byte for byte, and for every two
  * files that may belong together what each check found. The groups at a level follow
  * from that, so moving the slider never needs a new scan. Used by the Review page and
- * by the server (export, clean-up), so both always mean the same groups. */
+ * by the server (export, clean-up), so both always mean the same groups.
+ *
+ * A clip is a piece of a longer video and so never a copy of it. Clips are saved apart and
+ * get groups of their own kind, in which nothing is ever marked for removal by itself. */
 'use strict';
 
 const Grouping = (() => {
@@ -24,6 +27,7 @@ const Grouping = (() => {
   const FLOOR   = 0.55;    // the loosest level that is worth looking at
   const DEFAULT = 0.9;
   const SLACK   = 0.15;    // how much less alike two may be when others already join them
+  const [START, LENGTH] = [10, 11];     // a clip has two more: where it starts in the longer video, and its length
   const WHOLE   = 88;      // from here on a picture counts as entirely in the overlap
 
   // Named places on the slider, strict to loose
@@ -122,7 +126,38 @@ const Grouping = (() => {
       noted.add(id);
       notes.push([present(i)[0], g, present(j)[0]]);
     }
-    return { groups, notes };
+    return { groups, notes, clips: gatherClips(result, level, at, i => present(i)[0]) };
+  }
+
+  /**
+   * The clips at a level: { groups: [{ long, rows }, …], notes: [{ row, group, own }, …] }.
+   *
+   * A longer video and its clips are a group of their own when neither is in another group.
+   * Else the clip is noted at the groups of copies they are in, own telling whether that
+   * group is the clip's. So a file is never in two groups.
+   */
+  function gatherClips(result, level, at, first) {
+    const rows = (result.clips || []).map(p => ({ p, clip: p[0], long: p[1], score: scoreOf(p) }))
+      .filter(r => r.score >= level && first(r.clip) !== undefined && first(r.long) !== undefined);
+    const seconds = r => result.files[r.long].seconds || 0;
+    rows.sort((x, y) => seconds(y) - seconds(x) || y.score - x.score || x.p[START] - y.p[START]);
+    const longs = new Map(), taken = new Map(), notes = [], left = [];
+    for (const r of rows) {
+      const free = i => !at.has(i) && !taken.has(i);
+      if (free(r.long) && free(r.clip) && !longs.has(r.clip)) {
+        if (!longs.has(r.long)) longs.set(r.long, { long: r.long, rows: [] });
+        longs.get(r.long).rows.push(r);
+        taken.set(r.clip, longs.get(r.long));
+      } else left.push(r);
+    }
+    const homeOf = i => at.has(i) ? at.get(i) : taken.get(i) || longs.get(i);
+    for (const row of left) {
+      const own = homeOf(row.clip), other = homeOf(row.long);
+      if (own === other) continue;                    // a clip of a clip: the group already shows both
+      if (own !== undefined) notes.push({ row, group: own, own: true });
+      if (other !== undefined) notes.push({ row, group: other, own: false });
+    }
+    return { groups: [...longs.values()], notes, homeOf };
   }
 
   /** In words how file `other` differs from `own`, the file its group is shown around. */
@@ -150,7 +185,7 @@ const Grouping = (() => {
   /** The groups at a level, as the Review page and the exports use them. */
   function groupsAt(result, level) {
     if (!canRegroup(result)) return result.groups || [];
-    const { groups: sets, notes } = gather(result, clamp(level)), { copyOf, near } = read(result);
+    const { groups: sets, notes, clips } = gather(result, clamp(level)), { copyOf, near } = read(result);
     const nodeOf = i => copyOf.get(i) ?? i, home = new Map();
     const groups = sets.map(([first, ...rest]) => {
       // The file from the folder highest in the list comes first: it is the one to keep
@@ -163,11 +198,27 @@ const Grouping = (() => {
         return { ...file, md5_match: false, score, differs: explain(p, p[0] === node, source_info, file) };
       }).sort((x, y) => y.score - x.score || (x.path < y.path ? -1 : 1));
       home.set(first, path);
-      return { id: 'g' + first, source: path, source_info, matches, alsoLike: [], confidenceLabel: label(matches) };
+      return { id: 'g' + first, source: path, source_info, matches, alsoLike: [], clips: [], confidenceLabel: label(matches) };
     });
+    const facts = i => { const { out, ...file } = result.files[i]; return file; };
+    const standsFor = i => read(result).copies.get(i)?.find(k => !result.files[k].out) ?? i;
+    const clipGroups = new Map(clips.groups.map(c => {
+      const { path, ...source_info } = facts(standsFor(c.long));
+      const matches = [...c.rows].sort((x, y) => x.p[START] - y.p[START]).map(({ p, clip, score }) =>
+        ({ ...facts(standsFor(clip)), md5_match: false, score, clip: { start: p[START], seconds: p[LENGTH] } }));
+      return [c, { id: 'c' + c.long, source: path, source_info, matches, alsoLike: [], clips: [], confidenceLabel: 'clip' }];
+    }));
+    const groupOf = home => typeof home === 'number' ? groups[home] : clipGroups.get(home);
+    // Where a clip or its longer video is in another group, both groups mention the other
+    for (const { row, group, own } of clips.notes) {
+      const other = own ? row.long : row.clip, mine = own ? row.clip : row.long;
+      groupOf(group).clips.push({ path: result.files[standsFor(other)].path, of: result.files[standsFor(mine)].path, longer: own,
+        start: row.p[START], seconds: row.p[LENGTH], group: groupOf(clips.homeOf(other))?.source || null });
+    }
     // Files outside a group that resemble one in it, and the group they are in themselves
     for (const [i, g, like] of notes) groups[g].alsoLike.push({ path: result.files[i].path, like: result.files[like].path, group: home.get(i) || null });
-    const rank = { certain: 0, probable: 1, uncertain: 2 };
+    groups.push(...clipGroups.values());
+    const rank = { certain: 0, probable: 1, uncertain: 2, clip: 3 };
     groups.sort((p, q) => rank[p.confidenceLabel] - rank[q.confidenceLabel] || q.matches.length - p.matches.length
       || (p.source < q.source ? -1 : 1));
     return groups.concat(result.fixed || []);
@@ -175,10 +226,10 @@ const Grouping = (() => {
 
   /** Only the numbers, for while the slider is moving. */
   function countAt(result, level) {
-    const { groups } = gather(result, clamp(level)), fixed = result.fixed || [];
+    const { groups, clips } = gather(result, clamp(level)), fixed = result.fixed || [];
     return {
-      groups: groups.length + fixed.length,
-      files: groups.reduce((n, g) => n + g.length, 0) + fixed.reduce((n, g) => n + (g.matches || []).length + 1, 0),
+      groups: groups.length + clips.groups.length + fixed.length,
+      files: groups.reduce((n, g) => n + g.length, 0) + clips.groups.reduce((n, c) => n + c.rows.length + 1, 0) + fixed.reduce((n, g) => n + (g.matches || []).length + 1, 0),
     };
   }
 

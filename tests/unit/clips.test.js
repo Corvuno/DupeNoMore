@@ -1,0 +1,111 @@
+'use strict';
+/** Clips: how they are grouped, what clean-up may do with them, and finding them in a real file. */
+const path = require('path');
+const fs   = require('fs');
+const os   = require('os');
+const { execFileSync } = require('child_process');
+const G = require('../../ui/js/grouping');
+const { pair } = require('../helpers/pairs');
+const { findFfmpeg } = require('../../src/core/ffmpeg');
+
+const FILM = 0, FILM2 = 1, CLIP = 2, CLIP2 = 3, OTHER = 4;
+const files = [['/film', 3600], ['/film2', 3500], ['/clip', 20], ['/clip2', 20], ['/other', 900]].map(([p, seconds]) => ({ path: p, md5: p, seconds }));
+const clip = (a, b, level, start, seconds = 20) => [...pair(a, b, level), start, seconds];
+const result = (clips, pairs = [], same = []) => ({ files: files.map(f => ({ ...f })), same, pairs, clips });
+const show = groups => groups.map(g => [g.confidenceLabel, g.source, ...g.matches.map(m => m.path)].join(' '));
+
+test('a longer video and its clips are a group of their own, in the order of the video', () => {
+  const [g, ...rest] = G.groupsAt(result([clip(CLIP, FILM, 0.95, 750), clip(CLIP2, FILM, 0.92, 30)]), 0.9);
+  expect(rest).toEqual([]);
+  expect(show([g])).toEqual(['clip /film /clip2 /clip']);
+  expect(g.matches[1].clip).toEqual({ start: 750, seconds: 20 });
+  expect(g.matches.every(m => !m.md5_match)).toBe(true);
+});
+
+test('clips follow the slider', () => {
+  const r = result([clip(CLIP, FILM, 0.95, 750), clip(CLIP2, FILM, 0.7, 30)]);
+  expect(show(G.groupsAt(r, 0.9))).toEqual(['clip /film /clip']);
+  expect(show(G.groupsAt(r, 0.6))).toEqual(['clip /film /clip2 /clip']);
+  expect(G.groupsAt(r, 1)).toEqual([]);
+});
+
+test('a clip never joins the copies of its longer video; both groups mention the other', () => {
+  const r = result([clip(CLIP, FILM, 0.95, 750)], [pair(FILM, FILM2, 0.95), pair(CLIP, CLIP2, 0.95)]);
+  const groups = G.groupsAt(r, 0.9), by = s => groups.find(g => g.source === s);
+  expect(show(groups).sort()).toEqual(['probable /clip /clip2', 'probable /film /film2']);
+  expect(by('/film').clips).toEqual([{ path: '/clip', of: '/film', longer: false, start: 750, seconds: 20, group: '/clip' }]);
+  expect(by('/clip').clips).toEqual([{ path: '/film', of: '/clip', longer: true, start: 750, seconds: 20, group: '/film' }]);
+});
+
+test('no file is ever in two groups, and the quick count is right', () => {
+  const r = result([clip(CLIP, FILM, 0.95, 750), clip(CLIP, OTHER, 0.95, 5), clip(OTHER, FILM, 0.95, 700, 900), clip(CLIP2, OTHER, 0.95, 50), clip(CLIP2, FILM2, 0.93, 9)]);
+  const groups = G.groupsAt(r, 0.9), all = groups.flatMap(g => [g.source, ...g.matches.map(m => m.path)]);
+  expect(new Set(all).size).toBe(all.length);
+  expect(G.countAt(r, 0.9)).toEqual({ groups: groups.length, files: all.length });
+});
+
+test('byte-for-byte copies of a clip are a group that mentions the longer video', () => {
+  const r = result([clip(CLIP, FILM, 0.95, 750)], [], [[CLIP, CLIP2]]);
+  const groups = G.groupsAt(r, 0.9);
+  expect(show(groups)).toEqual(['certain /clip /clip2']);
+  expect(groups[0].clips[0]).toMatchObject({ path: '/film', longer: true, group: null });
+});
+
+test('taking the longer video out of the result takes its clips out of sight', () => {
+  const r = result([clip(CLIP, FILM, 0.95, 750)]);
+  r.files[FILM].out = true;
+  expect(G.groupsAt(r, 0.9)).toEqual([]);
+});
+
+describe('clean-up', () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-clip-'));
+    jest.resetModules();
+    jest.doMock('../../src/core/config', () => ({ ...jest.requireActual('../../src/core/config'), getDataDir: () => path.join(dir, 'data') }));
+  });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); jest.resetModules(); });
+
+  async function run(strategy, marks = {}) {
+    const r = result([clip(CLIP, FILM, 0.95, 750)]), at = n => path.join(dir, n);
+    r.files.forEach(f => { f.path = at(f.path.slice(1)); fs.writeFileSync(f.path, 'x'); });
+    const saved = at('duplicates_1.json');
+    fs.writeFileSync(saved, JSON.stringify({ ...r, level: 0.9 }));
+    const selections = Object.fromEntries(Object.entries(marks).map(([k, v]) => [at(k), v]));
+    await require('../../src/core/actions').executeActions(saved, { actions: { clip: strategy }, selections });
+    return ['film', 'clip'].filter(n => fs.existsSync(at(n)));
+  }
+  test.each(['keep_largest', 'keep_highest_res', 'keep_reference', 'recycle_removed', undefined])('%s leaves unmarked clips and longer videos alone', async strategy => {
+    expect(await run(strategy)).toEqual(['film', 'clip']);
+  });
+  test('a clip marked by hand goes', async () => { expect(await run('recycle_removed', { film: 'keep', clip: 'remove' })).toEqual(['film']); });
+});
+
+// Needs ffmpeg, like the feature. The large test on real videos is tests/proof/clips.js.
+(findFfmpeg() ? test : test.skip)('finds a clip that was made smaller and mirrored, and not one from another film', async () => {
+  const { Matcher } = require('../../src/core/matcher');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-film-')), at = n => path.join(dir, n);
+  const ff = (...args) => execFileSync(findFfmpeg(), ['-nostdin', '-loglevel', 'error', ...args]);
+  const art = path.join(__dirname, '../fixtures/genneration/images'), shots = fs.readdirSync(art).filter(n => /^Gem.*jp/.test(n));
+  // Two films of six shots, the camera moving over a drawing in each
+  const film = (name, from) => {
+    const own = shots.slice(from, from + 6);
+    ff(...own.flatMap(n => ['-i', path.join(art, n)]), '-filter_complex',
+      own.map((_, k) => `[${k}]scale=640:-2,crop=640:360,setsar=1,zoompan=z='1+0.004*on':x='on*${2 + k % 3}':y=on:d=60:s=320x180:fps=15,setsar=1[s${k}]`).join(';') + ';' + own.map((_, k) => `[s${k}]`).join('') + `concat=n=${own.length}`, at(name));
+  };
+  let matcher;
+  try {
+    film('film.mp4', 0); film('other.mp4', 6);
+    ff('-ss', '7', '-i', at('film.mp4'), '-t', '6', '-vf', 'hflip,scale=240:-2', at('part.mp4'));
+    const list = ['film.mp4', 'other.mp4', 'part.mp4'].map(n => ({ path: at(n), size: 1, mtime: 1, video: true }));
+    matcher = new Matcher();
+    await matcher.read(list, null);
+    const found = await matcher.clips(await matcher.compare(), at('timelines'));
+    expect(found.clips.map(c => c.slice(0, 2))).toEqual([[at('part.mp4'), at('film.mp4')]]);
+    const [c] = found.clips;
+    expect(Math.abs(c[10] - 7)).toBeLessThanOrEqual(0.3);
+    expect(c[9]).toBe(1);                       // mirrored
+    expect(G.scoreOf(c)).toBeGreaterThanOrEqual(0.9);
+    expect(found.pairs.filter(p => p.includes(at('part.mp4')))).toEqual([]);
+  } finally { matcher?.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+}, 120000);

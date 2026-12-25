@@ -216,4 +216,4 @@ function friends(links, seen) {
   return missing;
 }
 
-module.exports = { friends, prepareWhole, wholeLookalikes, colourLookalikes, buildTable, pointLookalikes, REC, TABLES, KEYS, MAX_POINTS };
+module.exports = { friends, keyOf, CROWDED, SAME_DETAIL, prepareWhole, wholeLookalikes, colourLookalikes, buildTable, pointLookalikes, REC, TABLES, KEYS, MAX_POINTS };

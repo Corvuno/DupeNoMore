@@ -217,12 +217,23 @@ class ScanManager extends EventEmitter {
         this._emit(state, 'progress');
       });
       this._log(state, `Compared in ${fmtDur(Date.now() - from)} (${matcher.compared || 0} pairs looked at closely)`);
+
+      // ── Phase 4: Clips ──────────────────────────────────────────────────────
+      if (videos > 1 && matcher.ffmpeg) {
+        this._setPhase(state, 'clips', 'Looking for short clips inside longer videos...');
+        const began = Date.now();
+        found = await matcher.clips(found, path.join(dataDir, 'timelines'), share => {
+          this._setProgress(state, 'clips', Math.round(share * 100), Math.round(share * videos), videos);
+          this._emit(state, 'progress');
+        });
+        this._log(state, `Found ${found.clips.length} clip${found.clips.length === 1 ? '' : 's'} of longer videos in ${fmtDur(Date.now() - began)}`);
+      }
     } finally {
       matcher.close();
       state.matcher = null;
     }
 
-    // ── Phase 4: Save ─────────────────────────────────────────────────────────
+    // ── Phase 5: Save ─────────────────────────────────────────────────────────
     this._setPhase(state, 'save', 'Saving results...');
     const result = packResult(files, found);
     const resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);

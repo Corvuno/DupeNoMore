@@ -7,7 +7,7 @@ const Page_review = (() => {
   let groups      = [];
   let overrides   = {};
   let locked      = {};
-  let visConf     = { certain: true, probable: true, uncertain: true };
+  let visConf     = { certain: true, probable: true, uncertain: true, clip: true };
   let showMultiKeep = false;
   let showNoSel     = false;
   let showDeselOnly = false;
@@ -38,7 +38,7 @@ const Page_review = (() => {
   let groupAnchor = null;
 
   // Current action config — used for badge labels
-  let actionCfg = { certain:'keep_in_place', probable:'keep_in_place', uncertain:'keep_in_place', removeTarget:null };
+  let actionCfg = { certain:'keep_in_place', probable:'keep_in_place', uncertain:'keep_in_place', clip:'keep_in_place', removeTarget:null };
 
   async function init(c) {
     container = c;
@@ -75,6 +75,7 @@ const Page_review = (() => {
         <button class="chip active" data-conf="certain">Certain</button>
         <button class="chip active" data-conf="probable">Probable</button>
         <button class="chip active" data-conf="uncertain">Uncertain</button>
+        <button class="chip active" data-conf="clip" title="Short clips and the longer video they come from">Clips</button>
         <div class="sep"></div>
         <button class="chip" id="chip-multi-keep">Multi-keep</button>
         <button class="chip" id="chip-no-sel">No selection</button>
@@ -270,13 +271,16 @@ const Page_review = (() => {
       ['move_removed',     '📁 Move removed to folder…'],
       ['delete_permanent', '🗑 Delete permanently (no undo!)'],
     ];
-    const opts = OPTS.map(([v,l]) => '<option value="' + v + '">' + l + '</option>').join('');
+    // A clip is no copy of its longer video, so choosing one file to keep makes no sense there
+    const CLIP_OPTS = ['keep_in_place', 'execute_selected', 'recycle_removed', 'delete_permanent'];
+    const opts = conf => OPTS.filter(([v]) => conf !== 'clip' || CLIP_OPTS.includes(v))
+      .map(([v,l]) => '<option value="' + v + '">' + l + '</option>').join('');
     return `
       <div style="font-weight:600;margin-bottom:12px">⚡ Execute actions</div>
       <div style="display:grid;grid-template-columns:auto 1fr;gap:8px 16px;align-items:center;margin-bottom:14px">
-        ${['certain','probable','uncertain'].map(conf => `
+        ${['certain','probable','uncertain','clip'].map(conf => `
           <span class="confidence-badge ${conf}">${conf}</span>
-          <select class="select action-select" data-conf="${conf}" style="max-width:300px">${opts}</select>`).join('')}
+          <select class="select action-select" data-conf="${conf}" style="max-width:300px">${opts(conf)}</select>`).join('')}
       </div>
       <div style="display:grid;grid-template-columns:auto 1fr auto;gap:8px 10px;align-items:center;margin-bottom:12px">
         <label style="color:var(--red);font-size:12px;white-space:nowrap">Removed → move to</label>
@@ -779,7 +783,7 @@ const Page_review = (() => {
     const si = g.source_info || {};
     return [
       { path:g.source, isSource:true, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
-      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, differs:m.differs, distances:m.distances }))
+      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, clip:m.clip, differs:m.differs, distances:m.distances }))
     ];
   }
 
@@ -976,7 +980,7 @@ const Page_review = (() => {
     const pcts = files.map(f => matchPct(f)).filter(p => p !== null);
     const minPct = pcts.length ? Math.min(...pcts) : null;
     const maxPct = pcts.length ? Math.max(...pcts) : null;
-    const pctStr = minPct !== null
+    const pctStr = isClipGroup(group) ? '' : minPct !== null
       ? (minPct === maxPct ? minPct + '%' : minPct + '–' + maxPct + '%')
       : '';
     const pctBadgeStyle = maxPct !== null
@@ -1017,8 +1021,22 @@ const Page_review = (() => {
       files.map(f => buildCardHTML(f, group)).join('') +
       '</div>';
 
-    div.innerHTML = headerHtml + cardsHtml + alsoHtml;
-    div.querySelectorAll('.also-like-file').forEach(b => b.addEventListener('click', () => {
+    // A file of this group is a clip of a longer video elsewhere, or has clips elsewhere
+    const cuts = group.clips || [];
+    const cutsHtml = cuts.length ? '<div class="also-like"><span>Longer videos and clips outside this group:</span>' +
+      cuts.slice(0, 12).map((c, k) => '<button class="also-like-file" data-cut="' + k + '" title="' + escH(c.path + '\n' +
+        (c.longer ? nameOf(c.of) + ' is ' + spanOf(c) + ' of this longer video' : 'This is ' + spanOf(c) + ' of ' + nameOf(c.of)) +
+        (c.group ? '\nClick to see the group it is in' : '\nIt is in no other group')) + '">' +
+        '<img loading="lazy" src="/api/thumbnail?path=' + encodeURIComponent(c.path) + '" alt=""><span>' +
+        (c.longer ? 'Longer video' : 'Clip') + ' ' + spanOf(c) + '</span> ' + escH(nameOf(c.path)) + '</button>').join('') +
+      (cuts.length > 12 ? '<span>and ' + (cuts.length - 12) + ' more</span>' : '') + '</div>' : '';
+
+    div.innerHTML = headerHtml + cardsHtml + alsoHtml + cutsHtml;
+    div.querySelectorAll('[data-cut]').forEach(b => b.addEventListener('click', () => {
+      const to = cuts[Number(b.dataset.cut)].group;
+      if (to) showGroup(to); else toast('It is in no other group.', 'info', 4000);
+    }));
+    div.querySelectorAll('[data-also]').forEach(b => b.addEventListener('click', () => {
       const to = also[Number(b.dataset.also)].group;
       if (to) showGroup(to); else toast('It is in no other group. A looser level may bring it in.', 'info', 4000);
     }));
@@ -1241,8 +1259,17 @@ const Page_review = (() => {
 
   const matchPct = file => Grouping.percent(file);
 
+  // A group of a longer video and clips out of it. Choices that keep one file and remove the
+  // rest skip it: the longer video holds more, and a clip may have been cut out on purpose.
+  const isClipGroup = group => group.confidenceLabel === 'clip';
+
+  const clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, two = n => String(n).padStart(2, '0');
+    return (h ? h + ':' + two(m) : m) + ':' + two(s % 60); };
+  const spanOf = c => clock(c.start) + ' to ' + clock(c.start + c.seconds);
+
   function matchDetail(file) {
     if (file.md5_match) return 'The same file, byte for byte';
+    if (file.clip) return 'This video is ' + spanOf(file.clip) + ' of the first one in the group';
     const pct = matchPct(file);
     return pct === null ? '' : pct + '% like the first file of the group' + (file.differs ? ' (' + file.differs + ')' : '');
   }
@@ -1259,6 +1286,7 @@ const Page_review = (() => {
   }
 
   function selectOptimal(group) {
+    if (isClipGroup(group)) return;
     const files = allFiles(group);
     if (files.length < 2) return;
     const scored = files.map(f => ({
@@ -1313,8 +1341,8 @@ const Page_review = (() => {
     const thumb    = '/api/thumbnail?path=' + encodeURIComponent(path);
 
     const pct       = matchPct(file);
-    const pctCls    = pct === null ? '' : pct >= 95 ? 'high' : pct >= 80 ? 'mid' : '';
-    const pctLabel  = (pct !== null && !file.md5_match) ? pct + '%' : '';
+    const pctCls    = file.clip || pct === null ? '' : pct >= 95 ? 'high' : pct >= 80 ? 'mid' : '';
+    const pctLabel  = file.clip ? spanOf(file.clip) : (pct !== null && !file.md5_match) ? pct + '%' : '';
     const isHifi    = bloatCheck(file, group, window._bloatThreshold ?? 1.5);
 
     // EXIF vs mtime warning (>30 days apart)
@@ -1390,6 +1418,11 @@ const Page_review = (() => {
         // Thumbnail
         isFileScan
           ? '<div class="rev-thumb-wrap rev-thumb-file">' + fileIcon(name) + '</div>'
+          : file.clip
+            // The clip and the longer video at the same moment, to see at a glance whether it's right
+            ? '<div class="rev-thumb-wrap rev-moments">' +
+              [[path, file.clip.seconds / 2, 'This clip'], [group.source, file.clip.start + file.clip.seconds / 2, 'Longer video at ' + clock(file.clip.start + file.clip.seconds / 2)]]
+                .map(([p, at, label], k) => '<figure><img' + (k ? '' : ' class="rev-thumb"') + ' src="/api/thumbnail?path=' + encodeURIComponent(p) + '&at=' + at.toFixed(1) + '" loading="lazy" alt=""><figcaption>' + label + '</figcaption></figure>').join('') + '</div>'
           : isVideoPath(name)
             // Video: try ffmpeg thumbnail first, fall back to browser <video> element
             ? '<div class="rev-thumb-wrap">'
@@ -1507,6 +1540,7 @@ const Page_review = (() => {
       // Find groups where a removed file has a better name than the kept file
       const proposals = [];
       for (const g of visible) {
+        if (isClipGroup(g)) continue;
         const files = allFiles(g);
         // Find the kept file
         const keptFile = files.find(f => (overrides[f.path] || 'keep') === 'keep');
@@ -1661,7 +1695,7 @@ const Page_review = (() => {
       else if(action==='keep_oldest')    winner=files.reduce((a,b)=>(b.mtime||'')>(a.mtime||'')?a:b);
       else if(action==='keep_reference') winner=files.find(f=>f.isSource)||files[0];
       else if(action==='keep_shortest_name') winner=files.reduce((a,b)=>baseName(b.path).length<baseName(a.path).length?b:a);
-      if (winner) files.forEach(f=>{if(!locked[f.path])overrides[f.path]=f.path===winner.path?'keep':'remove';});
+      if (winner && !isClipGroup(g)) files.forEach(f=>{if(!locked[f.path])overrides[f.path]=f.path===winner.path?'keep':'remove';});
     });
     container.querySelectorAll('.rev-card').forEach(c=>updateCard(c,c.dataset.path,c.dataset.conf));
     applyFilters();

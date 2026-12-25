@@ -14,6 +14,7 @@ const { VIEW_BYTES } = require('./fingerprint');
 const { TABLES, KEYS, REC, MAX_POINTS, friends } = require('./candidates');
 const { alikeEnough } = require('./pairs');
 const { findFfmpeg } = require('./ffmpeg');
+const { buildIndex, isShorter, TABLES: CLIP_TABLES } = require('./clips');
 const { WIDTH } = require('../../ui/js/grouping');
 
 const VIDEO_FRAMES = 12;
@@ -169,6 +170,57 @@ class Matcher {
       s.views = null;
     }
     return { same, pairs };
+  }
+
+  /**
+   * Find the videos that are a piece of a longer one, and add them to what compare() found:
+   * clips: [[path of the clip, path of the longer video, …numbers, start, seconds], …] and
+   * seconds: the length of each video. Two videos of clearly different length are no copies
+   * of each other, however alike they look, so they are taken out of the pairs.
+   * dir: where timelines are kept between scans.
+   */
+  async clips(found, dir, progress = () => {}) {
+    const { pool, gate, cores } = this, s = this.store[1], codes = new Set(), videos = [];
+    s.list.forEach((f, i) => {
+      const x = s.facts[i];
+      if (!x?.views || x.error || codes.has(x.md5)) return;      // of byte-for-byte copies the first counts
+      codes.add(x.md5);
+      videos.push({ path: f.path, md5: x.md5 });
+    });
+    if (!this.ffmpeg || videos.length < 2) return { ...found, clips: [], seconds: new Map() };
+
+    const n = videos.length, timelines = new Array(n);
+    let done = 0;
+    await inSteps(n, 1, cores, gate, async i => {
+      timelines[i] = await pool.run('timeline', { file: videos[i].path, md5: videos[i].md5, dir });
+      progress(0.7 * ++done / n);
+    });
+    const index = buildIndex(timelines), length = i => index.seconds[i];
+    await pool.each('clipIndex', index);
+    await inSteps(CLIP_TABLES, 1, cores, gate, t => pool.run('clipTable', { t }));
+
+    const tries = new Map();
+    await inSteps(n, 1, cores, gate, async video => {
+      if (!timelines[video]) return;
+      for (const g of await pool.run('guesses', { video, timeline: timelines[video] })) {
+        const id = video * n + g.video;
+        tries.set(id, [...(tries.get(id) || []), g.start]);
+      }
+    });
+    const clips = [], list = [...tries];
+    done = 0;
+    await inSteps(list.length, 1, cores, gate, async k => {
+      const [id, starts] = list[k], clip = Math.floor(id / n), long = id % n;
+      const hit = await pool.run('clip', { clip: videos[clip].path, long: videos[long].path, starts, seconds: length(clip) });
+      if (hit) clips.push([videos[clip].path, videos[long].path, ...hit.numbers, hit.start, Math.round(length(clip) * 10) / 10]);
+      progress(0.7 + 0.3 * ++done / list.length);
+    });
+    this.lookedAt = list.length;
+    clips.sort((p, q) => p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] < q[1] ? -1 : 1);
+
+    const seconds = new Map(videos.map((v, i) => [v.path, length(i)]));
+    const sameLength = ([a, b]) => !isShorter(seconds.get(a), seconds.get(b)) && !isShorter(seconds.get(b), seconds.get(a));
+    return { ...found, pairs: found.pairs.filter(sameLength), clips, seconds };
   }
 
   async _compareItems(s, size, progress) {

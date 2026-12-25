@@ -339,6 +339,7 @@ label { font-size: 12px; font-weight: 500; color: var(--text-2); display: block;
 .confidence-badge.certain { background: var(--green-bg); color: var(--green); }
 .confidence-badge.probable { background: var(--orange-bg); color: var(--orange); }
 .confidence-badge.uncertain { background: var(--red-bg); color: var(--red); }
+.confidence-badge.clip { background: var(--blue-bg); color: var(--blue); }
 .files-row { display: flex; gap: 12px; flex-wrap: wrap; }
 .file-card {
   border: 2px solid var(--border); border-radius: var(--radius-lg);
@@ -554,6 +555,11 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
   opacity: 0.2;
   pointer-events: none;
 }
+.rev-moments { flex-direction: column; }
+.rev-moments figure { position: relative; z-index: 1; margin: 0; width: 100%; flex: 1 1 50%; min-height: 0; }
+.rev-moments figure + figure { border-top: 1px solid var(--border); }
+.rev-moments img, .rev-moments img.rev-thumb { width: 100%; height: 100%; object-fit: contain; display: block; }
+.rev-moments figcaption { position: absolute; z-index: 2; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-variant-numeric: tabular-nums; color: #fff; background: rgba(0,0,0,0.65); }
 .rev-thumb-wrap img.rev-thumb {
   position: relative;
   z-index: 1;  /* sits above the ::after fallback icon */
@@ -718,6 +724,7 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
 .also-like { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-2); }
 .also-like-file { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 3px 10px 3px 3px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-3); color: var(--text); font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .also-like-file:hover, .also-like-file:focus-visible { border-color: var(--accent); }
+.also-like-file > span { color: var(--text-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .also-like-file img { width: 36px; height: 36px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
 
 /* How alike: the slider that regroups a result */

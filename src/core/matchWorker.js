@@ -10,12 +10,13 @@ const { frameAt, videoInfo } = require('./ffmpeg');
 const { Views, compare, compareVideos } = require('./similarity');
 const { prepareWhole, wholeLookalikes, colourLookalikes, buildTable, pointLookalikes } = require('./candidates');
 const { packPair, worthKeeping } = require('./pairs');
+const clips = require('./clips');
 
 sharp.concurrency(1);      // one thread per picture: the pool already keeps every core busy
 sharp.cache(false);
 
 const { ffmpeg } = workerData;
-let shared = null, V = null, scratch = null;
+let shared = null, V = null, scratch = null, index = null;
 const facts = (a, b, alike) => shared.frames > 1 ? compareVideos(V, a, b, shared.frames) : compare(V, a, b, alike);
 
 const jobs = {
@@ -78,6 +79,19 @@ const jobs = {
       if (worthKeeping(c)) out.push(...packPair(a, b, c));
     }
     return Int32Array.from(out);
+  },
+
+  /** The steps of clips.js: what a video shows over its length, the index over all of them, and one video looked up in it. */
+  timeline: ({ file, md5, dir }) => clips.timelineOf(ffmpeg, file, md5, dir),
+  clipIndex(i) { index = i; },
+  clipTable({ t }) { clips.fillTable(index, t); },
+  guesses: ({ video, timeline }) => clips.guesses(index, video, timeline),
+  async clip({ clip, long, starts, seconds }) {
+    for (const start of starts) {
+      const found = await clips.verify(ffmpeg, clip, long, start, seconds);
+      if (found) return { numbers: packPair(0, 0, found.c).slice(2), start: Math.round(found.start * 10) / 10 };
+    }
+    return null;
   },
 };
 

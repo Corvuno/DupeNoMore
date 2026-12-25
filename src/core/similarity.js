@@ -294,7 +294,7 @@ function leastSquares(ax, ay, bx, by, m, tol) {
 /**
  * Compare views i and j: { look, detail, spots, colours, partI, partJ, turn, mirrored, fit }.
  * The first four are 0..1; spots is null when there are too few points to tell. partI and
- * partJ say how much of each picture is in the overlap. alike: they only look alike as a
+ * partJ say how much of each picture is in the overlap, way how a spot in i maps to one in j. alike: they only look alike as a
  * whole and share no details, so searching for a way to fit them is only worth it when
  * laying them straight on top of each other already shows something.
  */
@@ -313,9 +313,9 @@ function compare(V, i, j, alike) {
     }
   }
   const colours = sameColours(V, i, j);
-  if (!how) return { look: 0, detail: 0, spots: 0, colours, partI: 0, partJ: 0, turn: 0, mirrored: false, fit: 0 };
+  if (!how) return { look: 0, detail: 0, spots: 0, colours, partI: 0, partJ: 0, turn: 0, mirrored: false, fit: 0, way: null };
   return { look: how.look, detail: how.detail, spots: sharedSpots(V, i, j, way), colours,
-    partI: how.partI, partJ: how.partJ, ...lies(V, i, j, way), fit: best };
+    partI: how.partI, partJ: how.partJ, ...lies(V, i, j, way), fit: best, way };
 }
 
 /**
@@ -363,4 +363,4 @@ function showsSomething(V, i) {
   return n > 0 && sq / n - (sum / n) * (sum / n) > 16;
 }
 
-module.exports = { Views, compare, compareVideos, sameColours, popcount };
+module.exports = { Views, showsSomething, compare, compareVideos, sameColours, popcount };

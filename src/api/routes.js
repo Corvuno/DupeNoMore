@@ -171,7 +171,8 @@ router.get('/thumbnail', async (req, res) => {
   if (!fs.existsSync(filePath)) return res.status(404).end();
 
   // Zoomed-in and small pictures of one file are different pictures
-  const full = req.query.full === '1', key = (full ? 'full:' : '') + filePath;
+  const full = req.query.full === '1', second = Math.max(0, Number(req.query.at) || 0);      // at: a moment in a video
+  const key = (full ? 'full:' : '') + (second ? second + ':' : '') + filePath;
   if (_thumbCache.has(key)) {
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -182,7 +183,7 @@ router.get('/thumbnail', async (req, res) => {
     const ffmpeg = findFfmpeg();
     let buf;
     if (isVideoFile(path.extname(filePath))) {
-      const png = ffmpeg && await frameAt(ffmpeg, filePath, 0, full ? 1600 : 300);
+      const png = ffmpeg && await frameAt(ffmpeg, filePath, second, full ? 1600 : 300);
       if (!png) return res.status(204).end();
       buf = await require('sharp')(png).jpeg({ quality: full ? 90 : 75 }).toBuffer();
     } else {
