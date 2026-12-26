@@ -15,11 +15,26 @@ const AutoSelect = (() => {
   const NO_LESS = 0.7;      // worth so close together that the pictures hold the same
   const EQUAL   = 0.25;     // and so close that nobody can see which is which
   const SMALLER = 0.7;      // an enlargement has at least this much more pixels; a cut-off edge makes less difference
+  const CUT     = 6;        // what a picture loses each time half of it is cut off
+  const TRIM    = 0.93;     // showing this much or more of the other is only a trimmed edge
   const GREY = 4, COLOURED = 10;
 
   // Of files that are equally good: taken by a camera, the oldest, the folder highest in the list
   const first = files => [...files].sort((a, b) => !!b.exif_date - !!a.exif_date
     || time(a.exif_date || a.mtime) - time(b.exif_date || b.mtime) || folder(a) - folder(b))[0];
+
+  /**
+   * What each file holds of the picture: its measured worth, less for one that shows only a part.
+   * overlap says how much of a file, and of the first one in the group, the two have in common.
+   * An even border around a picture is not a part of it.
+   */
+  function holds(files) {
+    const first = f => f.isSource || f.md5_match, own = files.find(first) || files[0];
+    const known = files.every(f => first(f) || f.overlap);           // not of files put together by hand
+    const shows = f => !known || first(f) ? 1 : (f.overlap[1] / (own.quality.filled || 1)) / (f.overlap[0] / (f.quality.filled || 1)) || 1;
+    const all = files.map(shows), most = Math.max(...all);
+    return files.map((f, i) => f.quality.worth - (all[i] < most * TRIM ? CUT * Math.log2(most / all[i]) : 0));
+  }
 
   /**
    * The file that holds the most of the picture, as measured in the scan (src/core/quality.js).
@@ -31,15 +46,15 @@ const AutoSelect = (() => {
     if (raw.length && raw.length < files.length) return best(raw);
     if (!files.every(f => f.quality)) return biggest(files);
     const coloured = files.some(f => f.quality.colour >= COLOURED) ? files.filter(f => f.quality.colour >= GREY) : files;
-    const top = list => Math.max(...list.map(f => f.quality.worth));
-    let real = coloured.filter(f => f.quality.worth >= top(coloured) - NO_LESS);
+    const held = holds(files), worth = f => held[files.indexOf(f)], top = list => Math.max(...list.map(worth));
+    let real = coloured.filter(f => worth(f) >= top(coloured) - NO_LESS);
     for (;;) {
-      const most = pixels(real.find(f => f.quality.worth === top(real))), smaller = real.filter(f => pixels(f) <= most * SMALLER);
+      const most = pixels(real.find(f => worth(f) === top(real))), smaller = real.filter(f => pixels(f) <= most * SMALLER);
       if (!smaller.length) break;
       real = smaller;
     }
     // Among equals a border only adds pixels
-    const equal = real.filter(f => f.quality.worth >= top(real) - EQUAL), least = Math.min(...equal.map(pixels));
+    const equal = real.filter(f => worth(f) >= top(real) - EQUAL), least = Math.min(...equal.map(pixels));
     return first(equal.filter(f => pixels(f) <= least * 1.02));
   }
 
@@ -97,7 +112,7 @@ const AutoSelect = (() => {
     return out;
   }
 
-  return { NO_LESS, best, keepBest, marks, pictures };
+  return { NO_LESS, holds, best, keepBest, marks, pictures };
 })();
 
 if (typeof module !== 'undefined') module.exports = AutoSelect;

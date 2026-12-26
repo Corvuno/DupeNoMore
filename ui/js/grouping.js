@@ -352,7 +352,8 @@ const Grouping = (() => {
         home.set(i, path);
         if (other === node) return { ...file, ...which(i), md5_match: true, score: 1 };
         const pair = near.get(node)?.get(other);
-        if (pair) return { ...file, ...which(i), md5_match: false, score: pair.score, found: CHECKS.map(c => pair.p[c.at]), differs: explain(pair.p, pair.p[0] === node, source_info, file) };
+        if (pair) return { ...file, ...which(i), md5_match: false, score: pair.score, found: CHECKS.map(c => pair.p[c.at]),
+          overlap: pair.p[0] === node ? [pair.p[PART_B], pair.p[PART_A]] : [pair.p[PART_A], pair.p[PART_B]], differs: explain(pair.p, pair.p[0] === node, source_info, file) };
         // Joined by a mark, so perhaps only like another one in the group
         const like = nodes.filter(k => near.get(k)?.get(other)).sort((x, y) => near.get(y).get(other).score - near.get(x).get(other).score)[0];
         return { ...file, ...which(i), md5_match: false, score: like === undefined ? null : near.get(like).get(other).score,

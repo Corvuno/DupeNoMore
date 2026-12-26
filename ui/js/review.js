@@ -889,7 +889,7 @@ const Page_review = (() => {
     const si = g.source_info || {};
     return [
       { path:g.source, isSource:true, clip:si.clip, picture:si.picture, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, quality:si.quality, folderIndex:si.folderIndex, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
-      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, quality:m.quality, folderIndex:m.folderIndex, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, picture:m.picture, like:m.like, differs:m.differs, found:m.found, distances:m.distances }))
+      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, quality:m.quality, folderIndex:m.folderIndex, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, picture:m.picture, like:m.like, differs:m.differs, found:m.found, overlap:m.overlap, distances:m.distances }))
     ];
   }
 
@@ -1559,7 +1559,7 @@ const Page_review = (() => {
   function qualityRow(file, group) {
     const files = allFiles(group).filter(f => f.picture === file.picture);
     if (!file.quality || !files.every(f => f.quality) || files.every(f => f.md5 === file.md5)) return '';
-    const less = Math.max(...files.map(f => f.quality.worth)) - file.quality.worth;
+    const holds = AutoSelect.holds(files), less = Math.max(...holds) - holds[files.findIndex(f => f.path === file.path)];
     const best = AutoSelect.best(files).path === file.path;
     const text = best ? 'best' : less <= AutoSelect.NO_LESS ? 'as good as the best' : less <= 2 ? 'a little less' : 'clearly less';
     return '<tr><td class="rml">Quality</td><td' + (best ? ' style="color:#4ade80"' : '') + '>' + text + '</td></tr>';

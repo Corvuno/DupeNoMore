@@ -71,3 +71,52 @@ describe('the choice', () => {
     expect(chosen(f('a', 90, { quality: undefined }), f('b', 0, { quality: undefined, size: 200 }))).toBe('b');
   });
 });
+
+describe('a file that shows only a part of the picture', () => {
+  const os = require('os');
+  const { Matcher } = require('../../src/core/matcher');
+  const { packResult } = require('../../src/core/results');
+  const Grouping = require('../../ui/js/grouping');
+
+  // From files on disk to the choice, the way a scan does it
+  async function choose(versions) {
+    const at = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-part-')), m = new Matcher({ cores: 2 });
+    try {
+      const files = [];
+      for (const [name, make] of versions) {
+        const file = path.join(at, name + '.png'), { width, height, size } = await (await make(sharp(picture))).toFile(file);
+        files.push({ path: file, width, height, size, mtime: 1 });
+      }
+      await m.read(files, null, (f, facts) => Object.assign(f, facts));
+      const found = await m.compare(), quality = await m.measure(files);
+      files.forEach(f => { f.quality = quality.get(f.md5); });
+      const groups = Grouping.groupsAt(packResult(files, found), Grouping.DEFAULT);
+      expect(groups.map(g => 1 + g.matches.length)).toEqual([versions.length]);
+      const [g] = groups;
+      return path.basename(AutoSelect.best([{ path: g.source, isSource: true, ...g.source_info }, ...g.matches]).path, '.png');
+    } finally { m.close(); fs.rmSync(at, { recursive: true, force: true }); }
+  }
+  const whole = s => s.jpeg({ quality: 70 }), part = s => s.extract({ left: 100, top: 80, width: 850, height: 650 }).png();
+  const border = async s => sharp(await s.jpeg({ quality: 88 }).toBuffer()).extend({ top: 90, bottom: 90, left: 90, right: 90, background: '#fff' }).png();
+
+  test.each([
+    ['the part first', [['a part', part], ['whole', whole]]],
+    ['the whole first', [['a whole', whole], ['part', part]]],
+    ['a border around the whole one', [['a part', part], ['whole', border]]],
+  ])('loses from the whole picture, %s', async (name, versions) => {
+    expect(await choose(versions)).toMatch(/whole/);
+  }, 30000);
+
+  test('a border does not count as more of the picture', () => {
+    const plain = { path: 'plain', isSource: true, quality: { worth: 80, colour: 30, filled: 1 } };
+    const bordered = { path: 'bordered', quality: { worth: 79, colour: 30, filled: 0.73 }, overlap: [73, 100] };
+    expect(AutoSelect.holds([plain, bordered])).toEqual([80, 79]);
+    expect(AutoSelect.holds([{ ...bordered, isSource: true }, { ...plain, isSource: false, overlap: [100, 73] }])).toEqual([79, 80]);
+  });
+
+  test('files put together by hand are not held against each other', () => {
+    const f = (name, worth, overlap) => ({ path: name, width: 1000, height: 1000, quality: { worth, colour: 30 }, overlap });
+    expect(AutoSelect.best([{ ...f('a', 80), isSource: true }, f('b', 82, [100, 40]), f('c', 79)]).path).toBe('b');
+    expect(AutoSelect.best([{ ...f('a', 80), isSource: true }, f('b', 82, [100, 40])]).path).toBe('a');
+  });
+});

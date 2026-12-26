@@ -7,7 +7,7 @@
  * worth() weighs that into one number. It only means something between versions of the same
  * picture: the higher one is closest to the original. Used by ui/js/autoselect.js.
  */
-const QUALITY_VERSION = 3;    // raise when the number changes, so what was remembered is measured again
+const QUALITY_VERSION = 4;    // raise when the number changes, so what was remembered is measured again
 const N = 128, BINS = 16, SPREAD = 5;
 
 const WINDOW = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / N));
@@ -165,7 +165,7 @@ function worth({ box, bands, blocks, rough, dropped }, bytes, format) {
   return Math.round(100 * parts.reduce((sum, [weight, x]) => sum + weight * x, 0)) / 100;
 }
 
-/** image: a sharp image, bytes: the size of its file, into: gets all that was measured (for the proof). Resolves to { worth, colour }. */
+/** image: a sharp image, bytes: the size of its file, into: gets all that was measured (for the proof). Resolves to { worth, colour, filled }: filled is the share of it inside an even border. */
 async function measurePicture(image, bytes, format, into) {
   const { data, info } = await image.clone().removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
   const small = await image.clone().removeAlpha().resize(48, 48, { fit: 'fill' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
@@ -177,7 +177,8 @@ async function measurePicture(image, bytes, format, into) {
   const px = info.channels === 1 ? data : data.filter((v, i) => i % info.channels === 0);
   const found = measure(px, info.width, info.height);
   into?.(found);
-  return { worth: worth(found, bytes, format || (await image.metadata()).format), colour: Math.round(colour) };
+  return { worth: worth(found, bytes, format || (await image.metadata()).format), colour: Math.round(colour),
+    filled: Math.round(100 * found.box[2] * found.box[3] / (info.width * info.height)) / 100 };
 }
 
 module.exports = { measure, worth, measurePicture, QUALITY_VERSION };

@@ -618,7 +618,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Solution:**
 - "⭐ Auto-select best" button: keeps the best file of every visible group; locked files keep their mark
 - "✓ Accept all MD5" button: auto-selects in all byte-identical groups (no review possible or needed)
-- The scan measures real detail and traces of compression in every picture that has a lookalike. A coarse, blurred, shrunk, cropped or grey copy loses, also when it was saved again as a large file. A border doesn't count
+- The scan measures real detail and traces of compression in every picture that has a lookalike. A coarse, blurred, shrunk, cropped or grey copy loses, also when it was saved again as a large file. A crop loses by how much of the picture is missing, so it only stays when the whole one is really bad. A border doesn't count
 - Of files that hold the same, the one with the fewest pixels stays, then: a camera date, the oldest, the folder highest in the list. A camera RAW file goes before all
 - Videos and files that can't be measured go by most pixels, then the biggest file
 - Each card tells how the file compares with the best of its group

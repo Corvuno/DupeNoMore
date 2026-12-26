@@ -16,6 +16,9 @@ let seed = 11;
 const rnd = n => (seed = (seed * 16807) % 2147483647) % n;
 const some = (list, n) => { const a = [...list], out = []; while (out.length < n) out.push(a.splice(rnd(a.length), 1)[0]); return out; };
 
+// How much of the original each cut version shows (versions.py); in the app the saved pairs tell this
+const SHOWS = { crop10: 81, crop30: 49 };
+
 (async () => {
   const dir = process.argv[2], sets = new Map();
   let spent = 0, pixels = 0, count = 0;
@@ -28,7 +31,8 @@ const some = (list, n) => { const a = [...list], out = []; while (out.length < n
     pixels += width * height; count++;
     console.log('Q ' + [name, db, width, height, buf.length, 0, raw.box.join(' '), raw.bands.join(' '), raw.blocks, raw.rough.join(' '), raw.dropped, quality.colour].join(','));
     if (!sets.has(picture)) sets.set(picture, []);
-    sets.get(picture).push({ path: name, kind: kind.split('.')[0], db: db === '' ? null : Math.min(45, Number(db)), width, height, size: buf.length, quality });
+    const what = kind.split('.')[0], own = Math.round(100 * quality.filled);
+    sets.get(picture).push({ path: name, kind: what, overlap: [own, SHOWS[what] || 100], db: db === '' ? null : Math.min(45, Number(db)), width, height, size: buf.length, quality });
   }
   console.log(`${sets.size} pictures, ${count} versions, ${(spent / count).toFixed(0)} ms each to read and measure, ${(pixels / count / 1e6).toFixed(1)} MP on average`);
   const ways = { 'most pixels': files => AutoSelect.best(files.map(f => ({ ...f, quality: null }))), 'measured': files => AutoSelect.best(files) };
