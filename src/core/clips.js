@@ -71,7 +71,8 @@ async function pictures(bin, args, timeout, each) {
 
 async function takeTimeline(bin, file) {
   const { seconds } = await videoInfo(bin, file);
-  if (seconds < SHORTEST) return null;
+  if (!seconds) return null;
+  if (seconds < SHORTEST) return pack(seconds, [], []);        // its length still counts
   const hour = 3600 * 1000, look = async (args, into) => {
     const take = every => pictures(bin, [...args, ...every], hour, async (p, k) => { into[k] = { points: await pointsOf(p.data, p.width, p.height, SPOTS) }; });
     // "Every picture once" has another name in ffmpeg before 5.1
@@ -96,7 +97,6 @@ async function takeTimeline(bin, file) {
       hour, async (p, k) => { close.push({ at: from + k / CLOSER, points: await pointsOf(p.data, p.width, p.height, SPOTS) }); });
   }
   const seen = whole.filter(p => p.at !== null);
-  if (!seen.length && !close.length) return null;
   return pack(seconds, seen, close);
 }
 
@@ -363,21 +363,23 @@ const middle = l => [...l].sort((x, y) => x - y)[l.length >> 1];
  */
 async function verify(bin, clip, long, start, length, again = true) {
   const n = Math.min(PLACES, Math.max(3, Math.round(length / 1.5))), seen = [];
+  // The guess can be off by a second. Once movement shows the exact moment, start over from there
+  const over = m => again && m && Math.abs(m.start - start) > 0.15 ? verify(bin, clip, long, m.start, length, false) : null;
+  const surest = () => seen.filter(m => m.found && m.moving).reduce((p, q) => !p || q.move > p.move ? q : p, null);
   // From the middle outwards: a wrong guess shows at once, and an added title comes last
   const order = Array.from({ length: n }, (_, k) => k).sort((x, y) => Math.abs(x - n / 2 + 0.5) - Math.abs(y - n / 2 + 0.5));
   for (const k of order) {
     const m = await moment(bin, clip, long, (k + 0.5) * length / n, start, length);
     if (m) seen.push(m);
-    // The guess can be off by half a second. Once movement shows the exact moment, start over from there
-    if (again && m?.found && m.moving && Math.abs(m.start - start) > 0.15) return verify(bin, clip, long, m.start, length, false);
+    if (again && m?.found && m.moving && m.move >= CLEAR && Math.abs(m.start - start) > 0.15) return over(m);
     const missed = seen.filter(x => !x.found).length;
-    if (missed > Math.max(1, n * (1 - ENOUGH)) || (missed === 2 && seen.length === 2)) return null;
+    if (missed > Math.max(1, n * (1 - ENOUGH)) || (missed === 2 && seen.length === 2)) return over(surest());
   }
   const moving = seen.filter(m => m.found && m.moving);
   const begin = moving.length ? middle(moving.map(m => m.start)) : start;
   // What moves in a moment has to move the same way, at the moment the others point to
   const good = seen.filter(m => m.found && (!m.moving || Math.abs(m.start - begin) <= OFF));
-  if (!good.length || good.length < seen.length * ENOUGH) return null;
+  if (!good.length || good.length < seen.length * ENOUGH) return over(surest());
   // Something must tie it to this moment: movement, or several different pictures in the same order
   const same = good.filter(m => m.moving), tied = same.reduce((n, m) => n + (m.move >= CLEAR ? 2 : 1), 0);
   if (tied < 2 && different(good.map(m => m.view)) < 3) return null;

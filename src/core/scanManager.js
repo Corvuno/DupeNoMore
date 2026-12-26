@@ -230,10 +230,10 @@ class ScanManager extends EventEmitter {
 
       // ── Phase 4: Clips ──────────────────────────────────────────────────────
       if (videos > 1 && matcher.ffmpeg) {
-        this._setPhase(state, 'clips', 'Looking for short clips inside longer videos...');
+        this._setPhase(state, 'compare', 'Looking for short clips inside longer videos...');
         const began = Date.now();
         found = { ...found, ...await matcher.clips((current, total) => {
-          this._setProgress(state, 'clips', Math.round(current / total * 100), current, total);
+          this._setProgress(state, 'compare', Math.round(current / total * 100), Math.round(current / total * videos), videos);
           this._emit(state, 'progress');
         }) };
         this._log(state, `Found ${found.clips.length} clip${found.clips.length === 1 ? '' : 's'} of longer videos in ${fmtDur(Date.now() - began)}`);

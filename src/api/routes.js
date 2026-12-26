@@ -289,7 +289,7 @@ router.get('/results/:filename/export/:format', (req, res) => {
       result.groups.forEach((g, i) => {
         lines.push(`--- Group ${i+1} [${g.confidenceLabel}] ---`);
         lines.push(`  KEEP: ${g.source}`);
-        (g.matches||[]).forEach(m => lines.push(`  DUPE: ${m.path}`));
+        (g.matches||[]).forEach(m => lines.push(m.clip ? `  CLIP: ${m.path} (from ${m.clip.start}s, ${m.clip.seconds}s long)` : `  DUPE: ${m.path}`));
         lines.push('');
       });
       res.setHeader('Content-Disposition', `attachment; filename="${req.params.filename.replace('.json','.txt')}"`);
@@ -311,7 +311,7 @@ router.get('/results/:filename/export/:format', (req, res) => {
         const matchBadge = g.matches?.some(m=>m.md5_match) ? '<span style="background:#22c55e;color:#fff;padding:1px 5px;border-radius:3px;font-size:11px">MD5✓</span>' : '';
         return [
           `<tr style="background:#1e293b"><td colspan="6" style="padding:6px 10px;color:#94a3b8;font-size:12px">
-            Group ${i+1} &nbsp;·&nbsp; <b style="color:#${g.confidenceLabel==='certain'?'22c55e':g.confidenceLabel==='probable'?'f59e0b':'ef4444'}">${g.confidenceLabel}</b>
+            Group ${i+1} &nbsp;·&nbsp; <b style="color:#${g.confidenceLabel==='certain'?'22c55e':g.confidenceLabel==='probable'?'f59e0b':g.confidenceLabel==='clip'?'4fa3e8':'ef4444'}">${g.confidenceLabel}</b>
             &nbsp;·&nbsp; ${(g.matches||[]).length+1} files &nbsp;${matchBadge}</td></tr>`,
           `<tr class="src"><td>★</td><td title="${g.source}">${g.source.split(/[\/]/).pop()}</td><td>${g.source.split(/[\/]/).slice(0,-1).join('/')}</td><td>${si.size_fmt||''}</td><td>${(si.width&&si.height)?si.width+'×'+si.height:''}</td><td>${si.mtime_fmt||''}</td></tr>`,
           ...(g.matches||[]).map(m => `<tr><td></td><td title="${m.path}">${m.path.split(/[\/]/).pop()}</td><td>${m.path.split(/[\/]/).slice(0,-1).join('/')}</td><td>${m.size_fmt||''}</td><td>${(m.width&&m.height)?m.width+'×'+m.height:''}</td><td>${m.mtime_fmt||''}</td></tr>`)

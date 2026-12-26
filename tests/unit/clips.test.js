@@ -18,7 +18,7 @@ test('a longer video and its clips are a group of their own, in the order of the
   const [g, ...rest] = G.groupsAt(result([clip(CLIP, FILM, 0.95, 750), clip(CLIP2, FILM, 0.92, 30)]), 0.9);
   expect(rest).toEqual([]);
   expect(show([g])).toEqual(['clip /film /clip2 /clip']);
-  expect(g.matches[1].clip).toEqual({ start: 750, seconds: 20 });
+  expect(g.matches[1].clip).toEqual({ start: 750, seconds: 20, of: '/film' });
   expect(g.matches.every(m => !m.md5_match)).toBe(true);
 });
 
@@ -35,6 +35,16 @@ test('a clip never joins the copies of its longer video; both groups mention the
   expect(show(groups).sort()).toEqual(['probable /clip /clip2', 'probable /film /film2']);
   expect(by('/film').clips).toEqual([{ path: '/clip', of: '/film', longer: false, start: 750, seconds: 20, group: '/clip' }]);
   expect(by('/clip').clips).toEqual([{ path: '/film', of: '/clip', longer: true, start: 750, seconds: 20, group: '/film' }]);
+});
+
+test('two copies of the longer video: every clip once, with a card of its own', () => {
+  const r = result([clip(CLIP, FILM, 0.95, 750), clip(CLIP, FILM2, 0.93, 750), clip(CLIP2, FILM, 0.95, 30), clip(CLIP2, FILM2, 0.95, 30)], [pair(FILM, FILM2, 0.95)]);
+  const groups = G.groupsAt(r, 0.9);
+  expect(show(groups)).toEqual(['probable /film /film2', 'clip /clip2 /clip']);
+  expect(groups[0].clips.map(c => [c.path, c.group])).toEqual([['/clip2', '/clip2'], ['/clip', '/clip2']]);
+  expect(groups[1].source_info.clip).toEqual({ start: 30, seconds: 20, of: '/film' });
+  expect(groups[1].clips.map(c => c.path)).toEqual(['/film']);
+  expect(G.countAt(r, 0.9)).toEqual({ groups: 2, files: 4 });
 });
 
 test('no file is ever in two groups, and the quick count is right', () => {

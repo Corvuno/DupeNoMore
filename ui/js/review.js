@@ -782,7 +782,7 @@ const Page_review = (() => {
   function allFiles(g) {
     const si = g.source_info || {};
     return [
-      { path:g.source, isSource:true, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
+      { path:g.source, isSource:true, clip:si.clip, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
       ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, differs:m.differs, distances:m.distances }))
     ];
   }
@@ -1269,7 +1269,7 @@ const Page_review = (() => {
 
   function matchDetail(file) {
     if (file.md5_match) return 'The same file, byte for byte';
-    if (file.clip) return 'This video is ' + spanOf(file.clip) + ' of the first one in the group';
+    if (file.clip) return 'This video is ' + spanOf(file.clip) + ' of ' + baseName(file.clip.of);
     const pct = matchPct(file);
     return pct === null ? '' : pct + '% like the first file of the group' + (file.differs ? ' (' + file.differs + ')' : '');
   }
@@ -1423,7 +1423,7 @@ const Page_review = (() => {
           : file.clip
             // The clip and the longer video at the same moment, to see at a glance whether it's right
             ? '<div class="rev-thumb-wrap rev-moments">' +
-              [[path, file.clip.seconds / 2, 'This clip'], [group.source, file.clip.start + file.clip.seconds / 2, 'Longer video at ' + clock(file.clip.start + file.clip.seconds / 2)]]
+              [[path, file.clip.seconds / 2, 'This clip'], [file.clip.of, file.clip.start + file.clip.seconds / 2, 'Longer video at ' + clock(file.clip.start + file.clip.seconds / 2)]]
                 .map(([p, at, label], k) => '<figure><img' + (k ? '' : ' class="rev-thumb"') + ' src="/api/thumbnail?path=' + encodeURIComponent(p) + '&at=' + at.toFixed(1) + '" loading="lazy" alt=""><figcaption>' + label + '</figcaption></figure>').join('') + '</div>'
           : isVideoPath(name)
             // Video: try ffmpeg thumbnail first, fall back to browser <video> element

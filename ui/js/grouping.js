@@ -136,9 +136,10 @@ const Grouping = (() => {
   /**
    * The clips at a level: { groups: [{ long, rows }, …], notes: [{ row, group, own }, …] }.
    *
-   * A longer video and its clips are a group of their own when neither is in another group.
-   * Else the clip is noted at the groups of copies they are in, own telling whether that
-   * group is the clip's. So a file is never in two groups.
+   * A longer video and its clips are a group. When the longer video is in a group already,
+   * its clips are one without it (long is null). A clip that has copies stays with those.
+   * Whoever is in another group is noted, own telling whether the noting group is the
+   * clip's. So a file is never in two groups.
    */
   function gatherClips(result, level, at, first) {
     const rows = (result.clips || []).map(p => ({ p, clip: p[0], long: p[1], score: clipScore(p) }))
@@ -155,13 +156,29 @@ const Grouping = (() => {
       } else left.push(r);
     }
     const homeOf = i => at.has(i) ? at.get(i) : taken.get(i) || longs.get(i);
+    // Clips whose longer video is in another group already
+    const apart = new Map();
+    for (const { clip, long, ...r } of left) {
+      const home = homeOf(long);
+      if (at.has(clip) || taken.has(clip) || longs.has(clip) || home === undefined) continue;
+      if (!apart.has(home)) apart.set(home, { long: null, rows: [] });
+      apart.get(home).rows.push({ clip, long, ...r });
+      taken.set(clip, apart.get(home));
+    }
+    const noted = new Set();
+    const note = (row, group, own) => {
+      // Copies of one video are one mention, the likeliest
+      const other = own ? row.long : row.clip, id = [groupId(group), own, at.has(other) ? 'g' + at.get(other) : other].join(' ');
+      if (!noted.has(id)) { noted.add(id); notes.push({ row, group, own }); }
+    };
+    const ids = new Map(), groupId = g => { if (!ids.has(g)) ids.set(g, ids.size); return ids.get(g); };
     for (const row of left) {
       const own = homeOf(row.clip), other = homeOf(row.long);
       if (own === other) continue;                    // a clip of a clip: the group already shows both
-      if (own !== undefined) notes.push({ row, group: own, own: true });
-      if (other !== undefined) notes.push({ row, group: other, own: false });
+      if (own !== undefined) note(row, own, true);
+      if (other !== undefined) note(row, other, false);
     }
-    return { groups: [...longs.values()], notes, homeOf };
+    return { groups: [...longs.values(), ...apart.values()], notes, homeOf };
   }
 
   /** In words how file `other` differs from `own`, the file its group is shown around. */
@@ -207,10 +224,10 @@ const Grouping = (() => {
     const facts = i => { const { out, ...file } = result.files[i]; return file; };
     const standsFor = i => read(result).copies.get(i)?.find(k => !result.files[k].out) ?? i;
     const clipGroups = new Map(clips.groups.map(c => {
-      const { path, ...source_info } = facts(standsFor(c.long));
-      const matches = [...c.rows].sort((x, y) => x.p[START] - y.p[START]).map(({ p, clip, score }) =>
-        ({ ...facts(standsFor(clip)), md5_match: false, score, clip: { start: p[START], seconds: p[LENGTH] } }));
-      return [c, { id: 'c' + c.long, source: path, source_info, matches, alsoLike: [], clips: [], confidenceLabel: 'clip' }];
+      const matches = [...c.rows].sort((x, y) => x.p[START] - y.p[START]).map(({ p, clip, long, score }) =>
+        ({ ...facts(standsFor(clip)), md5_match: false, score, clip: { start: p[START], seconds: p[LENGTH], of: result.files[standsFor(long)].path } }));
+      const { path, md5_match, score, ...source_info } = c.long === null ? matches.shift() : facts(standsFor(c.long));
+      return [c, { id: 'c' + (c.long ?? c.rows[0].clip), source: path, source_info, matches, alsoLike: [], clips: [], confidenceLabel: 'clip' }];
     }));
     const groupOf = home => typeof home === 'number' ? groups[home] : clipGroups.get(home);
     // Where a clip or its longer video is in another group, both groups mention the other
@@ -233,7 +250,7 @@ const Grouping = (() => {
     const { groups, clips } = gather(result, clamp(level)), fixed = result.fixed || [];
     return {
       groups: groups.length + clips.groups.length + fixed.length,
-      files: groups.reduce((n, g) => n + g.length, 0) + clips.groups.reduce((n, c) => n + c.rows.length + 1, 0) + fixed.reduce((n, g) => n + (g.matches || []).length + 1, 0),
+      files: groups.reduce((n, g) => n + g.length, 0) + clips.groups.reduce((n, c) => n + c.rows.length + (c.long === null ? 0 : 1), 0) + fixed.reduce((n, g) => n + (g.matches || []).length + 1, 0),
     };
   }
 

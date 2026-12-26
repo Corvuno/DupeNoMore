@@ -129,8 +129,8 @@ function filterGroups(filePath, filterType, filterValue) {
       : [parseFloat(filterValue) || 0, parseFloat(filterValue) || 0];
     const unwanted = {
       folder:          g => [g.source, ...(g.matches || []).map(m => m.path)].some(p => p.startsWith(filterValue)),
-      singletons:      g => !g.matches?.length,
-      empty:           g => !g.matches?.length,
+      singletons:      g => !g.matches?.length && g.confidenceLabel !== 'clip',
+      empty:           g => !g.matches?.length && g.confidenceLabel !== 'clip',
       match_pct_below: g => best(g) < lo,
       match_pct_above: g => best(g) > lo,
       match_pct_range: g => best(g) >= lo && best(g) <= hi

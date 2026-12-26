@@ -143,7 +143,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Acceptance Criteria:**
 - A clip is found when it was only cut, and also when it was saved smaller, cropped, mirrored, recolored, or given bars or text
 - A longer video and its clips are shown together, each clip with the place it comes from and both pictures at that same moment
-- When the longer video or the clip is already in a group of copies, the other is mentioned at that group; no file is in two groups
+- When the longer video is already in a group of copies, its clips get a group of their own and are mentioned at the copies, each once; a clip that has copies itself stays with those and is mentioned; no file is in two groups
 - Nothing in a group of clips is marked for removal by itself, and choices that keep one file and remove the rest skip it
 - Two videos of clearly different length are never called copies of each other
 

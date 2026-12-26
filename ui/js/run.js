@@ -2,7 +2,7 @@
 'use strict';
 
 const Page_run = (() => {
-  const PHASES  = ['collect', 'hash', 'compare', 'clips', 'save'];
+  const PHASES  = ['collect', 'hash', 'compare', 'save'];
 
   // ── Live state ──────────────────────────────────────────────────────────────
   // Every scan the server tells us about (over the WebSocket or a fetch) lands in
