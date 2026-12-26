@@ -45,7 +45,7 @@ test('variants belong together at every level, also when nothing was found', () 
   const r = scan([]);
   for (const level of [0.55, 1]) expect(show(at(r, level))).toEqual(['/a/b']);
   const [g] = at(r);
-  expect(g).toMatchObject({ variants: 2, settled: true, confidenceLabel: 'certain' });
+  expect(g).toMatchObject({ variants: 2, settled: true, confidenceLabel: 'uncertain' });
   expect(G.countAt(r, 0.9)).toEqual({ groups: 1, files: 2 });
 });
 
@@ -67,6 +67,26 @@ test('variants are marked by picking some: the best stays per variant', () => {
   expect(files(g)).toHaveLength(5);
   expect(g.variants).toBe(2);
   expect(Object.keys(marks).filter(p => marks[p] === 'keep').sort()).toEqual(['/d', '/e']);
+});
+
+test('a mark never pushes out a file that was found alike', () => {
+  const r = scan([pair(a, c, 0.9), pair(b, c, 0.9), pair(b, d, 0.8)]);
+  expect(show(at(r, 0.55))).toEqual(['/a/c', '/b/d']);
+  relations.mark(data, 'variant', [f('a'), f('b')]);
+  expect(show(at(r, 0.55))).toEqual(['/a/b/c/d']);
+});
+
+test('clips of one video marked as not related get groups of their own', () => {
+  const clip = (x, y) => [...pair(x, y, 0.95), 0, 10, 0], r = { ...scan([]), clips: [clip(a, c), clip(b, c)] };
+  expect(show(at(r))).toEqual(['/a/b/c']);
+  relations.mark(data, 'unrelated', [f('a'), f('b')]);
+  for (const g of at(r)) expect(files(g).map(x => x.path)).not.toEqual(expect.arrayContaining(['/a', '/b']));
+});
+
+test('auto-select keeps the only file of a variant, also when it is a clip', () => {
+  const g = { source: '/x', picture: 1, confidenceLabel: 'uncertain', clips: [{ longer: true, path: '/film', files: ['/c'] }] };
+  const of = x => x === g ? [{ path: '/x', picture: 1 }, { path: '/c', picture: 2 }] : [];
+  expect(A.marks([g], [g], {}, of)).toEqual({ '/x': 'keep', '/c': 'keep' });
 });
 
 test('files only together through a third are never taken for one picture', () => {
@@ -100,6 +120,17 @@ test('one mark can be forgotten on its own', () => {
   relations.mark(data, 'duplicate', [f('c'), f('d')]);
   relations.forget(data, relations.load(data).marks[0].id);
   expect(relations.load(data).marks.map(m => m.kind)).toEqual(['duplicate']);
+});
+
+test('a duplicate that stays takes over the other marks, and can be marked apart again later', () => {
+  relations.mark(data, 'variant', [f('a'), f('b')]);
+  relations.mark(data, 'duplicate', [f('a'), f('c')]);
+  relations.takeOver(data, [{ gone: f('a'), kept: f('c') }]);
+  const later = () => ({ files: scan([]).files.filter(x => x.path === '/b' || x.path === '/c'), same: [], pairs: [] });
+  expect(at(later())[0]).toMatchObject({ variants: 2 });
+  relations.mark(data, 'variant', [f('a'), f('c')]);      // a was brought back
+  expect(at(scan([]))[0]).toMatchObject({ variants: 3 });
+  expect(at(later())[0]).toMatchObject({ variants: 2 });
 });
 
 test('marking a picture with only itself, or a file without a code, is refused', () => {
@@ -156,4 +187,11 @@ test('a group set aside is found again after its files moved, also one from an o
   fs.mkdirSync(path.dirname(now)); fs.renameSync(old, now); seen.push([now, 'x']);
   expect(ignoreList.current(data, cache)[0].paths).toEqual([now, '/gone']);
   expect(ignoreList.load(data)[0].paths).toEqual([now, '/gone']);
+});
+
+test('two copies set aside together stay two files after moving', () => {
+  const was = ['a', 'b'].map(n => path.join(dir, n, 'i.jpg')), now = ['b', 'a'].map(n => path.join(dir, 'new', n, 'i.jpg'));
+  now.forEach(p => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, 'x'); });
+  ignoreList.add(data, [{ paths: was, codes: ['x', 'x'] }]);
+  expect(ignoreList.current(data, { codeOf: () => null, pathsOf: () => now })[0].paths).toEqual([now[1], now[0]]);
 });

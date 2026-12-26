@@ -48,6 +48,13 @@ function clear(dataDir) {
   save(dataDir, []);
 }
 
+// How many names at the end of two paths are the same: the file's, its folder's, and so on
+function sharedEnd(a, b) {
+  const x = a.split(/[\\/]/).reverse(), y = b.split(/[\\/]/).reverse();
+  const n = x.findIndex((name, i) => name !== y[i]);
+  return n < 0 ? x.length : n;
+}
+
 /**
  * The entries, with files that were moved or renamed found again by what is in them.
  * cache: { codeOf(path), pathsOf(code) }, from what scans learned.
@@ -61,13 +68,14 @@ function current(dataDir, cache) {
       if (code !== (e.codes?.[i] || null)) changed = true;
       return code;
     });
-    e.paths = e.paths.map((p, i) => {
+    e.paths.forEach((p, i) => {
       // A drive that isn't connected is no reason to look elsewhere
-      if (!e.codes[i] || fs.existsSync(p) || !fs.existsSync(path.parse(p).root || '.')) return p;
+      if (!e.codes[i] || fs.existsSync(p) || !fs.existsSync(path.parse(p).root || '.')) return;
+      // Two copies set aside together are two files, so a place is only given away once
       const found = cache.pathsOf(e.codes[i]).filter(q => !e.paths.includes(q) && fs.existsSync(q));
-      if (!found.length) return p;
+      if (!found.length) return;
       changed = true;
-      return found.find(q => path.basename(q) === path.basename(p)) || found[0];
+      e.paths[i] = found.sort((x, y) => sharedEnd(y, p) - sharedEnd(x, p))[0];
     });
   }
   if (changed) save(dataDir, entries);

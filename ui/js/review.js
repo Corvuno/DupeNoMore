@@ -720,6 +720,7 @@ const Page_review = (() => {
     showKnown();
     deselectedGroups = new Set(groups.filter(g => allFiles(g).some(f => skippedFiles.has(f.path))).map(g => g.source));
     applyDefaults();
+    keepNewVariants();
     countShown();
     renderTypeChips();
     sortGroups(el('sort-groups')?.value || 'default');
@@ -1016,7 +1017,7 @@ const Page_review = (() => {
         '<input type="checkbox" class="group-select-cb"' + (isDesel ? '' : ' checked') + '>' +
         '<span class="group-desel-label">' + (isDesel ? 'Skipped' : '') + '</span>' +
       '</label>' +
-      '<span class="confidence-badge ' + (group.confidenceLabel||'certain') + '">' + (group.confidenceLabel||'certain') + '</span>' +
+      ((group.matches||[]).length && group.matches.every(m => m.byHand) ? '' : '<span class="confidence-badge ' + (group.confidenceLabel||'certain') + '">' + (group.confidenceLabel||'certain') + '</span>') +
       '<span class="text-muted text-sm">' + files.length + ' files</span>' +
       (hasMd5 ? '<span class="badge-md5">MD5✓</span>' : '') +
       (group.variants ? '<span class="known-badge" title="You marked these as variants">' + group.variants + ' variants</span>' : '') +
@@ -1322,6 +1323,19 @@ const Page_review = (() => {
       (other ? '<span class="pick-set"><span>With each other</span>' + (clips ? '' : button('duplicate', 'Duplicates') + button('variant', 'Variants')) + button('unrelated', 'Not related') + '</span>' : '') +
       (rest.length ? '<span class="pick-set"><span>With the rest of the group</span>' + (clips ? '' : button('duplicate', 'Duplicates', true) + button('variant', 'Variants', true)) + button('unrelated', 'Not related', true) + '</span>' : '') +
       '<button class="btn btn-ghost btn-sm">Clear</button>';
+  }
+
+  // Choices made before pictures were marked as variants may leave a variant with nothing to
+  // keep. So the first time a result is seen with new marks, one file of each is kept.
+  function keepNewVariants() {
+    const newest = result.known?.marks.map(m => m.id).join(' ') || '', key = 'review.marksSeen';
+    let seen = {};
+    try { seen = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+    if ((seen[currentFile] || '') === newest) return;
+    if (newest) seen[currentFile] = newest; else delete seen[currentFile];
+    localStorage.setItem(key, JSON.stringify(seen));
+    for (const g of Grouping.groupsAt(result, level)) if (g.variants) for (const files of AutoSelect.pictures(allFiles(g)))
+      if (files.every(f => overrides[f.path] === 'remove')) Object.assign(overrides, AutoSelect.keepBest(files), files.length === 1 ? { [files[0].path]: 'keep' } : {});
   }
 
   const SAID = { duplicate: 'Marked as duplicates', variant: 'Marked as variants', unrelated: 'Marked as not related', none: 'Marks removed' };

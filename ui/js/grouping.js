@@ -164,7 +164,7 @@ const Grouping = (() => {
       if (links?.of(a, b) === 'unrelated') continue;
       passing.push(pair);
       const A = of(a), B = of(b);
-      if (A === B || !A.every(i => B.every(j => near.get(i)?.get(j)?.score >= score - slack - 1e-9 || together(links?.of(i, j))))) continue;
+      if (A === B || !A.every(i => B.every(j => near.get(i)?.get(j)?.score >= score - slack - 1e-9))) continue;
       if (links) {
         const allA = wholeOf(a), allB = wholeOf(b);
         if (!allA.includes(b)) { if (unrelated(allA, allB)) continue; join(allA, allB); }
@@ -210,10 +210,12 @@ const Grouping = (() => {
       .filter(r => r.score >= level && links?.of(r.clip, r.long) !== 'unrelated' && first(r.clip) !== undefined && first(r.long) !== undefined);
     const seconds = r => result.files[r.long].seconds || 0;
     rows.sort((x, y) => seconds(y) - seconds(x) || y.score - x.score || x.p[START] - y.p[START]);
+    // Clips the user marked as not related don't share a group either
+    const fits = (clip, group) => !links || !group?.rows.some(r => links.of(r.clip, clip) === 'unrelated');
     const longs = new Map(), taken = new Map(), notes = [], left = [];
     for (const r of rows) {
       const free = i => !at.has(i) && !taken.has(i);
-      if (free(r.long) && free(r.clip) && !longs.has(r.clip)) {
+      if (free(r.long) && free(r.clip) && !longs.has(r.clip) && fits(r.clip, longs.get(r.long))) {
         if (!longs.has(r.long)) longs.set(r.long, { long: r.long, rows: [] });
         longs.get(r.long).rows.push(r);
         taken.set(r.clip, longs.get(r.long));
@@ -225,9 +227,11 @@ const Grouping = (() => {
     for (const { clip, long, ...r } of left) {
       const home = homeOf(long);
       if (at.has(clip) || taken.has(clip) || longs.has(clip) || home === undefined) continue;
-      if (!apart.has(home)) apart.set(home, { long: null, rows: [] });
-      apart.get(home).rows.push({ clip, long, ...r });
-      taken.set(clip, apart.get(home));
+      if (!apart.has(home)) apart.set(home, []);
+      let group = apart.get(home).find(g => fits(clip, g));
+      if (!group) apart.get(home).push(group = { long: null, rows: [] });
+      group.rows.push({ clip, long, ...r });
+      taken.set(clip, group);
     }
     const noted = new Map();
     const note = (row, group, own) => {
@@ -243,7 +247,7 @@ const Grouping = (() => {
       if (own !== undefined) note(row, own, true);
       if (other !== undefined) note(row, other, false);
     }
-    return { groups: [...longs.values(), ...apart.values()], notes, homeOf };
+    return { groups: [...longs.values(), ...[...apart.values()].flat()], notes, homeOf };
   }
 
   /**
@@ -317,7 +321,7 @@ const Grouping = (() => {
       }).sort((x, y) => y.score - x.score || (x.path < y.path ? -1 : 1));
       home.set(first, path);
       const group = { id: 'g' + first, source: path, source_info: { ...source_info, ...which(first) }, matches, alsoLike: [], clips: [],
-        confidenceLabel: label(matches.filter(m => !m.byHand)) };
+        confidenceLabel: label(matches) };
       if (links) {
         // variants: how many pictures; settled: one file of each, so nothing is left to clean up
         if (pictures) group.variants = new Set(pictures.values()).size;

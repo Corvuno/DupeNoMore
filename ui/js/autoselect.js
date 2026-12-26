@@ -57,7 +57,9 @@ const AutoSelect = (() => {
       const files = filesOf(g), rest = files.filter(f => !gone.has(f.path));
       if (rest.length === files.length) continue;
       files.forEach(f => { out[f.path] = 'remove'; });
-      (isClips(g) ? rest : pictures(rest).map(best)).forEach(f => { out[f.path] = 'keep'; });
+      // Of a variant the user marked one file stays, also when it is a clip
+      const left = p => { const r = p.filter(f => !gone.has(f.path)); return r.length || p[0].picture === undefined ? r : p; };
+      (isClips(g) ? rest : pictures(files).map(left).filter(p => p.length).map(best)).forEach(f => { out[f.path] = 'keep'; });
     }
     return out;
   }
