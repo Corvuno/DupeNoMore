@@ -28,7 +28,7 @@ function getResultFiles(scansDir) {
 function packResult(files, { same, pairs, clips = [], seconds = new Map() }, level = Grouping.DEFAULT) {
   // Pairs too unlike for the loosest level are not kept: there are many and they'd never show
   const useful = pairs.filter(([, , ...found]) => Grouping.scoreOf([0, 0, ...found]) >= Grouping.FLOOR - Grouping.SLACK);
-  const parts = clips.filter(([, , ...found]) => Grouping.scoreOf([0, 0, ...found]) >= Grouping.FLOOR);
+  const parts = clips.filter(([, , ...found]) => Grouping.clipScore([0, 0, ...found]) >= Grouping.FLOOR);
   const used = new Set([...same, ...useful, ...parts].flatMap(([a, b]) => [a, b]));
   const kept = files.filter(f => used.has(f.path));       // in folder order: the first of a group is the one to keep
   const at = new Map(kept.map((f, i) => [f.path, i]));

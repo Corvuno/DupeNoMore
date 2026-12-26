@@ -209,6 +209,16 @@ class ScanManager extends EventEmitter {
       if (missed) this._log(state, `⚠ Skipped ${missed} file${missed > 1 ? 's' : ''} (${Object.entries(unread).map(([w, n]) => `${n} ${w}`).join(', ')}); they were left untouched`);
       if (noPicture.length) this._log(state, `⚠ ${noPicture.length} file${noPicture.length > 1 ? 's' : ''} could not be opened as a picture and ${noPicture.length > 1 ? 'are' : 'is'} only matched as exact copies`);
 
+      if (videos > 1 && matcher.ffmpeg) {
+        this._setPhase(state, 'hash', `Looking through ${videos} videos over their whole length`);
+        const began = Date.now();
+        await matcher.timelines(path.join(dataDir, 'timelines'), (current, total) => {
+          this._setProgress(state, 'hash', Math.round(current / total * 100), current, total);
+          this._emit(state, 'progress');
+        });
+        this._log(state, `Looked through the videos in ${fmtDur(Date.now() - began)}`);
+      }
+
       // ── Phase 3: Compare ────────────────────────────────────────────────────
       this._setPhase(state, 'compare', `Comparing ${files.length - missed} files...`);
       const from = Date.now();
@@ -222,10 +232,10 @@ class ScanManager extends EventEmitter {
       if (videos > 1 && matcher.ffmpeg) {
         this._setPhase(state, 'clips', 'Looking for short clips inside longer videos...');
         const began = Date.now();
-        found = await matcher.clips(found, path.join(dataDir, 'timelines'), share => {
-          this._setProgress(state, 'clips', Math.round(share * 100), Math.round(share * videos), videos);
+        found = { ...found, ...await matcher.clips((current, total) => {
+          this._setProgress(state, 'clips', Math.round(current / total * 100), current, total);
           this._emit(state, 'progress');
-        });
+        }) };
         this._log(state, `Found ${found.clips.length} clip${found.clips.length === 1 ? '' : 's'} of longer videos in ${fmtDur(Date.now() - began)}`);
       }
     } finally {

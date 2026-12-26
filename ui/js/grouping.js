@@ -27,7 +27,7 @@ const Grouping = (() => {
   const FLOOR   = 0.55;    // the loosest level that is worth looking at
   const DEFAULT = 0.9;
   const SLACK   = 0.15;    // how much less alike two may be when others already join them
-  const [START, LENGTH] = [10, 11];     // a clip has two more: where it starts in the longer video, and its length
+  const [START, LENGTH, MOVEMENT] = [10, 11, 12];   // a clip has three more: where it starts in the longer video, its length, and how far they move alike
   const WHOLE   = 88;      // from here on a picture counts as entirely in the overlap
 
   // Named places on the slider, strict to loose
@@ -129,6 +129,10 @@ const Grouping = (() => {
     return { groups, notes, clips: gatherClips(result, level, at, i => present(i)[0]) };
   }
 
+  // Text over a clip or a crop makes the picture less alike, but the same movement at the
+  // same moments still tells that it is the same footage
+  const clipScore = p => Math.max(scoreOf(p), Math.min(0.95, (p[MOVEMENT] || 0) / 100));
+
   /**
    * The clips at a level: { groups: [{ long, rows }, …], notes: [{ row, group, own }, …] }.
    *
@@ -137,7 +141,7 @@ const Grouping = (() => {
    * group is the clip's. So a file is never in two groups.
    */
   function gatherClips(result, level, at, first) {
-    const rows = (result.clips || []).map(p => ({ p, clip: p[0], long: p[1], score: scoreOf(p) }))
+    const rows = (result.clips || []).map(p => ({ p, clip: p[0], long: p[1], score: clipScore(p) }))
       .filter(r => r.score >= level && first(r.clip) !== undefined && first(r.long) !== undefined);
     const seconds = r => result.files[r.long].seconds || 0;
     rows.sort((x, y) => seconds(y) - seconds(x) || y.score - x.score || x.p[START] - y.p[START]);
@@ -242,7 +246,7 @@ const Grouping = (() => {
     return old.length ? Math.max(0, Math.round((1 - Math.min(...old) / 64) * 100)) : null;
   }
 
-  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, clamp, placeOf, levelAt, canRegroup, scoreOf, gather, groupsAt, countAt, percent };
+  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, percent };
 })();
 
 if (typeof module !== 'undefined') module.exports = Grouping;

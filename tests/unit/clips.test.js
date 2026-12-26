@@ -51,6 +51,12 @@ test('byte-for-byte copies of a clip are a group that mentions the longer video'
   expect(groups[0].clips[0]).toMatchObject({ path: '/film', longer: true, group: null });
 });
 
+test('the same movement makes a clip sure, even with text over it', () => {
+  const r = result([[...clip(CLIP, FILM, 0.62, 750), 93]]);
+  expect(show(G.groupsAt(r, 0.9))).toEqual(['clip /film /clip']);
+  expect(G.groupsAt(r, 0.95)).toEqual([]);
+});
+
 test('taking the longer video out of the result takes its clips out of sight', () => {
   const r = result([clip(CLIP, FILM, 0.95, 750)]);
   r.files[FILM].out = true;
@@ -86,7 +92,7 @@ describe('clean-up', () => {
   const { Matcher } = require('../../src/core/matcher');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-film-')), at = n => path.join(dir, n);
   const ff = (...args) => execFileSync(findFfmpeg(), ['-nostdin', '-loglevel', 'error', ...args]);
-  const art = path.join(__dirname, '../fixtures/genneration/images'), shots = fs.readdirSync(art).filter(n => /^Gem.*jp/.test(n));
+  const art = path.join(__dirname, '../fixtures/genneration/images'), shots = fs.readdirSync(art).sort();
   // Two films of six shots, the camera moving over a drawing in each
   const film = (name, from) => {
     const own = shots.slice(from, from + 6);
@@ -95,17 +101,18 @@ describe('clean-up', () => {
   };
   let matcher;
   try {
-    film('film.mp4', 0); film('other.mp4', 6);
+    film('film.mp4', 0); film('other.mp4', shots.length - 6);
     ff('-ss', '7', '-i', at('film.mp4'), '-t', '6', '-vf', 'hflip,scale=240:-2', at('part.mp4'));
     const list = ['film.mp4', 'other.mp4', 'part.mp4'].map(n => ({ path: at(n), size: 1, mtime: 1, video: true }));
     matcher = new Matcher();
     await matcher.read(list, null);
-    const found = await matcher.clips(await matcher.compare(), at('timelines'));
+    await matcher.timelines(at('timelines'));
+    const { pairs } = await matcher.compare(), found = await matcher.clips();
     expect(found.clips.map(c => c.slice(0, 2))).toEqual([[at('part.mp4'), at('film.mp4')]]);
     const [c] = found.clips;
     expect(Math.abs(c[10] - 7)).toBeLessThanOrEqual(0.3);
     expect(c[9]).toBe(1);                       // mirrored
     expect(G.scoreOf(c)).toBeGreaterThanOrEqual(0.9);
-    expect(found.pairs.filter(p => p.includes(at('part.mp4')))).toEqual([]);
+    expect(pairs.filter(p => p.includes(at('part.mp4')))).toEqual([]);
   } finally { matcher?.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 }, 120000);

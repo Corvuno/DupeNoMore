@@ -89,7 +89,7 @@ const jobs = {
   async clip({ clip, long, starts, seconds }) {
     for (const start of starts) {
       const found = await clips.verify(ffmpeg, clip, long, start, seconds);
-      if (found) return { numbers: packPair(0, 0, found.c).slice(2), start: Math.round(found.start * 10) / 10 };
+      if (found) return { numbers: packPair(0, 0, found.c).slice(2), start: Math.round(found.start * 10) / 10, movement: Math.round(found.movement * 100) };
     }
     return null;
   },

@@ -232,8 +232,9 @@ const PLACES = 8;            // moments of the clip that are held against the lo
 const RATE   = 10;           // pictures a second there
 const SPAN   = 1, AROUND = 0.8;   // seconds of the clip, and how much more of the longer video on both sides
 const GRID   = 24;
-const MOVES  = 1.2;          // grey levels of change below this are only noise of the encoder
+const MOVES  = 3;            // grey levels; with less change, noise and film grain can hide the movement
 const SAME_MOVE = 0.6;       // from here on two movements are the same movement
+const CLEAR  = 0.85;         // and from here on one moment of it is proof enough
 const OFF    = 0.35;         // seconds two moments may disagree about where the clip starts
 const ENOUGH = 0.75;         // share of the moments that must be found back
 
@@ -320,11 +321,11 @@ async function moment(bin, clip, long, at, start, length) {
     const m = movement(A, 0, B, k, own.length);
     if (m.alike > move.alike) { move = m; lag = k; }
   }
-  const moving = move.size >= MOVES;
+  const moving = move.alike >= SAME_MOVE && move.size >= 0.8;
   if (!moving) lag = Math.max(0, Math.min(other.length - own.length, expected - mid));
   put(await viewOf(other[Math.min(other.length - 1, lag + mid)].clone()), 1);
   const c = compare(V, 0, 1);
-  return { found: scoreOf(c) >= Grouping.FLOOR, moving, move: move.alike, start: longFrom + lag / RATE - from, c, view: views[0] };
+  return { found: scoreOf(c) >= Grouping.FLOOR && (moving || move.size < MOVES), moving, move: move.alike, size: move.size, start: longFrom + lag / RATE - from, c, view: views[0] };
 }
 
 /** How many of these pictures are clearly different from each other. */
@@ -341,29 +342,34 @@ const middle = l => [...l].sort((x, y) => x - y)[l.length >> 1];
 
 /**
  * Hold a clip against a longer video at the guessed start. Null when it isn't from there, else
- * { c: the checks as compare() gives them, start: seconds, moments, found }.
+ * { c: the checks as compare() gives them, start: seconds, moments, found, movement: 0..1 }.
  */
-async function verify(bin, clip, long, start, length) {
-  const n = Math.min(PLACES, Math.max(2, Math.round(length / 1.5))), seen = [];
+async function verify(bin, clip, long, start, length, again = true) {
+  const n = Math.min(PLACES, Math.max(3, Math.round(length / 1.5))), seen = [];
   // From the middle outwards: a wrong guess shows at once, and an added title comes last
   const order = Array.from({ length: n }, (_, k) => k).sort((x, y) => Math.abs(x - n / 2 + 0.5) - Math.abs(y - n / 2 + 0.5));
   for (const k of order) {
     const m = await moment(bin, clip, long, (k + 0.5) * length / n, start, length);
     if (m) seen.push(m);
-    if (seen.filter(x => !x.found).length > Math.max(1, n * (1 - ENOUGH))) return null;
+    // The guess can be off by half a second. Once movement shows the exact moment, start over from there
+    if (again && m?.found && m.moving && Math.abs(m.start - start) > 0.15) return verify(bin, clip, long, m.start, length, false);
+    const missed = seen.filter(x => !x.found).length;
+    if (missed > Math.max(1, n * (1 - ENOUGH)) || (missed === 2 && seen.length === 2)) return null;
   }
-  const moving = seen.filter(m => m.found && m.moving && m.move >= SAME_MOVE);
+  const moving = seen.filter(m => m.found && m.moving);
   const begin = moving.length ? middle(moving.map(m => m.start)) : start;
   // What moves in a moment has to move the same way, at the moment the others point to
-  const good = seen.filter(m => m.found && (!m.moving || (m.move >= SAME_MOVE && Math.abs(m.start - begin) <= OFF)));
+  const good = seen.filter(m => m.found && (!m.moving || Math.abs(m.start - begin) <= OFF));
   if (!good.length || good.length < seen.length * ENOUGH) return null;
   // Something must tie it to this moment: movement, or several different pictures in the same order
-  const tied = good.filter(m => m.moving).length;
-  if (tied < Math.min(2, good.length) && different(good.map(m => m.view)) < 3) return null;
+  const same = good.filter(m => m.moving), tied = same.reduce((n, m) => n + (m.move >= CLEAR ? 2 : 1), 0);
+  if (tied < 2 && different(good.map(m => m.view)) < 3) return null;
   const mean = name => { const l = good.map(m => m.c[name]).filter(v => v !== null); return l.length ? l.reduce((x, y) => x + y, 0) / l.length : null; };
   const { turn, mirrored } = good[0].c;
-  return { start: Math.max(0, begin), moments: seen.length, found: good.length,
+  // The same movement at the same moments, several times over, is as sure as it gets
+  const movement = same.length > 1 ? same.reduce((n, m) => n + m.move, 0) / same.length : 0;
+  return { start: Math.max(0, begin), moments: seen.length, found: good.length, movement,
     c: { look: mean('look'), detail: mean('detail'), spots: mean('spots'), colours: mean('colours'), partI: mean('partI'), partJ: mean('partJ'), turn, mirrored } };
 }
 
-module.exports = { isShorter, timelineOf, buildIndex, fillTable, guesses, verify, TABLES };
+module.exports = { isShorter, timelineOf, buildIndex, fillTable, guesses, verify, moment, TABLES };
