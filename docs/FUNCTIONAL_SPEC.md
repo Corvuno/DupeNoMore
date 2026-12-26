@@ -1002,7 +1002,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Story:** As a user, I want to see how far I am in my review and how much space I'll free up, so that I can feel the progress and estimate how much work remains.
 
 **Acceptance Criteria:**
-- I can see how many groups I've made decisions on vs. total groups
+- I can see how many groups I've made decisions on vs. total groups. The marks a new result starts with are not decisions; mine are, and those of the select buttons I press
 - I can see the total number of files marked for removal and their combined disk space
 - Both counters update in real-time as I work
 
@@ -1017,12 +1017,12 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Story:** As a user, I want my keep/remove decisions saved automatically, so that a browser crash or accidental tab close doesn't lose my work.
 
 **Acceptance Criteria:**
-- Decisions are saved periodically without any manual action
-- Decisions are saved when I close or navigate away from the browser tab
-- On reload, all previous decisions are fully restored
+- Decisions are saved without any manual action
+- Decisions are saved when I open another result, or close or navigate away from the browser tab
+- On reload, all previous decisions are fully restored, locks included
 
 **Solution:**
-- Auto-save triggers every 50 selection changes
+- Marks and locks save themselves a moment after the last change
 - Save also triggers on browser tab close/navigation (using browser APIs that work even during abrupt exits)
 - Decisions stored in per-result override files
 
@@ -1036,6 +1036,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - I can collapse any group to show only its header (hiding all cards)
 - I can expand a collapsed group to see its cards again
 - The collapse state is visually clear (different icon for collapsed vs. expanded)
+- A collapsed group stays collapsed while I work in other groups
 
 **Solution:**
 - ▾ (expanded) / ▸ (collapsed) toggle button on each group header

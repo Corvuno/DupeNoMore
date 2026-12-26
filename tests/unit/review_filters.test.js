@@ -105,3 +105,16 @@ describe('runScope', () => {
     expect(RF.runScope(groups, [a, b], new Set(['a']))).toEqual({ count: 3, hidden: 2 });
   });
 });
+
+describe('folders', () => {
+  const { folderOf, pathMatches } = require('../../ui/js/reviewFilters');
+  test('the folder of a file, with either slash', () => {
+    expect(folderOf('I:\\Downloads\\pics\\a.jpg')).toBe('I:\\Downloads\\pics');
+    expect(folderOf('/home/pics/a.jpg')).toBe('/home/pics');
+  });
+  test('a path or wildcard also works for Windows paths', () => {
+    const file = 'I:\\Downloads\\pics (2)\\a.jpg';
+    for (const text of ['I:\\Downloads', 'I:\\Down*', '*\\pics (2)\\*', '*\\?.jpg']) expect(pathMatches(file, text)).toBe(true);
+    for (const text of ['D:\\Downloads', '*Nowhere*', 'I:\\Down']) expect(pathMatches(file, text)).toBe(text === 'I:\\Down');
+  });
+});

@@ -142,6 +142,8 @@ function deleteResult(filePath) {
 // Take groups out of a saved result. In a result the slider can regroup, taking a
 // group out means taking its files out, so they don't come back at another level.
 function filterGroups(filePath, filterType, filterValue) {
+  // Every path starts with nothing, so an empty folder would take out the whole result
+  if (filterType === 'folder' && !filterValue) throw new Error('No folder given.');
   const result = loadResult(filePath);
   const before = result.groups;
   const live = Grouping.canRegroup(result);
@@ -224,4 +226,20 @@ function loadDeselectedGroups(dataDir, resultFile) {
   } catch { return []; }
 }
 
-module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };
+// The rest of what was chosen on the review page: files locked by hand, and files the user marked
+function saveReviewed(dataDir, resultFile, { locked, decided }) {
+  const p = path.join(dataDir, 'reviewed.json'), paths = list => Array.isArray(list) ? list.filter(s => typeof s === 'string') : [];
+  let all = {};
+  try { all = JSON.parse(fs.readFileSync(p, 'utf8')); } catch {}
+  all[resultFile] = { locked: paths(locked), decided: paths(decided) };
+  if (!all[resultFile].locked.length && !all[resultFile].decided.length) delete all[resultFile];
+  fs.writeFileSync(p, JSON.stringify(all, null, 2));
+}
+
+function loadReviewed(dataDir, resultFile) {
+  let all = {};
+  try { all = JSON.parse(fs.readFileSync(path.join(dataDir, 'reviewed.json'), 'utf8')); } catch {}
+  return { locked: all[resultFile]?.locked || [], decided: all[resultFile]?.decided || [] };
+}
+
+module.exports = { saveReviewed, loadReviewed, packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };

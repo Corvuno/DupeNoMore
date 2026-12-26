@@ -31,10 +31,12 @@ const Page_review = (() => {
   // Groups of variants you marked, with one file of each: show, hide or only those. Hidden ones are not on the page for Run either.
   let knownVariants = localStorage.getItem('review.knownVariants') || 'show';
   let hiddenKnown   = 0;
-  let _changeCount = 0;
-  const AUTO_SAVE_INTERVAL = 50;
   let _page = 0;
-  const PAGE_SIZE = 500;  // save every 50 changes
+  const PAGE_SIZE = 500;
+  let decided   = new Set();     // files the user marked, so not those that only have the standard mark
+  let collapsed = new Set();     // groups folded shut and the one the keyboard is on, by source: kept when the page is redrawn
+  let focused   = null;
+  let saveTimer = null;
   let container     = null;
   // Find row: name search, size and type filters. They only hide groups; marks and ticks stay.
   let find = ReviewFilters.emptyFilters();
@@ -447,11 +449,11 @@ const Page_review = (() => {
 
     // Auto-save on page leave / browser close
     window.addEventListener('beforeunload', () => {
-      if (currentFile && (Object.keys(overrides).length || skippedFiles.size)) {
+      if (saveTimer && currentFile) {
         fetch('/api/results/' + encodeURIComponent(currentFile) + '/overrides', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ overrides, deselectedGroups: [...skippedFiles] }),
+          body: JSON.stringify(choices()),
           keepalive: true
         }).catch(() => {});
       }
@@ -469,6 +471,7 @@ const Page_review = (() => {
       // Remove old focus
       container.querySelectorAll('.review-group.focused').forEach(el => el.classList.remove('focused'));
       visible[idx].classList.add('focused');
+      focused = groups.find(x => x.id === visible[idx].dataset.groupId)?.source ?? null;
       visible[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     function getFocusedCards() {
@@ -498,7 +501,8 @@ const Page_review = (() => {
             if (cards.length > 1 && !locked[cards[1].dataset.path]) {
               const path = cards[1].dataset.path;
               overrides[path] = overrides[path] === 'remove' ? 'keep' : 'remove';
-              updateCard(cards[1], path); applyFilters(); saveOverrides();
+              decided.add(path);
+              updateCard(cards[1], path); applyFilters(); saveSoon();
             }
           } break;
         case 'Escape':
@@ -509,7 +513,7 @@ const Page_review = (() => {
           { const idx = visible.findIndex((el, i) => {
               if (i <= focusedGroupIdx) return false;
               const g = groups.find(x => x.id === el.dataset.groupId);
-              return g && !allFiles(g).some(f => overrides[f.path]);
+              return g && !isReviewed(g);
             });
             if (idx >= 0) focusGroup(idx);
             else toast('No more unreviewed groups', 'info', 1500);
@@ -654,7 +658,7 @@ const Page_review = (() => {
     let n = 0;
     getVisible().forEach(g => allFiles(g).forEach(f => {
       if (locked[f.path] || !ReviewFilters.nameMatches(f.path, q)) return;
-      overrides[f.path] = action; n++;
+      overrides[f.path] = action; decided.add(f.path); n++;
     }));
     applyFilters();
     persistDeselected();
@@ -708,6 +712,8 @@ const Page_review = (() => {
 
   // ── Load ──────────────────────────────────────────────────────────────────
   async function loadFile(filename) {
+    if (saveTimer) await saveNow();                // marks made just now belong to the result that is still open
+    if (filename !== currentFile) { collapsed = new Set(); focused = null; }
     currentFile = filename;
     // Show/hide interim banner
     const banner = el('interim-banner');
@@ -721,7 +727,8 @@ const Page_review = (() => {
       level  = Grouping.clamp(data.level);
       checks = result.checks = Grouping.tidy(data.checks);
       overrides = data.overrides || {};
-      locked = {};
+      locked = Object.fromEntries((data.locked || []).map(p => [p, true]));
+      decided = new Set(data.decided || []);
       skippedFiles = new Set(data.deselectedGroups || []);
       picked = new Set();
       ignoredFiles = new Set(); hiddenFiles = new Set();
@@ -933,8 +940,8 @@ const Page_review = (() => {
       const pctB = allFiles(b).reduce((best, f) => { const p = matchPct(f); return (p !== null && p > best) ? p : best; }, 0);
       const sizeA = allFiles(a).filter(f => overrides[f.path] === 'remove').reduce((s, f) => s + (f.size||0), 0);
       const sizeB = allFiles(b).filter(f => overrides[f.path] === 'remove').reduce((s, f) => s + (f.size||0), 0);
-      const revA  = allFiles(a).some(f => overrides[f.path]) ? 1 : 0;
-      const revB  = allFiles(b).some(f => overrides[f.path]) ? 1 : 0;
+      const revA  = isReviewed(a) ? 1 : 0;
+      const revB  = isReviewed(b) ? 1 : 0;
       switch (mode) {
         case 'pct-asc':    return pctA - pctB;
         case 'pct-desc':   return pctB - pctA;
@@ -964,13 +971,10 @@ const Page_review = (() => {
     let removeBytes = 0, removeCount = 0, reviewedCount = 0;
     for (const g of groups) {
       if (deselectedGroups.has(g.source)) continue;  // skipped by actions, so no savings
-      const files = allFiles(g);
-      let hasDecision = false;
-      for (const f of files) {
-        if (overrides[f.path] === 'remove') { removeBytes += (f.size||0); removeCount++; }
-        if (overrides[f.path]) hasDecision = true;
+      for (const f of allFiles(g)) {
+        if (overrides[f.path] === 'remove' && !locked[f.path]) { removeBytes += (f.size||0); removeCount++; }
       }
-      if (hasDecision) reviewedCount++;
+      if (isReviewed(g)) reviewedCount++;
     }
     const savingsEl = el('review-savings');
     if (savingsEl) {
@@ -1072,7 +1076,7 @@ const Page_review = (() => {
   function buildGroupEl(group) {
     const div = document.createElement('div');
     const isDesel = deselectedGroups.has(group.source);
-    div.className = 'review-group' + (isDesel ? ' group-deselected' : '');
+    div.className = 'review-group' + (isDesel ? ' group-deselected' : '') + (focused === group.source ? ' focused' : '');
     div.dataset.groupId = group.id;
     const files = allFiles(group);
     const hasMd5 = files.some(f=>f.md5_match);
@@ -1118,7 +1122,7 @@ const Page_review = (() => {
         '<option value="">Mark group…</option>' + (isClipGroup(group) ? '' : '<option value="duplicate">All duplicates</option><option value="variant">All variants</option>') +
         '<option value="unrelated">Not related</option>' + (group.variants || group.duplicates ? '<option value="none">Remove marks</option>' : '') + '</select>' : '') +
       '<button class="btn btn-ghost btn-xs ignore-group-btn" title="Set this group aside to look at later. Find it under Remembered.">🕓 Later</button>' +
-      '<button class="btn btn-ghost btn-xs collapse-group-btn" title="Collapse/expand">▾</button>' +
+      '<button class="btn btn-ghost btn-xs collapse-group-btn" title="Collapse/expand">' + (collapsed.has(group.source) ? '▸' : '▾') + '</button>' +
       '</div>' +
     '</div>';
 
@@ -1130,7 +1134,7 @@ const Page_review = (() => {
         '<img loading="lazy" src="/api/thumbnail?path=' + encodeURIComponent(a.path) + '" alt="">' + escH(nameOf(a.path)) + '</button>').join('') +
       (also.length > 12 ? '<span>and ' + (also.length - 12) + ' more</span>' : '') + '</div>' : '';
 
-    const cardsHtml = '<div class="review-cards-row">' +
+    const cardsHtml = '<div class="review-cards-row"' + (collapsed.has(group.source) ? ' style="display:none"' : '') + '>' +
       files.map(f => buildCardHTML(f, group)).join('') +
       '</div>';
 
@@ -1165,12 +1169,13 @@ const Page_review = (() => {
         if (e.shiftKey && cardAnchor) {
           // Like a file explorer: every shown picture from the last click to this one gets this mark
           ReviewFilters.rangeBetween(shownCardPaths(), cardAnchor, path)
-            .forEach(p => { if (!locked[p]) overrides[p] = next; });
-          persistDeselected();
+            .forEach(p => { if (!locked[p]) { overrides[p] = next; decided.add(p); } });
         } else {
           overrides[path] = next;
+          decided.add(path);
           cardAnchor = path;
         }
+        saveSoon();
         updateCard(card, path, card.dataset.conf);
         applyFilters();
       });
@@ -1178,6 +1183,8 @@ const Page_review = (() => {
         e.stopPropagation();
         locked[path] = !locked[path];
         if (locked[path]) overrides[path] = 'keep';
+        decided.add(path);
+        saveSoon();
         updateCard(card, path, card.dataset.conf);
         applyFilters();
       });
@@ -1218,9 +1225,10 @@ const Page_review = (() => {
     div.querySelector('.collapse-group-btn')?.addEventListener('click', () => {
       const cards = div.querySelector('.review-cards-row');
       if (cards) {
-        const collapsed = cards.style.display === 'none';
-        cards.style.display = collapsed ? '' : 'none';
-        div.querySelector('.collapse-group-btn').textContent = collapsed ? '▾' : '▸';
+        const open = cards.style.display === 'none';
+        if (open) collapsed.delete(group.source); else collapsed.add(group.source);
+        cards.style.display = open ? '' : 'none';
+        div.querySelector('.collapse-group-btn').textContent = open ? '▾' : '▸';
       }
     });
 
@@ -1266,7 +1274,7 @@ const Page_review = (() => {
         const keptPath = keptCard.dataset.path;
         const newName  = baseName(path);
         if (baseName(keptPath) === newName) { toast('Same name already', 'info'); return; }
-        if (!confirm('Rename kept file:\n' + baseName(keptPath) + '\n→ ' + newName + '?')) return;
+        if (!await confirm('Rename kept file', baseName(keptPath) + ' → ' + newName, 'Rename')) return;
         try {
           const r = await fetch('/api/rename', {
             method: 'POST',
@@ -1296,13 +1304,14 @@ const Page_review = (() => {
       });
       card.querySelector('.btn-filter-folder')?.addEventListener('click', async e => {
         e.stopPropagation();
-        const dir = path.split(/[\/]/).slice(0, -1).join('\\') || path.split(/[\/]/).slice(0, -1).join('/');
+        const dir = ReviewFilters.folderOf(path);
+        if (!dir) return;
         const inp = el('folder-sel-input');
         if (inp) inp.value = dir;
         if (!await confirm('Filter folder', 'Remove all groups containing files from:\n' + dir + '?', 'Remove')) return;
         try {
-          const r = await API.filterResult(currentFile, 'folder', dir);
-          toast('Removed ' + r.removed + ' groups from ' + dir.split(/[\/]/).pop(), 'success');
+          const r = await API.filterResult(currentFile, 'folder', path.slice(0, dir.length + 1));
+          toast('Removed ' + r.removed + ' groups from ' + (baseName(dir) || dir), 'success');
           await loadFile(currentFile);
         } catch(ex) { toast(ex.message, 'error'); }
       });
@@ -1320,7 +1329,7 @@ const Page_review = (() => {
   // Quiet save after a single checkbox toggle (the 💾 button toasts; this should not)
   function persistDeselected() {
     if (!currentFile) return;
-    API.saveOverrides(currentFile, overrides, [...skippedFiles]).catch(e => toast(e.message, 'error'));
+    saveNow();
   }
 
   function syncGroupEl(div, group) {
@@ -1433,7 +1442,7 @@ const Page_review = (() => {
       picked = new Set();
       regroupHere();
       toast(SAID[kind] + '. ' + (kind === 'none' ? 'The groups follow the finding again.' : 'Remembered in every scan.'), 'success', 3000);
-      await API.saveOverrides(file, overrides, [...skippedFiles]);
+      await saveNow();
       await rememberView(file);
     } catch (e) { toast(e.message, 'error'); renderPage(); }
   }
@@ -1536,6 +1545,7 @@ const Page_review = (() => {
     const marks = AutoSelect.marks(chosen, groups, overrides, allFiles);
     for (const path of Object.keys(marks)) if (locked[path]) delete marks[path];
     Object.assign(overrides, marks);
+    chosen.flatMap(allFiles).forEach(f => decided.add(f.path));
     return true;
   }
 
@@ -1755,12 +1765,23 @@ const Page_review = (() => {
     return '📄';
   }
 
-  function _autoSave() {
-    _changeCount++;
-    if (_changeCount >= AUTO_SAVE_INTERVAL) {
-      _changeCount = 0;
-      saveOverrides().then(() => console.log('[auto-save] Selections saved'));
-    }
+  const isReviewed = group => allFiles(group).some(f => decided.has(f.path));
+
+  // Everything chosen on this page. An ignored file is locked by the ignore list, not by the user.
+  const choices = () => ({ overrides, deselectedGroups: [...skippedFiles], decided: [...decided],
+    locked: Object.keys(locked).filter(p => locked[p] && !ignoredFiles.has(p)) });
+
+  // Marks save themselves: a moment after the last one, and before another result is opened
+  function saveSoon() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 800);
+  }
+  async function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (!currentFile) return true;
+    try { await API.saveOverrides(currentFile, choices()); return true; }
+    catch (e) { toast(e.message, 'error'); return false; }
   }
 
   function updateCard(cardEl, path, conf) {
@@ -1790,7 +1811,9 @@ const Page_review = (() => {
       let count = 0;
       getVisible().forEach(g => {
         if (!(g.matches||[]).length || !g.matches.every(m => m.md5_match)) return; // only groups that are exact copies through and through
-        Object.assign(overrides, AutoSelect.keepBest(allFiles(g)));
+        const marks = AutoSelect.keepBest(allFiles(g));
+        for (const p of Object.keys(marks)) { if (locked[p]) delete marks[p]; decided.add(p); }
+        Object.assign(overrides, marks);
         count++;
       });
       updateAll();
@@ -1942,6 +1965,7 @@ const Page_review = (() => {
     }
     getVisible().forEach(g => {
       const all = allFiles(g);
+      if (['keep_all','remove_all','invert'].includes(action) || !isClipGroup(g)) all.forEach(f => decided.add(f.path));
       if (action==='keep_all')   { all.forEach(f=>{if(!locked[f.path])overrides[f.path]='keep';}); return; }
       if (action==='remove_all') { all.forEach(f=>{if(!locked[f.path])overrides[f.path]='remove';}); return; }
       if (action==='invert')     { all.forEach(f=>{if(!locked[f.path])overrides[f.path]=overrides[f.path]==='keep'?'remove':'keep';}); return; }
@@ -1959,14 +1983,16 @@ const Page_review = (() => {
     });
     container.querySelectorAll('.rev-card').forEach(c=>updateCard(c,c.dataset.path,c.dataset.conf));
     applyFilters();
+    saveSoon();
   }
 
   function applyFolderAction(action) {
     const fp = (el('folder-sel-input')?.value||'').trim();
     getVisible().forEach(g => {
       allFiles(g).forEach(f => {
-        const hit = fp && (f.path.startsWith(fp) || matchWild(f.path, fp));
-        if (!hit && action!=='unlock') return;
+        // Without a folder, Unlock is for every file shown; the others need one
+        if (fp ? !ReviewFilters.pathMatches(f.path, fp) : action!=='unlock') return;
+        decided.add(f.path);
         if (action==='keep'   && !locked[f.path]) overrides[f.path]='keep';
         if (action==='remove' && !locked[f.path]) overrides[f.path]='remove';
         if (action==='lock')   { locked[f.path]=true; overrides[f.path]='keep'; }
@@ -1975,10 +2001,7 @@ const Page_review = (() => {
     });
     container.querySelectorAll('.rev-card').forEach(c=>updateCard(c,c.dataset.path,c.dataset.conf));
     applyFilters();
-  }
-
-  function matchWild(s, pat) {
-    try { return new RegExp('^'+pat.replace(/[.+^${}()|[\]]/g,'\\$&').replace(/\*/g,'.*')+'$','i').test(s); } catch { return false; }
+    saveSoon();
   }
 
   async function filterFolderOut() {
@@ -2022,9 +2045,7 @@ const Page_review = (() => {
   }
 
   async function saveOverrides() {
-    if (!currentFile) return;
-    try { await API.saveOverrides(currentFile, overrides, [...skippedFiles]); toast('Selections saved.','success'); }
-    catch(e) { toast(e.message,'error'); }
+    if (currentFile && await saveNow()) toast('Selections saved.','success');
   }
 
   async function runActions(dryRun) {

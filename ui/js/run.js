@@ -144,8 +144,8 @@ const Page_run = (() => {
 
       <div class="phase-track">
         ${PHASES.map((ph, i) => `
-          <div class="phase-step ${i < phaseIdx ? 'done' : i === phaseIdx && isRunning ? 'active' : ''}">
-            ${i < phaseIdx ? '✓' : i === phaseIdx && isRunning ? '▶' : '○'} ${ph}
+          <div class="phase-step ${isDone || i < phaseIdx ? 'done' : i === phaseIdx && isRunning ? 'active' : ''}">
+            ${isDone || i < phaseIdx ? '✓' : i === phaseIdx && isRunning ? '▶' : '○'} ${ph}
           </div>`).join('')}
       </div>
 
