@@ -777,7 +777,7 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
 .check-agree .seg-btn.active { color: var(--accent-2); font-weight: 600; }
 .check-agree .seg-btn:disabled { opacity: 0.35; cursor: default; }
 .check-reset { padding: 0; color: var(--accent-2); }
-.found { line-height: 1.6; }
+.rev-meta-table td.found { line-height: 1.6; white-space: normal; }
 .found span { white-space: nowrap; margin-right: 6px; }
 .found b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .found .no { color: var(--text-3); }

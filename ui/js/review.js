@@ -1358,7 +1358,7 @@ const Page_review = (() => {
     const cells = Grouping.CHECKS.map((c, i) => {
       const v = file.found[i], unknown = v === Grouping.UNKNOWN, reached = !unknown && v >= Grouping.numberAt(checks, i, level);
       return '<span class="' + (reached && checks.on[i] ? 'yes' : 'no') + '" title="' + c.name + ': ' + (unknown ? 'nothing to go by in these pictures' : v + '% alike') + '">' +
-        c.name.split(' ').pop() + ' <b>' + (unknown ? '–' : v) + '</b></span>';
+        c.name.split(' ').pop().toLowerCase() + ' <b>' + (unknown ? '–' : v) + '</b></span>';
     });
     return '<tr><td class="rml">Checks</td><td class="found">' + cells.join(' ') + '</td></tr>';
   }
