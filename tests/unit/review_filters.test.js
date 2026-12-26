@@ -90,3 +90,18 @@ describe('rangeBetween', () => {
     expect(RF.rangeBetween(list, 'zz', 'c')).toEqual(['c']);
   });
 });
+
+describe('runScope', () => {
+  const groups = ['a', 'b', 'c', 'd'].map(source => ({ source }));
+  const [a, b] = groups;
+  test('counts the groups a filter hides', () => {
+    expect(RF.runScope(groups, [a, b], new Set())).toEqual({ count: 4, hidden: 2 });
+  });
+  test('a hidden group that is deselected is not part of the run', () => {
+    expect(RF.runScope(groups, [a, b], new Set(['c']))).toEqual({ count: 3, hidden: 1 });
+    expect(RF.runScope(groups, [a, b], new Set(['c', 'd']))).toEqual({ count: 2, hidden: 0 });
+  });
+  test('a shown group that is deselected does not lower the hidden count', () => {
+    expect(RF.runScope(groups, [a, b], new Set(['a']))).toEqual({ count: 3, hidden: 2 });
+  });
+});

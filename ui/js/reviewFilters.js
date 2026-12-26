@@ -79,7 +79,14 @@ const ReviewFilters = (() => {
     return list.slice(Math.min(a, b), Math.max(a, b) + 1);
   }
 
-  return { extOf, nameMatches, emptyFilters, isActive, groupPasses, typeCounts, parseSize, rangeBetween };
+  // What Run will touch: every group that isn't deselected, and how many of those the filters hide.
+  function runScope(groups, shown, deselected) {
+    const included = groups.filter(g => !deselected.has(g.source));
+    const onScreen = new Set(shown);
+    return { count: included.length, hidden: included.filter(g => !onScreen.has(g)).length };
+  }
+
+  return { extOf, nameMatches, emptyFilters, isActive, groupPasses, typeCounts, parseSize, rangeBetween, runScope };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ReviewFilters;

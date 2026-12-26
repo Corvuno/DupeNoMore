@@ -47,18 +47,22 @@ function safeMoveSync(src, dest) {
   }
 }
 
+// The path itself, or the first numbered one that is free. taken: paths a dry run already gave away.
+function freePath(dest, taken) {
+  const ext = path.extname(dest), base = dest.slice(0, dest.length - ext.length);
+  let free = dest;
+  for (let n = 2; fs.existsSync(free) || taken?.has(free); n++) free = `${base} (${n})${ext}`;
+  taken?.add(free);
+  return free;
+}
+
 function recycleFile(filePath) {
   // Move to app trash folder — instant (rename), undoable, no PowerShell overhead.
   // User can empty the trash folder manually from Settings.
   const trashDir = getAppTrashDir();
   if (!fs.existsSync(trashDir)) fs.mkdirSync(trashDir, { recursive: true });
 
-  const base    = path.basename(filePath);
-  const ext     = path.extname(base);
-  const stem    = base.slice(0, base.length - ext.length);
-  let dest      = path.join(trashDir, base);
-  if (fs.existsSync(dest)) dest = path.join(trashDir, stem + '_' + Date.now() + ext);
-
+  const dest = freePath(path.join(trashDir, path.basename(filePath)));
   safeMoveSync(filePath, dest);
   recordUndo({ action: 'recycle', from: filePath, to: dest, ts: Date.now() });
   return dest;
@@ -92,7 +96,8 @@ function emptyTrash() {
   return { deleted };
 }
 
-function moveFile(filePath, targetDir, reproduceStructure) {
+// Where a file ends up in targetDir; a dry run shows the same place the real run uses
+function movedPath(filePath, targetDir, reproduceStructure, taken) {
   let dest;
   if (reproduceStructure) {
     // Preserve folder structure relative to the drive root
@@ -104,13 +109,11 @@ function moveFile(filePath, targetDir, reproduceStructure) {
     dest = path.join(targetDir, path.basename(filePath));
   }
 
-  // Resolve collision
-  if (fs.existsSync(dest)) {
-    const ext  = path.extname(dest);
-    const base = dest.slice(0, dest.length - ext.length);
-    dest = base + '_' + Date.now() + ext;
-  }
+  return freePath(dest, taken);
+}
 
+function moveFile(filePath, targetDir, reproduceStructure) {
+  const dest = movedPath(filePath, targetDir, reproduceStructure);
   const destDir = path.dirname(dest);
   if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
   safeMoveSync(filePath, dest);
@@ -170,19 +173,28 @@ function isDeselectFiltered(filePath, deselectFilters) {
   return false;
 }
 
+// Choices that follow the keep and remove marks; every other one picks the file to keep itself
+const BY_MARKS = ['execute_selected', 'recycle_removed', 'move_removed', 'delete_permanent'];
+
+// The saved result only knows the day, and copies are often made on the same one
+function changedAt(file) {
+  try { return fs.statSync(file.path).mtimeMs; } catch { return file.mtime || 0; }
+}
+
 function pickWinner(allFiles, strategy) {
   if (strategy === 'keep_largest')
     return allFiles.reduce((a,b) => (b.size||0) > (a.size||0) ? b : a);
   if (strategy === 'keep_highest_res')
     return allFiles.reduce((a,b) => ((b.width||0)*(b.height||0)) > ((a.width||0)*(a.height||0)) ? b : a);
   if (strategy === 'keep_newest_file' || strategy === 'keep_newest')
-    return allFiles.reduce((a,b) => (b.mtime||0) > (a.mtime||0) ? b : a);
+    return allFiles.reduce((a,b) => changedAt(b) > changedAt(a) ? b : a);
   if (strategy === 'keep_oldest_file' || strategy === 'keep_oldest')
-    return allFiles.reduce((a,b) => (b.mtime||0) < (a.mtime||0) ? b : a);
+    return allFiles.reduce((a,b) => changedAt(b) < changedAt(a) ? b : a);
   if (strategy === 'keep_newest_exif')
     return allFiles.reduce((a,b) => (b.exif_date||'') > (a.exif_date||'') ? b : a);
   if (strategy === 'keep_oldest_exif')
-    return allFiles.reduce((a,b) => (b.exif_date||'') < (a.exif_date||'') ? b : a);
+    // A file without a date is not the oldest
+    return allFiles.reduce((a,b) => b.exif_date && (!a.exif_date || b.exif_date < a.exif_date) ? b : a);
   if (strategy === 'keep_reference')
     return allFiles.find(f => f.isSource) || allFiles[0];
   if (strategy === 'keep_shortest_name') {
@@ -199,6 +211,8 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
   const stats  = { recycled: 0, moved: 0, deleted: 0, kept: 0, skipped: 0, errors: 0 };
 
   const { actions, removeTarget, keepTarget, reproduceStructure, selections, locked, deselectFilters, deselectedGroups } = actionSpec;
+  if (Object.values(actions).includes('move_removed') && !removeTarget) throw new Error('Choose the folder to move removed files to first');
+  const taken = new Set();       // where a dry run would put files, so two of one name don't get one place
   const lockedSet = new Set(locked || []);
   // Files of the groups the user unticked in the review screen. A group with any of them
   // is left untouched (not removed, not moved), at whatever level it was unticked.
@@ -244,8 +258,10 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
     ];
 
     let winner = null;
-    if (!['keep_in_place','execute_selected','recycle_removed','delete_permanent'].includes(strategy)) {
-      winner = pickWinner(allFiles, strategy);
+    if (strategy !== 'keep_in_place' && !BY_MARKS.includes(strategy)) {
+      // A file that is gone from disk can't be the one to keep, or the others would all go too
+      const present = allFiles.filter(f => fs.existsSync(f.path));
+      if (present.length) winner = pickWinner(present, strategy);
     }
 
     for (const file of allFiles) {
@@ -269,7 +285,7 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
       let isKeep;
       if (strategy === 'keep_in_place') {
         isKeep = true;
-      } else if (['execute_selected','recycle_removed','delete_permanent'].includes(strategy)) {
+      } else if (BY_MARKS.includes(strategy)) {
         isKeep = (effectiveSelections[file.path] || 'keep') === 'keep';
       } else if (winner) {
         isKeep = file.path === winner.path;
@@ -280,7 +296,7 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
       try {
         if (isKeep) {
           if (keepTarget) {
-            const dest = dryRun ? path.join(keepTarget, path.basename(file.path)) : moveFile(file.path, keepTarget, reproduceStructure);
+            const dest = dryRun ? movedPath(file.path, keepTarget, reproduceStructure, taken) : moveFile(file.path, keepTarget, reproduceStructure);
             log.push({ file: file.path, action: 'move_keep', dest, ts: Date.now() });
             stats.moved++;
           } else {
@@ -292,9 +308,9 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
             if (!dryRun) deleteFile(file.path);
             log.push({ file: file.path, action: 'delete', ts: Date.now() });
             stats.deleted++;
-          } else if (removeTarget) {
+          } else if (removeTarget && strategy !== 'recycle_removed') {
             const dest = dryRun
-              ? path.join(removeTarget, path.basename(file.path))
+              ? movedPath(file.path, removeTarget, reproduceStructure, taken)
               : moveFile(file.path, removeTarget, !!reproduceStructure);
             log.push({ file: file.path, action: 'move_remove', dest, ts: Date.now() });
             stats.moved++;
