@@ -173,6 +173,7 @@ function fillTable(index, t) {
 
 const TOGETHER = 4;          // details two pictures must share to count as the same moment
 const LEAST    = 60;         // votes below this are chance: a real moment gets hundreds
+const FAINT    = 0.04;       // and so are those far below the best guess
 const GUESSES  = 12;         // places looked at closely per video
 const OVERHANG = 0.2;        // how much of a clip may stick out, such as a title added to it
 
@@ -223,14 +224,15 @@ function guesses(index, q, timeline) {
     }
     found.push(...taken);
   }
-  return found.sort((x, y) => y.weight - x.weight).filter(g => g.weight >= LEAST).slice(0, GUESSES).map(({ video, start, weight }) => ({ video, start, weight }));
+  const most = found.reduce((n, g) => Math.max(n, g.weight), 0);
+  return found.sort((x, y) => y.weight - x.weight).filter(g => g.weight >= Math.max(LEAST, most * FAINT)).slice(0, GUESSES).map(({ video, start, weight }) => ({ video, start, weight }));
 }
 
 // ── Verify ───────────────────────────────────────────────────────────────────
 
 const PLACES = 8;            // moments of the clip that are held against the longer video
 const RATE   = 10;           // pictures a second there
-const SPAN   = 1, AROUND = 0.8;   // seconds of the clip, and how much more of the longer video on both sides
+const SPAN   = 1, AROUND = 1.2;   // seconds of the clip, and how much more of the longer video on both sides
 const GRID   = 24;
 const MOVES  = 3;            // grey levels; with less change, noise and film grain can hide the movement
 const SAME_MOVE = 0.6;       // from here on two movements are the same movement
@@ -315,17 +317,32 @@ async function moment(bin, clip, long, at, start, length) {
 
   // Slide the clip along the longer video until what moves in both moves together
   const A = new Float32Array(own.length * CELLS), B = new Float32Array(other.length * CELLS);
-  await Promise.all([...own.map(async (p, k) => spotsOf(await small(p), IDENTITY, A, k * CELLS)), ...other.map(async (p, k) => spotsOf(await small(p), best.way, B, k * CELLS))]);
-  let move = { alike: -1, size: 0 }, lag = expected - mid;
-  for (let k = 0; k + own.length <= other.length; k++) {
-    const m = movement(A, 0, B, k, own.length);
-    if (m.alike > move.alike) { move = m; lag = k; }
+  const [ownSmall, otherSmall] = await Promise.all([own, other].map(l => Promise.all(l.map(small))));
+  ownSmall.forEach((p, k) => spotsOf(p, IDENTITY, A, k * CELLS));
+  const slide = way => {
+    otherSmall.forEach((p, k) => spotsOf(p, way, B, k * CELLS));
+    let top = { alike: -1, size: 0, lag: expected - mid };
+    for (let k = 0; k + own.length <= other.length; k++) {
+      const m = movement(A, 0, B, k, own.length);
+      if (m.alike > top.alike) top = { ...m, lag: k };
+    }
+    return top;
+  };
+  let move = slide(best.way);
+  // While the camera moves, two pictures of different moments lie a little shifted. Lay them on
+  // top of each other again at the moment that fits best so far, as long as that helps
+  for (let round = 0; round < 3 && move.alike < CLEAR && move.size >= MOVES; round++) {
+    put(await viewOf(other[move.lag + mid].clone()), 1);
+    const way = compare(V, 0, 1).way, next = way && slide(way);
+    if (!next || next.alike <= move.alike + 0.01) break;
+    move = next;
   }
-  const moving = move.alike >= SAME_MOVE && move.size >= 0.8;
+  const moving = move.alike >= SAME_MOVE && (move.size >= 0.8 || (move.size >= 0.4 && move.alike >= 0.75));
+  let lag = move.lag;
   if (!moving) lag = Math.max(0, Math.min(other.length - own.length, expected - mid));
   put(await viewOf(other[Math.min(other.length - 1, lag + mid)].clone()), 1);
   const c = compare(V, 0, 1);
-  return { found: scoreOf(c) >= Grouping.FLOOR && (moving || move.size < MOVES), moving, move: move.alike, size: move.size, start: longFrom + lag / RATE - from, c, view: views[0] };
+  return { found: (scoreOf(c) >= Grouping.FLOOR && (moving || move.size < MOVES)) || (move.alike >= CLEAR && move.size >= MOVES), moving, move: move.alike, size: move.size, start: longFrom + lag / RATE - from, c, view: views[0] };
 }
 
 /** How many of these pictures are clearly different from each other. */
