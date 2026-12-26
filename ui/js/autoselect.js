@@ -17,11 +17,18 @@ const AutoSelect = (() => {
       || time(a.exif_date || a.mtime) - time(b.exif_date || b.mtime) || folder(a) - folder(b))[0];
   }
 
-  /** Marks for one group of alike files: the best stays. */
+  /** Files per picture: variants the user marked are pictures of their own, see Grouping. */
+  function pictures(files) {
+    const out = new Map();
+    for (const f of files) out.set(f.picture, [...(out.get(f.picture) || []), f]);
+    return [...out.values()];
+  }
+
+  /** Marks for one group of alike files: the best of every picture in it stays. */
   function keepBest(files) {
     if (files.length < 2) return {};
-    const keep = best(files).path;
-    return Object.fromEntries(files.map(f => [f.path, f.path === keep ? 'keep' : 'remove']));
+    const keep = new Set(pictures(files).map(p => best(p).path));
+    return Object.fromEntries(files.map(f => [f.path, keep.has(f.path) ? 'keep' : 'remove']));
   }
 
   /**
@@ -37,10 +44,11 @@ const AutoSelect = (() => {
       files.filter(f => f.clip).forEach(f => clips.push({ path: f.path, of: f.clip.of }));
       (g.clips || []).filter(c => c.longer).forEach(c => c.files.forEach(path => clips.push({ path, of: c.path })));
     }
+    const pictureOf = (path, g) => filesOf(g).find(f => f.path === path)?.picture;
     const kept = path => (out[path] || now[path] || 'keep') === 'keep';
     // The longer video stays itself, as a copy, or inside a longer one that stays
     const stays = path => gone.has(path) || kept(path)
-      || (home.has(path) && !isClips(home.get(path)) && filesOf(home.get(path)).some(f => kept(f.path)));
+      || (home.has(path) && !isClips(home.get(path)) && filesOf(home.get(path)).some(f => f.picture === pictureOf(path, home.get(path)) && kept(f.path)));
 
     // The longest clips first, so it is known what happens to a clip before its own clips are looked at
     clips.sort((x, y) => (seconds.get(y.path) || 0) - (seconds.get(x.path) || 0));
@@ -49,12 +57,12 @@ const AutoSelect = (() => {
       const files = filesOf(g), rest = files.filter(f => !gone.has(f.path));
       if (rest.length === files.length) continue;
       files.forEach(f => { out[f.path] = 'remove'; });
-      (isClips(g) ? rest : rest.length ? [best(rest)] : []).forEach(f => { out[f.path] = 'keep'; });
+      (isClips(g) ? rest : pictures(rest).map(best)).forEach(f => { out[f.path] = 'keep'; });
     }
     return out;
   }
 
-  return { keepBest, marks };
+  return { keepBest, marks, pictures };
 })();
 
 if (typeof module !== 'undefined') module.exports = AutoSelect;

@@ -7,6 +7,7 @@ const { collectFiles }   = require('./collector');
 const { isVideoFile }    = require('./fileTypes');
 const { Matcher }        = require('./matcher');
 const { packResult }     = require('./results');
+const relations          = require('./relations');
 const hashCache          = require('./hashCache');
 const configMgr          = require('./config');
 const { saveCheckpoint, loadCheckpoint, deleteCheckpoint } = require('./checkpoint');
@@ -245,7 +246,7 @@ class ScanManager extends EventEmitter {
 
     // ── Phase 5: Save ─────────────────────────────────────────────────────────
     this._setPhase(state, 'save', 'Saving results...');
-    const result = packResult(files, found);
+    const result = packResult(files, { ...found, marked: relations.belonging(dataDir, files) });
     const resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);
     fs.writeFileSync(resultFile, JSON.stringify({
       version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: config, totalFiles: files.length, ...result

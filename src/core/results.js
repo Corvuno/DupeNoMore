@@ -2,6 +2,8 @@
 const fs = require('fs');
 const path = require('path');
 const Grouping = require('../../ui/js/grouping');
+const relations = require('./relations');
+const { getDataDir } = require('./config');
 
 function getResultFiles(scansDir) {
   if (!fs.existsSync(scansDir)) return [];
@@ -25,11 +27,12 @@ function getResultFiles(scansDir) {
 // ── What a scan saves ────────────────────────────────────────────────────────
 // Not groups, but the files that look like another one and what the checks found for each
 // pair, so the groups can be made for any strictness later. See ui/js/grouping.js.
-function packResult(files, { same, pairs, clips = [], seconds = new Map() }, level = Grouping.DEFAULT) {
+// marked: files the user said belong together, which stay in also when nothing resembles them.
+function packResult(files, { same, pairs, clips = [], seconds = new Map(), marked = [] }, level = Grouping.DEFAULT) {
   // Pairs too unlike for the loosest level are not kept: there are many and they'd never show
   const useful = pairs.filter(([, , ...found]) => Grouping.scoreOf([0, 0, ...found]) >= Grouping.FLOOR - Grouping.SLACK);
   const parts = clips.filter(([, , ...found]) => Grouping.clipScore([0, 0, ...found]) >= Grouping.FLOOR);
-  const used = new Set([...same, ...useful, ...parts].flatMap(([a, b]) => [a, b]));
+  const used = new Set([...same, ...useful, ...parts].flatMap(([a, b]) => [a, b]).concat(marked));
   const kept = files.filter(f => used.has(f.path));       // in folder order: the first of a group is the one to keep
   const at = new Map(kept.map((f, i) => [f.path, i]));
   const result = {
@@ -64,6 +67,7 @@ function fmtSize(b) {
 function loadResult(filePath, level) {
   const result = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   if (Grouping.canRegroup(result)) {
+    result.known = relations.between(relations.load(getDataDir()), result.files);
     result.level = Grouping.clamp(level ?? result.level);
     result.groups = Grouping.groupsAt(result, result.level);
     result.groupCount = result.groups.length;
@@ -72,9 +76,9 @@ function loadResult(filePath, level) {
   return result;
 }
 
-// The groups follow from the files and pairs, so they are not written next to them
+// The groups follow from the files, the pairs and the user's marks, so they are not written next to them
 function saveResult(filePath, result) {
-  const { groups, ...rest } = result;
+  const { groups, known, ...rest } = result;
   fs.writeFileSync(filePath, JSON.stringify(Grouping.canRegroup(result) ? rest : result));
 }
 

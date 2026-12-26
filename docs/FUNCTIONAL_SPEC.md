@@ -508,7 +508,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Solution:**
 - Header row with: confidence badge, file count, "MD5✓" indicator (for byte-identical), percentage range badge, "📁 Same folder" badge (when applicable), common path, and "✓ kept-filename" on the right side
-- 🚫 (ignore group) and ▾ (collapse) buttons at the right end
+- "Mark group…", 🕓 Later (set the group aside) and ▾ (collapse) at the right end
 
 ---
 
@@ -843,26 +843,36 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 ---
 
-## 9. THE IGNORE LIST
+## 9. WHAT THE APP REMEMBERS
 
-### US-090: Ignoring groups and individual files
+### US-090: Setting groups aside, and ignoring a picture
 
-**Story:** As a user, I want to permanently mark files or groups as "not duplicates," so that they never show up as matches again — even after rescanning.
+**Story:** As a user, I want to set a group aside to look at later, so that it is out of my way now and I can find it again.
 
-**Why:** Some images are legitimately similar but intentionally separate: photos from the same session, before/after edits, design variations of the same concept. Once I've confirmed these are intentionally separate files, I don't want to see them again every time I scan.
+**Why:** Some groups need another look at another moment. Until then they should not be in the results or be touched by clean-up, and they should never be lost from sight for good.
 
 **Acceptance Criteria:**
-- I can ignore an entire group (all files in it treated as "not duplicates of each other")
-- I can ignore a single file (it won't appear in any future duplicate group)
-- I can ignore all currently visible files at once (respecting current filters — only files I can actually see are ignored, not those hidden by filters)
-- Ignore decisions persist across rescans and application restarts
-- Ignored groups and files are automatically hidden when loading results
+- "🕓 Later" on a group, or "🕓 Set visible aside" for all groups the filters show, takes whole groups out of this result and later ones. Run doesn't touch them
+- "🗂 Remembered" lists every group set aside with its pictures. "Put back" returns it to the results
+- 🚫 on a card ignores one picture in every scan. It is listed under Remembered too
+- A file that was moved or renamed is found again by what is in it after the next scan. A copy elsewhere doesn't count as the file set aside while that file is still there
+- Groups and pictures ignored in an older version are listed as well
 
-**Solution:**
-- 🚫 button on group header → ignores entire group as a unit
-- 🚫 button on individual card → ignores that specific file
-- "🚫 Ignore visible" bulk action → ignores all currently visible cards (not those hidden by match% filter)
-- Ignore list stored persistently; checked on every result load
+### US-091: What pictures are to each other
+
+**Story:** As a user, I want to say once that pictures are duplicates, variants or not related, so that every later scan knows it, whatever job I'm doing.
+
+**Why:** The same pictures come by when cleaning a folder, when collecting variants and when sorting. What they are to each other stays the same; how strict to be, and which one is the best, doesn't.
+
+**Acceptance Criteria:**
+- "Mark group…" says it for all files of a group. Ticking cards says it for those with each other, or with the rest of their group; ticked cards can come from several groups
+- Not related: never in one group again, at any strictness, and not pointed out as alike either
+- Duplicates and variants: in one group at every strictness, also when the finding sees no likeness. This doesn't bring in or push out other files
+- Variants are numbered on the cards. Every choice that keeps one file keeps one of each variant: Auto-select best, the Select buttons, the choices under Actions and Auto-rename
+- Known variants on the Review page: Show, Hide (groups with one file of each variant stay out, and Run doesn't touch them) or Only. A group with a new file or a second copy in it still shows
+- A mark never says which file is better or what was cleaned up before, and the app never makes one itself
+- Marks go by what is in a file. The same picture saved differently, at Sure or higher, follows the marks of the one it is most alike. When clean-up removes a marked file and such a copy stays, that copy goes on with the mark
+- The last mark counts. Marks can be removed on the group or under Remembered
 
 ---
 
