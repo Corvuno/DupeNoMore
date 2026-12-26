@@ -183,7 +183,7 @@ const Page_review = (() => {
       <div style="padding:5px 24px;border-bottom:1px solid var(--border);display:flex;gap:5px;align-items:center;flex-wrap:wrap;background:var(--bg-2)">
         <button class="btn btn-ghost btn-xs" data-sel="dismiss_md5" title="Auto-select best for all 100% MD5 groups (byte-identical — nothing to review)">✓ Accept all MD5</button>
         <button class="btn btn-primary btn-xs" data-sel="auto_optimal"
-                title="Most pixels → Biggest file → Oldest EXIF date → Highest-priority folder">⭐ Auto-select best</button>
+                title="Keeps the file that holds the most of the picture: real detail and few traces of compression, not the most pixels. Equally good ones go by camera date, age and folder order.">⭐ Auto-select best</button>
         <button class="btn btn-ghost btn-xs" data-sel="auto_rename"
                 title="Find groups where a removed file has a better name than the kept file">✏ Auto-rename</button>
         <div class="sep" style="height:16px;margin:0 2px"></div>
@@ -490,7 +490,7 @@ const Page_review = (() => {
         case 'a': // Auto-select best for focused group
           { const grp = container.querySelector('.review-group.focused');
             if (grp) { const g = groups.find(x => x.id === grp.dataset.groupId);
-              if (g) { autoSelect([g]); updateAll(); saveOverrides(); toast('Auto-selected', 'success', 1500); } }
+              if (g) autoSelect([g]).then(done => { if (done) { updateAll(); saveOverrides(); toast('Auto-selected', 'success', 1500); } }); }
           } break;
         case ' ': // Toggle keep/remove on first non-source card in focused group
           e.preventDefault();
@@ -882,8 +882,8 @@ const Page_review = (() => {
   function allFiles(g) {
     const si = g.source_info || {};
     return [
-      { path:g.source, isSource:true, clip:si.clip, picture:si.picture, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
-      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, picture:m.picture, like:m.like, differs:m.differs, found:m.found, distances:m.distances }))
+      { path:g.source, isSource:true, clip:si.clip, picture:si.picture, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, quality:si.quality, folderIndex:si.folderIndex, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
+      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, quality:m.quality, folderIndex:m.folderIndex, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, picture:m.picture, like:m.like, differs:m.differs, found:m.found, distances:m.distances }))
     ];
   }
 
@@ -1517,8 +1517,40 @@ const Page_review = (() => {
     });
   }
 
-  function autoSelect(chosen) {
-    Object.assign(overrides, AutoSelect.marks(chosen, groups, overrides, allFiles));
+  // Resolves to false when another result was opened meanwhile. Locked files keep their mark.
+  async function autoSelect(chosen) {
+    const file = currentFile;
+    if (!await measureMissing(chosen) || file !== currentFile) return false;
+    const marks = AutoSelect.marks(chosen, groups, overrides, allFiles);
+    for (const path of Object.keys(marks)) if (locked[path]) delete marks[path];
+    Object.assign(overrides, marks);
+    return true;
+  }
+
+  // A scan measures the pictures that are alike under the standard settings. Looser ones can
+  // bring in others, which are measured here, once.
+  async function measureMissing(chosen) {
+    const facts = new Map((result.files || []).map(f => [f.path, f]));
+    const missing = chosen.flatMap(allFiles).map(f => f.path).filter(p => facts.has(p) && facts.get(p).quality === undefined && !isVideoPath(p));
+    if (!missing.length) return true;
+    if (missing.length > 50) toast('Measuring the quality of ' + missing.length.toLocaleString('en-GB') + ' pictures first…', 'info', 5000);
+    try {
+      const found = await API.measure(currentFile, missing);
+      const put = f => { if (f.path in found) f.quality = found[f.path]; };
+      result.files.forEach(put);
+      groups.forEach(g => { if (g.source in found) g.source_info.quality = found[g.source]; (g.matches || []).forEach(put); });
+      return true;
+    } catch (e) { toast(e.message, 'error'); return false; }
+  }
+
+  // How much of the picture a file holds next to the best one of its group
+  function qualityRow(file, group) {
+    const files = allFiles(group).filter(f => f.picture === file.picture);
+    if (!file.quality || !files.every(f => f.quality) || files.every(f => f.md5 === file.md5)) return '';
+    const less = Math.max(...files.map(f => f.quality.worth)) - file.quality.worth;
+    const best = AutoSelect.best(files).path === file.path;
+    const text = best ? 'best' : less <= AutoSelect.NO_LESS ? 'as good as the best' : less <= 3 ? 'a little less' : 'clearly less';
+    return '<tr><td class="rml">Quality</td><td' + (best ? ' style="color:#4ade80"' : '') + '>' + text + '</td></tr>';
   }
 
   // Compute "best" values across all files in a group for green highlighting
@@ -1621,6 +1653,7 @@ const Page_review = (() => {
           + dims + (mpStr ? ' · ' + mpStr : '') + '</td></tr>')
       + (file.seconds ? '<tr><td class="rml">Length</td><td>' + clock(file.seconds) + '</td></tr>' : '')
       + dateRows
+      + qualityRow(file, group)
       + checkRow(file)
       + '</tbody></table>';
 
@@ -1889,7 +1922,7 @@ const Page_review = (() => {
       return;
     }
     if (action === 'auto_optimal') {
-      autoSelect(getVisible());
+      if (!await autoSelect(getVisible())) return;
       container.querySelectorAll('.rev-card').forEach(card => updateCard(card, card.dataset.path, card.dataset.conf));
       applyFilters();
       saveOverrides().then(() => toast('Auto-selection applied to all visible groups', 'success', 3000));

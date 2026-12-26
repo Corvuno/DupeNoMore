@@ -1,16 +1,17 @@
 """Make versions of public pictures of which it is known how good each one is.
 
-python3 versions.py <out> <repo>. Writes <picture>~<version>.<ext> and truth.csv with, per file,
+python3 versions.py <out> <repo> <round> [ai]. Another round takes other pictures; ai adds
+enlargements by AI, which takes long. Writes <picture>~<version>.<ext> and truth.csv with, per file,
 how close it is to the original (PSNR in dB at the original's size; blank for enlargements by AI).
 """
 import glob, io, json, os, random, sys, time, urllib.request, zipfile
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 import pyarrow.parquet as pq
 
-out, repo = sys.argv[1:3]
+out, repo, turn, withais = sys.argv[1], sys.argv[2], int(sys.argv[3]), 'ai' in sys.argv[4:]
 os.makedirs(out, exist_ok=True)
-random.seed(5)
+random.seed(5 + turn)
 Image.MAX_IMAGE_PIXELS = None
 
 
@@ -26,24 +27,26 @@ sources = []
 with zipfile.ZipFile(get('http://data.vision.ee.ethz.ch/cvl/DIV2K/DIV2K_valid_HR.zip', '/tmp/div.zip')) as z:
     for n in sorted(x for x in z.namelist() if x.endswith('.png')):
         sources.append(('div' + os.path.basename(n)[:4], Image.open(io.BytesIO(z.read(n))).convert('RGB')))
-url = json.load(urllib.request.urlopen('https://huggingface.co/api/datasets/huggan/wikiart/parquet/default/train'))[3]
+url = json.load(urllib.request.urlopen('https://huggingface.co/api/datasets/huggan/wikiart/parquet/default/train'))[3 + turn]
 for batch in pq.ParquetFile(get(url, '/tmp/art.parquet')).iter_batches(batch_size=70, columns=['image']):
     for k, row in enumerate(batch.to_pylist()):
         sources.append((f'art{k:04d}', Image.open(io.BytesIO(row['image']['bytes'])).convert('RGB')))
     break
 with zipfile.ZipFile(get('http://images.cocodataset.org/zips/val2017.zip', '/tmp/val.zip')) as z:
-    for n in sorted(x for x in z.namelist() if x.endswith('.jpg'))[:90]:
+    for n in sorted(x for x in z.namelist() if x.endswith('.jpg'))[90 * turn:90 * turn + 90]:
         sources.append(('coco' + os.path.basename(n)[-8:-4], Image.open(io.BytesIO(z.read(n))).convert('RGB')))
 for n in sorted(glob.glob(repo + '/tests/fixtures/genneration/images/*')):
     sources.append((f'draw{len(sources):04d}', Image.open(n).convert('RGB')))
 print(len(sources), 'pictures')
 
-import torch
-from spandrel import ModelLoader
-base = 'https://github.com/xinntao/Real-ESRGAN/releases/download/'
-small = ModelLoader().load_from_file(get(base + 'v0.2.5.0/realesr-general-x4v3.pth', '/tmp/small.pth')).eval()
-large = ModelLoader().load_from_file(get(base + 'v0.1.0/RealESRGAN_x4plus.pth', '/tmp/large.pth')).eval()
-drawn = ModelLoader().load_from_file(get(base + 'v0.2.5.0/realesr-animevideov3.pth', '/tmp/drawn.pth')).eval()
+if withais:
+    import torch
+    from spandrel import ModelLoader
+    base = 'https://github.com/xinntao/Real-ESRGAN/releases/download/'
+    load = lambda url, to: ModelLoader().load_from_file(get(base + url, to)).eval()
+    small = load('v0.2.5.0/realesr-general-x4v3.pth', '/tmp/small.pth')
+    large = load('v0.1.0/RealESRGAN_x4plus.pth', '/tmp/large.pth')
+    drawn = load('v0.2.5.0/realesr-animevideov3.pth', '/tmp/drawn.pth')
 
 
 def ai(img, net):
@@ -64,7 +67,7 @@ def through(img, fmt, **kw):
 truth = open(out + '/truth.csv', 'w')
 began, spent, big = time.time(), 0, 0
 for k, (name, img) in enumerate(sources):
-    withai = k % 3 == 0
+    withai = withais and k % 3 == 0
     side = random.choice([360, 480, 560]) if withai else random.choice([640, 1000, 1500, 2040])
     if max(img.size) > side:
         img = sized(img, side / max(img.size))
@@ -91,11 +94,20 @@ for k, (name, img) in enumerate(sources):
         if k % 12 == 0 and not name.startswith('draw'):
             v['ai4large'] = (ai(img, large), 'jpg', dict(quality=95))
         spent += time.time() - t
+    # Things a copy can lose or gain that say nothing about its fineness: how close it is, is set by hand
+    w, h = img.size
+    v['crop10'] = (img.crop((round(w * .05), round(h * .05), round(w * .95), round(h * .95))), 'jpg', dict(quality=95))
+    v['crop30'] = (img.crop((0, round(h * .1), round(w * .7), round(h * .8))), 'png', {})
+    v['border'] = (ImageOps.expand(through(img, 'JPEG', quality=90), 40, '#fff'), 'jpg', dict(quality=90))
+    v['grey'] = (img.convert('L').convert('RGB'), 'jpg', dict(quality=95))
+    byhand = {'crop10': 28, 'crop30': 20, 'border': 38, 'grey': 20}
     ref = np.asarray(img).astype(np.float32)
     for kind, (im, ext, kw) in v.items():
         im.save(f'{out}/{name}~{kind}.{ext}', {'jpg': 'JPEG', 'png': 'PNG', 'webp': 'WEBP'}[ext], **kw)
         if kind.startswith('ai'):
             db = ''
+        elif kind in byhand:
+            db = str(byhand[kind])
         else:
             back = Image.open(f'{out}/{name}~{kind}.{ext}').convert('RGB')
             if back.size != img.size:

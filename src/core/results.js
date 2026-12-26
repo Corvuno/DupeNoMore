@@ -73,7 +73,7 @@ function fileFacts(f) {
     path: f.path, md5: f.md5, size: f.size, size_fmt: fmtSize(f.size), width: w, height: h,
     megapixels: Math.round(w * h / 100000) / 10,
     mtime_fmt: f.mtime ? new Date(f.mtime).toISOString().split('T')[0] : null,
-    exif_date: f.exif_date || null
+    exif_date: f.exif_date || null, folderIndex: f.folderIndex ?? 0, quality: f.quality      // null when it can't be measured, missing when nobody tried
   };
 }
 
@@ -115,6 +115,13 @@ function saveView(filePath, { level, checks, groupCount }) {
   const view = { level: Grouping.clamp(level), checks: Grouping.tidy(checks), groupCount: Number(groupCount) || 0 };
   writeView(filePath, view);
   return view;
+}
+
+/** Add what was measured of pictures (Map of path to quality) to a saved result. */
+function saveQuality(filePath, found) {
+  const result = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  for (const f of result.files || []) if (found.has(f.path)) f.quality = found.get(f.path);
+  fs.writeFileSync(filePath, JSON.stringify(result));
 }
 
 /** Files that clean-up took away stay out of a result the slider can regroup. */
@@ -217,4 +224,4 @@ function loadDeselectedGroups(dataDir, resultFile) {
   } catch { return []; }
 }
 
-module.exports = { packResult, getResultFiles, loadResult, saveView, markGone, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };
+module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };

@@ -14,6 +14,7 @@ const path = require('path');
 const fs = require('fs');
 const { getDataDir } = require('./config');
 const { VIEW_BYTES, FINGERPRINT_VERSION } = require('./fingerprint');
+const { QUALITY_VERSION } = require('./quality');
 
 const WASM_PATH = path.join(__dirname, '../../node_modules/sql.js/dist/sql-wasm.wasm');
 const HEAD = 16;
@@ -34,6 +35,7 @@ async function init() {
       width INTEGER, height INTEGER, exif_date TEXT, version INTEGER, views INTEGER, offset INTEGER
     )`);
     db.run('CREATE INDEX IF NOT EXISTS files_md5 ON files (md5)');
+    db.run('CREATE TABLE IF NOT EXISTS quality (md5 TEXT PRIMARY KEY, version INTEGER, found TEXT)');
     bin = fs.openSync(binPath(), fs.constants.O_RDWR | fs.constants.O_CREAT);
     binEnd = fs.fstatSync(bin).size;
     timer = setInterval(flush, 5000);
@@ -101,6 +103,17 @@ function set(file, mtime, size, facts, prints) {
   } catch (e) { console.warn('[hash_cache] set error:', e.message); }
 }
 
+/** What was measured of a picture (quality.js), by its exact-copy code. Null when unknown. */
+function getQuality(md5) {
+  if (!db) return null;
+  try { return JSON.parse(row('SELECT found FROM quality WHERE md5=? AND version=?', [md5, QUALITY_VERSION])?.found || 'null'); } catch { return null; }
+}
+function setQuality(md5, found) {
+  if (!db) return;
+  try { db.run('INSERT OR REPLACE INTO quality (md5,version,found) VALUES (?,?,?)', [md5, QUALITY_VERSION, JSON.stringify(found)]); dirty = true; }
+  catch (e) { console.warn('[hash_cache] quality error:', e.message); }
+}
+
 /** Drop fingerprints that no row points to any more, once they take up most of the file. */
 function compact(least = 200 * 1024 * 1024) {
   if (!db) return false;
@@ -156,4 +169,4 @@ function stats() {
   return { count: row('SELECT COUNT(*) AS n FROM files', []).n, bytes: binEnd };
 }
 
-module.exports = { ensureInit, get, set, compact, clear, close, stats, codeOf, pathsOf };
+module.exports = { ensureInit, get, set, getQuality, setQuality, compact, clear, close, stats, codeOf, pathsOf };

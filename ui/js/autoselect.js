@@ -10,11 +10,37 @@ const AutoSelect = (() => {
   const time = d => d ? new Date(d).getTime() : Infinity;
   const pixels = f => (f.width || 0) * (f.height || 0);
   const folder = f => typeof f.folderIndex === 'number' ? f.folderIndex : 999;
+  const isRaw = f => /\.(raw|cr2|cr3|nef|orf|arw|dng|rw2|raf|srw|x3f|3fr|mef|mrw|pef)$/i.test(f.path);
 
-  /** Most pixels, then the biggest, then the oldest, then the folder highest in the list. */
+  const NO_LESS = 0.7;      // worth so close together that the pictures hold the same
+  const EQUAL   = 0.3;      // and so close that nobody can see which is which
+  const GREY = 4, COLOURED = 10;
+
+  // Of files that are equally good: taken by a camera, the oldest, the folder highest in the list
+  const first = files => [...files].sort((a, b) => !!b.exif_date - !!a.exif_date
+    || time(a.exif_date || a.mtime) - time(b.exif_date || b.mtime) || folder(a) - folder(b))[0];
+
+  /**
+   * The file that holds the most of the picture, as measured in the scan (src/core/quality.js).
+   * An enlarged copy holds no more than what it was made from, so of files that hold the same
+   * the one with the fewest pixels is the real one.
+   */
   function best(files) {
-    return [...files].sort((a, b) => pixels(b) - pixels(a) || (b.size || 0) - (a.size || 0)
-      || time(a.exif_date || a.mtime) - time(b.exif_date || b.mtime) || folder(a) - folder(b))[0];
+    const raw = files.filter(isRaw);
+    if (raw.length && raw.length < files.length) return best(raw);
+    if (!files.every(f => f.quality)) return biggest(files);
+    const coloured = files.some(f => f.quality.colour >= COLOURED) ? files.filter(f => f.quality.colour >= GREY) : files;
+    const top = list => Math.max(...list.map(f => f.quality.worth));
+    const good = coloured.filter(f => f.quality.worth >= top(coloured) - NO_LESS);
+    const least = Math.min(...good.map(pixels)), real = good.filter(f => pixels(f) <= least * 1.02);
+    return first(real.filter(f => f.quality.worth >= top(real) - EQUAL));
+  }
+
+  /** Videos, and files nothing could be measured of: most pixels, then the biggest. */
+  function biggest(files) {
+    const most = Math.max(...files.map(pixels)), sharpest = files.filter(f => pixels(f) === most);
+    const size = Math.max(...sharpest.map(f => f.size || 0));
+    return first(sharpest.filter(f => (f.size || 0) === size));
   }
 
   /** Files per picture: variants the user marked are pictures of their own, see Grouping. */
@@ -64,7 +90,7 @@ const AutoSelect = (() => {
     return out;
   }
 
-  return { keepBest, marks, pictures };
+  return { NO_LESS, best, keepBest, marks, pictures };
 })();
 
 if (typeof module !== 'undefined') module.exports = AutoSelect;

@@ -11,6 +11,7 @@ const { Views, compare, compareVideos } = require('./similarity');
 const { prepareWhole, wholeLookalikes, colourLookalikes, buildTable, pointLookalikes } = require('./candidates');
 const { packPair, worthSaving } = require('./pairs');
 const clips = require('./clips');
+const { measurePicture } = require('./quality');
 
 sharp.concurrency(1);      // one thread per picture: the pool already keeps every core busy
 sharp.cache(false);
@@ -44,6 +45,14 @@ const jobs = {
     }
     if (!views) return { md5, width: info.width, height: info.height, views: 0, problem: 'no pictures could be read from this video' };
     return { md5, width: info.width, height: info.height, views: frames, prints };
+  },
+
+  /** What a picture really holds, see quality.js. Null when it can't be opened as a picture. */
+  async measure({ file }) {
+    try {
+      const bytes = await fs.promises.readFile(file);
+      return (await withPicture(file, bytes, image => measurePicture(image, bytes.length, /\.hei[cf]$/i.test(file) ? 'heif' : undefined), ffmpeg)).result;
+    } catch { return null; }
   },
 
   use(s) {

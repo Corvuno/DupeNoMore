@@ -1,7 +1,7 @@
 name: Quality proof
 
-# Makes good and bad versions of public pictures, enlargements by AI included, and measures
-# whether the app can tell which one holds the most. Runs when tests/proof/QUALITY changes.
+# Makes good and bad versions of public pictures and measures how often Auto-select best keeps
+# the best one. Runs when tests/proof/QUALITY changes; its first line is the round of pictures.
 on:
   push:
     paths: [tests/proof/QUALITY]
@@ -18,6 +18,6 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci --no-audit --no-fund
-      - run: pip install -q pyarrow pillow numpy spandrel && pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
-      - run: python3 tests/proof/versions.py /tmp/versions "$PWD"
+      - run: pip install -q pyarrow pillow numpy
+      - run: python3 tests/proof/versions.py /tmp/versions "$PWD" "$(head -1 tests/proof/QUALITY)"
       - run: node tests/proof/quality.js /tmp/versions

@@ -4,7 +4,10 @@
  *
  * measure() looks at patches spread over the picture and writes down how much there is at
  * every fineness, how strong the 8×8 blocks of JPEG are, and how rough the even areas are.
+ * worth() weighs that into one number. It only means something between versions of the same
+ * picture: the higher one is closest to the original. Used by ui/js/autoselect.js.
  */
+const QUALITY_VERSION = 1;    // raise when the number changes, so what was remembered is measured again
 const N = 128, BINS = 16, SPREAD = 5;
 
 const WINDOW = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / N));
@@ -54,15 +57,15 @@ function measure(px, w, h) {
   const bands = new Float64Array(BINS), across = Math.min(SPREAD, Math.max(1, Math.floor(cw / 64))), down = Math.min(SPREAD, Math.max(1, Math.floor(ch / 64)));
   for (let ty = 0; ty < down; ty++) for (let tx = 0; tx < across; tx++) {
     const x0 = left + Math.round((cw - N) * (across > 1 ? tx / (across - 1) : 0.5)), y0 = top + Math.round((ch - N) * (down > 1 ? ty / (down - 1) : 0.5));
-    let mean = 0;
+    let average = 0;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       // A small picture is mirrored at its edges
       let sx = x0 + x - left, sy = y0 + y - top;
       sx = Math.abs(sx); sy = Math.abs(sy); if (sx >= cw) sx = 2 * cw - 2 - sx; if (sy >= ch) sy = 2 * ch - 2 - sy;
-      mean += re[y * N + x] = px[(top + Math.max(0, sy)) * w + left + Math.max(0, sx)];
+      average += re[y * N + x] = px[(top + Math.max(0, sy)) * w + left + Math.max(0, sx)];
     }
-    mean /= N * N;
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) re[y * N + x] = (re[y * N + x] - mean) * WINDOW[x] * WINDOW[y];
+    average /= N * N;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) re[y * N + x] = (re[y * N + x] - average) * WINDOW[x] * WINDOW[y];
     im.fill(0);
     for (let y = 0; y < N; y++) fft(re, im, y * N, 1);
     for (let x = 0; x < N; x++) fft(re, im, x, N);
@@ -80,8 +83,8 @@ function measure(px, w, h) {
     const o = y * w + x, bend = Math.abs(px[o - 1] - 3 * px[o] + 3 * px[o + 1] - px[o + 2]);
     if (bend < 40) { step[x & 7] += bend; counts[x & 7]++; }
   }
-  const mean = [...step].map((s, k) => s / (counts[k] || 1)).sort((a, b) => a - b);
-  const blocks = Math.round(100 * (mean[7] + 0.05) / ((mean[2] + mean[3] + mean[4]) / 3 + 0.05)) / 100;
+  const each = [...step].map((s, k) => s / (counts[k] || 1)).sort((a, b) => a - b);
+  const blocks = Math.round(100 * (each[7] + 0.05) / (mean(each, 2, 5) + 0.05)) / 100;
 
   // How rough each 8×8 patch is, from the evenest to the busiest
   const rough = [], sy = Math.max(8, Math.floor(ch / 80)), sx = Math.max(8, Math.floor(cw / 80));
@@ -98,21 +101,41 @@ function measure(px, w, h) {
   return { box, bands: [...bands].map(log), blocks, rough: [0.1, 0.25, 0.5, 0.75, 0.9].map(at) };
 }
 
-/** How coarse a JPEG was saved: the average step in its brightness table; 0 for other files. */
-function jpegStep(buf) {
-  if (buf[0] !== 0xff || buf[1] !== 0xd8) return 0;
-  for (let at = 2; at + 4 < buf.length && buf[at] === 0xff;) {
-    const kind = buf[at + 1], size = buf.readUInt16BE(at + 2);
-    if (kind === 0xda) break;
-    if (kind === 0xdb && (buf[at + 4] & 15) === 0) {
-      const wide = buf[at + 4] >> 4;
-      let sum = 0;
-      for (let k = 0; k < 64; k++) sum += wide ? buf.readUInt16BE(at + 5 + k * 2) : buf[at + 5 + k];
-      return Math.round(sum / 64 * 10) / 10;
-    }
-    at += 2 + size;
-  }
-  return 0;
+const mean = (list, from, to) => list.slice(from, to).reduce((a, b) => a + b, 0) / (to - from);
+const EVERYTHING = new Set(['png', 'gif', 'tiff', 'raw', 'ppm', 'svg']);      // formats that throw nothing away
+const MODERN = new Set(['webp', 'heif', 'jxl', 'avif', 'jp2']);               // the same quality in fewer bytes than JPEG
+
+/**
+ * One number for what was measured. The weights come from versions of 291 public pictures of
+ * which it is known how close each is to the original (tests/proof/versions.py).
+ * bytes: size of the file, format: as sharp names it.
+ */
+function worth({ box, bands, blocks, rough }, bytes, format) {
+  const [, , w, h] = box, log = Math.log2, lossless = EVERYTHING.has(format);
+  const low = mean(bands, 1, 4), step = k => mean(bands, k, k + 2) - (k === 4 ? low : mean(bands, k - 2, k));
+  const parts = [
+    [7.25, log(Math.max(w, h))],                                               // size, without an even border
+    [-3.5, Math.min(2, log(blocks))],                                          // blocks left by JPEG
+    [0.63, lossless ? 4 : Math.min(4, log(bytes * 8 / (w * h)))],              // room the file takes per pixel
+    [-1.26, MODERN.has(format) ? 1 : 0], [-0.86, lossless ? 1 : 0],
+    // How the detail goes on from coarse to fine. An enlarged or blurred picture falls off early.
+    [1.17, step(4)], [0.27, step(6)], [0.24, step(8)], [0.64, step(10)], [0.87, step(12)], [-0.72, step(14)],
+    [1.88, log(0.3 + rough[0])], [1.6, log(0.3 + rough[4]) - log(0.3 + rough[0])],
+  ];
+  return Math.round(100 * parts.reduce((sum, [weight, x]) => sum + weight * x, 0)) / 100;
 }
 
-module.exports = { measure, jpegStep, BINS };
+/** image: a sharp image, bytes: the size of its file. Resolves to { worth, grey }. */
+async function measurePicture(image, bytes, format) {
+  const { data, info } = await image.clone().removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
+  const small = await image.clone().removeAlpha().resize(48, 48, { fit: 'fill' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  let colour = 0;
+  if (small.info.channels >= 3) for (let i = 0; i < small.data.length; i += small.info.channels) {
+    const [r, g, b] = [small.data[i], small.data[i + 1], small.data[i + 2]];
+    colour += (Math.max(r, g, b) - Math.min(r, g, b)) / (48 * 48);
+  }
+  const px = info.channels === 1 ? data : data.filter((v, i) => i % info.channels === 0);
+  return { worth: worth(measure(px, info.width, info.height), bytes, format || (await image.metadata()).format), colour: Math.round(colour) };
+}
+
+module.exports = { measure, worth, measurePicture, QUALITY_VERSION };
