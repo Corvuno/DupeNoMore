@@ -138,13 +138,13 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Story:** As a user, I want to see which short videos are a piece of a longer one I also have, so that I can decide what to do with them.
 
-**Why:** A clip is not a copy. The longer video holds more, and a clip may have been cut out on purpose, so neither can simply go.
+**Why:** A clip is not a copy. The longer video holds more, so the clip can go and the longer video can't.
 
 **Acceptance Criteria:**
 - A clip is found when it was only cut, and also when it was saved smaller, cropped, mirrored, recolored, or given bars or text
 - A longer video and its clips are shown together, each clip with the place it comes from and both pictures at that same moment
 - When the longer video is already in a group of copies, its clips get a group of their own and are mentioned at the copies, each once; a clip that has copies itself stays with those and is mentioned; no file is in two groups
-- Nothing in a group of clips is marked for removal by itself, and choices that keep one file and remove the rest skip it
+- Nothing in a group of clips is marked for removal by itself. Auto-select best keeps the longer video and marks its clips, and the copies of those clips, as long as the longer video or a copy of it stays. Other choices that keep one file skip these groups
 - Two videos of clearly different length are never called copies of each other
 
 **Solution:**
