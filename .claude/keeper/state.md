@@ -12,7 +12,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The flow through the app was janky, above all getting back to a running scan. Bugs are fixed and a new flow is built (see Settled); whether it is better now has to show in use.
 
-- The review page serves the controls better than the pictures: 84 controls above the first group, thumbnails cut square with a bar over them, and no working side by side view. Choices under Actions that pick a file ignore the marks on the cards. There is no way to find a picture and its enlargement.
+- The review page serves the controls better than the pictures: 84 controls above the first group, thumbnails cut square with a bar over them, and no working side by side view. Choices under Actions that pick a file ignore the marks on the cards.
 
 ## What comes next, most important first
 
