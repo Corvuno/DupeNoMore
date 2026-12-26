@@ -33,6 +33,7 @@ async function init() {
       path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL, md5 TEXT,
       width INTEGER, height INTEGER, exif_date TEXT, version INTEGER, views INTEGER, offset INTEGER
     )`);
+    db.run('CREATE INDEX IF NOT EXISTS files_md5 ON files (md5)');
     bin = fs.openSync(binPath(), fs.constants.O_RDWR | fs.constants.O_CREAT);
     binEnd = fs.fstatSync(bin).size;
     timer = setInterval(flush, 5000);
@@ -140,9 +141,19 @@ async function clear() {
   await ensureInit();
 }
 
+/** The exact-copy code a scan found for this file, and every place where a scan saw a code. */
+const codeOf  = file => (db && row('SELECT md5 FROM files WHERE path=?', [file])?.md5) || null;
+const pathsOf = md5 => {
+  const out = [];
+  if (!db) return out;
+  const stmt = db.prepare('SELECT path FROM files WHERE md5=?');
+  try { stmt.bind([md5]); while (stmt.step()) out.push(stmt.get()[0]); } finally { stmt.free(); }
+  return out;
+};
+
 function stats() {
   if (!db) return { count: 0, bytes: 0 };
   return { count: row('SELECT COUNT(*) AS n FROM files', []).n, bytes: binEnd };
 }
 
-module.exports = { ensureInit, get, set, compact, clear, close, stats };
+module.exports = { ensureInit, get, set, compact, clear, close, stats, codeOf, pathsOf };

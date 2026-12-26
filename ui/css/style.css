@@ -766,3 +766,34 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
 .rev-meta-name.name-hit { background: var(--accent-glow); color: var(--accent-2); border-radius: 3px; padding: 0 3px; }
 #review-count.count-filtered { color: var(--accent-2); font-weight: 600; }
 .review-cards-row .rev-card { user-select: none; }
+
+/* What the user marked: known variants, picking pictures, and everything remembered */
+.known-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 4px; background: var(--blue-bg); color: var(--blue); white-space: nowrap; }
+.rev-card-status .known-badge { background: rgba(0,0,0,0.35); color: #fff; padding: 1px 6px; }
+.mark-group.select { width: auto; font-size: 12px; padding: 2px 6px; height: 24px; }
+.card-pick { margin-left: auto; padding: 4px; display: inline-flex; cursor: pointer; }
+.card-pick input { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--accent); }
+.rev-card.picked { outline: 3px solid var(--accent); outline-offset: 1px; opacity: 1; }
+.pick-bar { position: sticky; bottom: 16px; z-index: 40; width: fit-content; max-width: calc(100% - 48px); margin: 0 auto 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 16px; background: var(--bg-2); border: 1px solid var(--accent); border-radius: 10px; box-shadow: var(--shadow-lg); font-size: 13px; }
+.pick-bar.hidden { display: none; }
+.pick-bar:not(.hidden) ~ .kbd-hint { display: none; }
+.pick-set { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-2); }
+.rem-overlay { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.rem-overlay.hidden { display: none; }
+.rem-panel { width: 100%; max-width: 980px; height: 100%; max-height: 820px; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
+.rem-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 10px; }
+.rem-head h2 { margin: 0; font-size: 16px; }
+.rem-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 20px; }
+.rem-about { margin: 0; padding: 12px 20px; font-size: 13px; color: var(--text-2); border-bottom: 1px solid var(--border); }
+.rem-list { flex: 1; overflow-y: auto; padding: 0 20px 16px; }
+.rem-row { display: flex; gap: 16px; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.rem-files { min-width: 0; }
+.rem-pics { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rem-pic { width: 112px; padding: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg-3); color: var(--text-2); font: inherit; font-size: 11px; cursor: pointer; text-align: left; }
+.rem-pic:hover, .rem-pic:focus-visible { border-color: var(--accent); }
+.rem-pic img { display: block; width: 100%; height: 96px; object-fit: cover; }
+.rem-pic span { display: block; padding: 4px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rem-with { margin: 8px 0; font-size: 12px; color: var(--text-2); }
+.rem-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; font-size: 12px; color: var(--text-2); }
+.rem-none, .rem-rest { font-size: 13px; color: var(--text-2); }
+.rem-more { margin-top: 14px; }
