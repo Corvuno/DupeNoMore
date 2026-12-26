@@ -26,7 +26,7 @@ function isPathAllowed(filePath) {
   });
 }
 const scanManager= require('../core/scanManager');
-const { getResultFiles, loadResult, saveLevel, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups } = require('../core/results');
+const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups } = require('../core/results');
 const { LOOK_ONLY, mayChangeFiles, executeActions, getUndoLog, undo, getTrashStats, emptyTrash } = require('../core/actions');
 const hashCache  = require('../core/hashCache');
 const ignoreList = require('../core/ignoreList');
@@ -36,6 +36,7 @@ const Relations  = require('../../ui/js/relations');
 const { findFfmpeg, frameAt } = require('../core/ffmpeg');
 const { isVideoFile } = require('../core/fileTypes');
 const { withPicture } = require('../core/picture');
+const { Matcher }    = require('../core/matcher');
 
 const router = express.Router();
 
@@ -245,11 +246,26 @@ router.post('/results/:filename/filter', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Where the strictness slider was left for this result
-router.post('/results/:filename/level', (req, res) => {
+// Measure pictures of a result that the scan didn't, for Auto-select best
+router.post('/results/:filename/quality', async (req, res) => {
+  const file = resultPath(req.params.filename, configMgr.load()), wanted = new Set(req.body?.paths);
+  let matcher;
+  try {
+    const files = JSON.parse(fs.readFileSync(file, 'utf8')).files.filter(f => wanted.has(f.path));
+    await hashCache.ensureInit();
+    matcher = new Matcher();
+    const found = await matcher.measure(files, hashCache), quality = new Map(files.map(f => [f.path, found.get(f.md5) || null]));
+    saveQuality(file, quality);
+    res.json(Object.fromEntries(quality));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+  finally { matcher?.close(); }
+});
+
+// Where the sliders were left for this result
+router.post('/results/:filename/view', (req, res) => {
   const cfg = configMgr.load();
   if (typeof req.body?.level !== 'number') return res.status(400).json({ error: 'level required' });
-  try { res.json(saveLevel(resultPath(req.params.filename, cfg), req.body.level)); }
+  try { res.json(saveView(resultPath(req.params.filename, cfg), req.body)); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 

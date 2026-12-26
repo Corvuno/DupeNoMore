@@ -143,6 +143,26 @@ class Matcher {
   }
 
   /**
+   * Measure what pictures really hold, for choosing the best of a group. files: [{ path, md5 }].
+   * Resolves to a Map of exact-copy code to quality; what an earlier scan measured is reused.
+   */
+  async measure(files, cache, progress = () => {}) {
+    const found = new Map(), todo = new Map();
+    for (const f of files) if (f.md5 && !found.has(f.md5) && !todo.has(f.md5)) {
+      const known = cache?.getQuality(f.md5);
+      if (known) found.set(f.md5, known); else todo.set(f.md5, f.path);
+    }
+    const list = [...todo];
+    let done = 0;
+    await inSteps(list.length, 1, this.cores, this.gate, async i => {
+      const [md5, file] = list[i], quality = await this._safely(this.pool.run('measure', { file }));
+      if (quality) { found.set(md5, quality); cache?.setQuality(md5, quality); }
+      progress(++done, list.length);
+    });
+    return found;
+  }
+
+  /**
    * Compare everything that was read.
    * Resolves to { same: [[path, path], …] (byte for byte), pairs: [[path, path, …numbers], …] }.
    */

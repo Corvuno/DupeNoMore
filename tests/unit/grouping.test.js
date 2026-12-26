@@ -88,3 +88,50 @@ test('results from before the slider and file scans keep their own groups', () =
   expect(G.percent(old.groups[0].matches[0])).toBe(88);
   expect(G.groupsAt({ ...basic(), fixed: old.groups }, 1)).toHaveLength(2);
 });
+
+describe('the check settings', () => {
+  const rule = r => G.tidy(r), only = (...i) => ({ on: [0, 1, 2, 3].map(k => i.includes(k)), agree: i.length });
+  // c and d look alike as a whole and in color, e and f only in color
+  const mixed = () => result([C, D, 97, 40, 20, 98, 100, 100, 0, 0], [E, F, 60, 10, 5, 97, 100, 100, 0, 0]);
+
+  test('one check alone, and checks together', () => {
+    expect(paths(G.groupsAt(mixed(), 0.9))).toEqual(['/a/b']);
+    expect(paths(G.groupsAt({ ...mixed(), checks: rule(only(3)) }, 0.9)).sort()).toEqual(['/a/b', '/c/d', '/e/f']);
+    expect(paths(G.groupsAt({ ...mixed(), checks: rule(only(0, 3)) }, 0.9)).sort()).toEqual(['/a/b', '/c/d']);
+    expect(paths(G.groupsAt({ ...mixed(), checks: rule(only(0, 1)) }, 0.9))).toEqual(['/a/b']);
+  });
+
+  test('how many must agree, and the number of one check', () => {
+    const r = mixed();
+    expect(paths(G.groupsAt({ ...r, checks: rule({ agree: 2 }) }, 0.9)).sort()).toEqual(['/a/b', '/c/d']);
+    expect(paths(G.groupsAt({ ...r, checks: rule({ agree: 2, need: [98, 85, 50, 95] }) }, 0.9))).toEqual(['/a/b']);
+    expect(paths(G.groupsAt({ ...r, checks: rule({ need: [90, 40, 50, 95] }) }, 0.9)).sort()).toEqual(['/a/b', '/c/d']);
+    // and back: nothing sticks to the pairs
+    expect(paths(G.groupsAt(r, 0.9))).toEqual(['/a/b']);
+  });
+
+  test('a check counts exactly when it reaches the number on screen, at every level', () => {
+    for (let i = 0; i < 4; i++) for (const level of [0.55, 0.6, 0.75, 0.9, 0.97, 0.99]) for (let found = 0; found <= 100; found++) {
+      const p = [0, 1, 0, 0, 0, 0, 100, 100, 0, 0]; p[2 + i] = found;
+      const r = rule(only(i));
+      expect([i, level, found, G.scoreOf(p, r) >= level - 1e-9]).toEqual([i, level, found, found >= G.numberAt(r, i, level)]);
+    }
+  });
+
+  test('a number set at one level moves along with the level', () => {
+    const r = rule({ need: [G.needFor(70, 0.75), 85, 50, 95] });
+    expect(G.numberAt(r, 0, 0.75)).toBe(70);
+    expect(G.numberAt(r, 0, 0.9)).toBe(85);
+  });
+
+  test('saved settings that make no sense are put right', () => {
+    expect(G.tidy({ on: [false, false, false, false], agree: 9, need: ['x'] })).toEqual({ ...G.STANDARD, agree: 4 });
+    expect(G.tidy({ ...only(1), agree: 3 }).agree).toBe(1);
+    expect(G.isStandard(undefined)).toBe(true);
+    expect(G.isStandard({ agree: 2 })).toBe(false);
+  });
+
+  test('the counts follow the settings too', () => {
+    expect(G.countAt({ ...mixed(), checks: rule(only(3)) }, 0.9)).toEqual({ groups: 3, files: 6 });
+  });
+});

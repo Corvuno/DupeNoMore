@@ -35,10 +35,28 @@ const run = (saved, spec) => actions.executeActions(saved, {
 test('the level is remembered with the result', () => {
   const { saved } = scan();
   expect(results.loadResult(saved).groups).toHaveLength(1);
-  expect(results.saveLevel(saved, 0.6)).toEqual({ level: 0.6, groupCount: 2 });
+  expect(results.saveView(saved, { level: 0.6, groupCount: 2 })).toMatchObject({ level: 0.6, groupCount: 2 });
   expect(results.loadResult(saved).groups).toHaveLength(2);
   expect(results.getResultFiles(dir)[0].groupCount).toBe(2);
-  expect(results.loadResult(saved, 1).groups).toHaveLength(1);
+  expect(results.loadResult(saved, { level: 1 }).groups).toHaveLength(1);
+});
+
+test('clean-up acts on the groups as the checks were set on screen', async () => {
+  const { saved, a, b, c, d, e } = scan();
+  const selections = { [a]: 'keep', [b]: 'keep', [c]: 'remove', [d]: 'keep', [e]: 'keep' };
+  const checks = { on: [false, false, false, true], need: [90, 85, 50, 99], agree: 1 };       // a and c are 98 alike in color
+  await run(saved, { level: 0.9, checks, selections });
+  expect([a, b, c, d, e].map(there)).toEqual([true, true, true, true, true]);
+  await run(saved, { level: 0.9, selections });
+  expect(there(c)).toBe(false);
+});
+
+test('the settings are remembered with the result and go when it is deleted', () => {
+  const { saved } = scan();
+  results.saveView(saved, { level: 0.9, checks: { agree: 2 }, groupCount: 1 });
+  expect(results.loadResult(saved).checks).toMatchObject({ agree: 2 });
+  results.deleteResult(saved);
+  expect(JSON.parse(fs.readFileSync(path.join(dir, 'views.json'), 'utf8'))).toEqual({});
 });
 
 test('clean-up acts on the groups at the level that was on screen', async () => {
@@ -66,7 +84,7 @@ test('a skipped group stays skipped at every level', async () => {
 test('what clean-up took away does not come back in the result', async () => {
   const { saved, a, b, c } = scan();
   await run(saved, { level: 1, selections: { [a]: 'remove', [b]: 'keep' } });
-  const groups = results.loadResult(saved, 0.9).groups;
+  const groups = results.loadResult(saved, { level: 0.9 }).groups;
   expect(groups.map(g => [g.source, ...g.matches.map(m => m.path)].sort())).toEqual([[b, c]]);
   await run(saved, { level: 0.9, groups: [b], selections: { [b]: 'keep', [c]: 'remove' } });
   expect(there(c)).toBe(false);
@@ -94,10 +112,10 @@ test('missing files are dropped and groups filtered out stay out at every level'
   fs.unlinkSync(a);
   expect(results.filterGroups(saved, 'missing')).toEqual({ removed: 0, remaining: 1, missingFiles: 1 });
   expect(results.loadResult(saved).groups[0].source).not.toBe(a);
-  results.saveLevel(saved, 0.6);
+  results.saveView(saved, { level: 0.6 });
   expect(results.filterGroups(saved, 'match_pct_below', 80)).toMatchObject({ removed: 1, remaining: 1 });
-  expect(results.loadResult(saved, 0.55).groups).toHaveLength(1);
-  expect(results.loadResult(saved, 0.55).groups[0].matches.map(m => m.path)).toEqual([c]);
+  expect(results.loadResult(saved, { level: 0.55 }).groups).toHaveLength(1);
+  expect(results.loadResult(saved, { level: 0.55 }).groups[0].matches.map(m => m.path)).toEqual([c]);
 });
 
 describe('scan memory', () => {

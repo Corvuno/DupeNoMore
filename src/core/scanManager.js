@@ -7,6 +7,7 @@ const { collectFiles }   = require('./collector');
 const { isVideoFile }    = require('./fileTypes');
 const { Matcher }        = require('./matcher');
 const { packResult }     = require('./results');
+const Grouping           = require('../../ui/js/grouping');
 const relations          = require('./relations');
 const hashCache          = require('./hashCache');
 const configMgr          = require('./config');
@@ -239,12 +240,25 @@ class ScanManager extends EventEmitter {
         }) };
         this._log(state, `Found ${found.clips.length} clip${found.clips.length === 1 ? '' : 's'} of longer videos in ${fmtDur(Date.now() - began)}`);
       }
+      // ── Phase 5: Quality ────────────────────────────────────────────────────
+      // Of the pictures that can be in a group under the standard settings, for Auto-select best.
+      // Looser settings may show others: those are measured when they are needed.
+      const near = new Set([...found.same, ...found.pairs.filter(([, , ...p]) => Grouping.scoreOf([0, 0, ...p]) >= Grouping.FLOOR)].flatMap(([a, b]) => [a, b]));
+      const alike = files.filter(f => near.has(f.path) && !f.video);
+      if (alike.length) {
+        this._setPhase(state, 'compare', `Measuring the quality of ${alike.length} pictures that have a lookalike`);
+        const quality = await matcher.measure(alike, hashCache, (current, total) => {
+          this._setProgress(state, 'compare', Math.round(current / total * 100), current, total);
+          if (current % 25 === 0) this._emit(state, 'progress');
+        });
+        alike.forEach(f => { f.quality = quality.get(f.md5) || null; });
+      }
     } finally {
       matcher.close();
       state.matcher = null;
     }
 
-    // ── Phase 5: Save ─────────────────────────────────────────────────────────
+    // ── Phase 6: Save ─────────────────────────────────────────────────────────
     this._setPhase(state, 'save', 'Saving results...');
     const result = packResult(files, { ...found, marked: relations.belonging(dataDir, files) });
     const resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);

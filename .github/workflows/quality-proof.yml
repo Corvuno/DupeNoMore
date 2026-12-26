@@ -1,0 +1,23 @@
+name: Quality proof
+
+# Makes good and bad versions of public pictures and measures how often Auto-select best keeps
+# the best one. Runs when tests/proof/QUALITY changes; its first line is the round of pictures.
+on:
+  push:
+    paths: [tests/proof/QUALITY]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund
+      - run: pip install -q pyarrow pillow numpy
+      - run: python3 tests/proof/versions.py /tmp/versions "$PWD" "$(head -1 tests/proof/QUALITY)"
+      - run: node tests/proof/quality.js /tmp/versions

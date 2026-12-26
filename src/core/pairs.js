@@ -6,7 +6,7 @@
  * one lies on the other. The numbers are percentages on one scale for every check:
  * 0 is what two unrelated pictures get, 100 means no difference. Read by ui/js/grouping.js.
  */
-const { UNKNOWN } = require('../../ui/js/grouping');
+const { UNKNOWN, worthSaving } = require('../../ui/js/grouping');
 
 // What unrelated pictures get, and what a clean copy gets. Shared spots never reach 100%
 // in a copy of another size, because the smallest details are gone.
@@ -24,12 +24,7 @@ function packPair(a, b, c) {
     Math.round(c.partI * 100), Math.round(c.partJ * 100), c.turn, c.mirrored ? 1 : 0];
 }
 
-/** Whether any check, at its loosest, would let these two be together. */
-function worthKeeping(c) {
-  return percent('look', c.look) >= 50 || percent('detail', c.detail) >= 30 || percent('spots', c.spots) >= 30 || percent('colours', c.colours) >= 80;
-}
-
 /** Whether a packed pair is alike enough that others like either of them are worth a look too. */
 const alikeEnough = p => (p[2] >= 70) + (p[3] >= 55) + (p[4] >= 30) >= 2;
 
-module.exports = { alikeEnough, packPair, worthKeeping, percent };
+module.exports = { alikeEnough, packPair, worthSaving, percent };

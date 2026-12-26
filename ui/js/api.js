@@ -89,7 +89,8 @@ const API = (() => {
     deleteResult: (fn) => API.del(`/results/${encodeURIComponent(fn)}`),
     filterResult: (fn, type, value) => API.post(`/results/${encodeURIComponent(fn)}/filter`, { type, value }),
     saveOverrides: (fn, overrides, deselectedGroups) => API.post(`/results/${encodeURIComponent(fn)}/overrides`, { overrides, deselectedGroups }),
-    saveLevel: (fn, level) => API.post(`/results/${encodeURIComponent(fn)}/level`, { level }),
+    measure: (fn, paths) => API.post(`/results/${encodeURIComponent(fn)}/quality`, { paths }),
+    saveView: (fn, view) => API.post(`/results/${encodeURIComponent(fn)}/view`, view),
     runActions: (fn, actionSpec, dryRun) => API.post(`/results/${encodeURIComponent(fn)}/actions`, { actionSpec, dryRun }),
 
     getUndoLog: () => API.get('/actions/undo-log'),
