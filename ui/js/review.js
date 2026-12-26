@@ -272,7 +272,7 @@ const Page_review = (() => {
       ['delete_permanent', '🗑 Delete permanently (no undo!)'],
     ];
     // A clip is no copy of its longer video, so choosing one file to keep makes no sense there
-    const CLIP_OPTS = ['keep_in_place', 'execute_selected', 'recycle_removed', 'delete_permanent'];
+    const CLIP_OPTS = ['keep_in_place', 'execute_selected', 'recycle_removed', 'move_removed', 'delete_permanent'];
     const opts = conf => OPTS.filter(([v]) => conf !== 'clip' || CLIP_OPTS.includes(v))
       .map(([v,l]) => '<option value="' + v + '">' + l + '</option>').join('');
     return `

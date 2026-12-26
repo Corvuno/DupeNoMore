@@ -247,7 +247,7 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
     const conf     = group.confidenceLabel || 'certain';
     let strategy   = actions[conf] || 'keep_in_place';
     // A clip is no copy of its longer video: only what the user marked by hand may go there
-    if (conf === 'clip' && !['execute_selected','recycle_removed','delete_permanent'].includes(strategy)) strategy = 'keep_in_place';
+    if (conf === 'clip' && !BY_MARKS.includes(strategy)) strategy = 'keep_in_place';
 
     const si       = group.source_info || {};
     const allFiles = [

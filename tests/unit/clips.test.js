@@ -88,13 +88,13 @@ describe('clean-up', () => {
     const saved = at('duplicates_1.json');
     fs.writeFileSync(saved, JSON.stringify({ ...r, level: 0.9 }));
     const selections = Object.fromEntries(Object.entries(marks).map(([k, v]) => [at(k), v]));
-    await require('../../src/core/actions').executeActions(saved, { actions: { clip: strategy }, selections });
+    await require('../../src/core/actions').executeActions(saved, { actions: { clip: strategy }, selections, removeTarget: at('gone') });
     return ['film', 'clip'].filter(n => fs.existsSync(at(n)));
   }
-  test.each(['keep_largest', 'keep_highest_res', 'keep_reference', 'recycle_removed', undefined])('%s leaves unmarked clips and longer videos alone', async strategy => {
+  test.each(['keep_largest', 'keep_highest_res', 'keep_reference', 'recycle_removed', 'move_removed', undefined])('%s leaves unmarked clips and longer videos alone', async strategy => {
     expect(await run(strategy)).toEqual(['film', 'clip']);
   });
-  test('a clip marked by hand goes', async () => { expect(await run('recycle_removed', { film: 'keep', clip: 'remove' })).toEqual(['film']); });
+  test.each(['recycle_removed', 'move_removed'])('%s: a clip marked by hand goes', async strategy => { expect(await run(strategy, { film: 'keep', clip: 'remove' })).toEqual(['film']); });
 });
 
 // Needs ffmpeg, like the feature. The large test on real videos is tests/proof/clips.js.
