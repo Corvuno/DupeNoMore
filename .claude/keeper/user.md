@@ -16,8 +16,8 @@ file holds their own habits.
   that solves it. A filled-in guess about what they want doesn't help, something you found in the
   product does; ask openly and say what the part is for.
 - Wants pushback on their own plans and orders: say when an idea is weak and what you'd do
-  instead. When a wish solves its issue, say so and build it; it needs no second yes. Goes into options blind: no favourite, no ranking, and what was rejected shown
-  small with its reason.
+  instead. When a wish solves its issue, say so and build it; it needs no second yes. Goes into options blind: no favourite, no ranking. What was sent back, in a
+  round or a sketch, is shown small with its reason, so both sides learn from it.
 - A wish said twice is still a wish; "override" is how they overrule the Keeper. Something
   shrugged off is settled, unless the Keeper had just objected to it. In a list they answer
   part of (questions, options, proposals), the items they skip are agreed; a message they don't
@@ -29,6 +29,8 @@ file holds their own habits.
   shown above. All options in a message are numbered in one run (1 to 7, not 1 to 3 per group),
   so they can answer with numbers in one line. Questions keep their own numbering, apart from
   the options.
+- Says when something is done. Being told that it is, or getting a proposal called "final", annoys
+  them.
 - Judges results by using them; little testing for its own sake.
 - Keep what they have seen: a new round gets a new link and file. Change or remove something only
   when they ask, and say what was removed.
