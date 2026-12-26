@@ -764,7 +764,7 @@ const Page_review = (() => {
     });
     // Marks made at another level can leave a group with nothing to keep. Never let regrouping do that.
     const emptied = groups.filter(g => allFiles(g).every(f => overrides[f.path] === 'remove'));
-    emptied.forEach(g => { overrides[g.source] = 'keep'; });
+    emptied.forEach(g => { overrides[AutoSelect.best(allFiles(g)).path] = 'keep'; });
     if (emptied.length) toast(emptied.length + (emptied.length === 1 ? ' group had' : ' groups had') + ' every file marked for removal. One file is kept in each.', 'info', 5000);
   }
 
