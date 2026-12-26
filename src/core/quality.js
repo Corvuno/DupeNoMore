@@ -50,7 +50,45 @@ function content(px, w, h) {
   return right - left < 32 || bottom - top < 32 ? [0, 0, w, h] : [left, top, right - left, bottom - top];
 }
 
-/** px: grey pixels. Returns { box, bands, blocks, rough }. */
+// The cosine transform JPEG works with
+const DCT = Array.from({ length: 8 }, (_, u) => Float64Array.from({ length: 8 }, (__, x) => (u ? 0.5 : Math.SQRT1_2 / 2) * Math.cos((2 * x + 1) * u * Math.PI / 16)));
+
+/**
+ * The share of fine detail that JPEG threw away, now or before, also when the file is a PNG by now.
+ * JPEG drops it per block of 8×8, so in blocks on its grid far more of it is exactly nothing
+ * than in blocks next to the grid. 0 when there is no such grid.
+ */
+function dropped(px, w, h) {
+  const across = Math.floor(w / 8) - 1, down = Math.floor(h / 8) - 1;
+  if (across < 4 || down < 4) return 0;
+  const half = new Float64Array(64);
+  const share = (ox, oy, every) => {
+    let none = 0, all = 0;
+    for (let by = 0; by < down; by += every) for (let bx = 0; bx < across; bx += every) {
+      const at = (by * 8 + oy) * w + bx * 8 + ox;
+      let lo = 255, hi = 0;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const v = px[at + y * w + x]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (hi - lo < 12 || hi > 253 || lo < 2) continue;      // no detail to lose, or cut off at white or black, which adds some
+      for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) {
+        let sum = 0;
+        for (let x = 0; x < 8; x++) sum += DCT[u][x] * px[at + y * w + x];
+        half[y * 8 + u] = sum;
+      }
+      for (let u = 1; u < 8; u++) for (let v = Math.max(1, 6 - u); v < 8; v++) {
+        let sum = 0;
+        for (let y = 0; y < 8; y++) sum += DCT[v][y] * half[y * 8 + u];
+        all++; if (Math.abs(sum) < 1.2) none++;
+      }
+    }
+    return all < 2000 ? null : none / all;
+  };
+  // A sample is enough, unless hardly any block in it says something
+  let every = Math.max(1, Math.floor(Math.sqrt(across * down / 900))), on = share(0, 0, every);
+  if (on === null && every > 1) on = share(0, 0, every = 1);
+  return on !== null && on - (share(3, 5, every) ?? on) > 0.06 ? Math.round(1000 * on) / 1000 : 0;
+}
+
+/** px: grey pixels. Returns { box, bands, blocks, rough, dropped }. */
 function measure(px, w, h) {
   const box = content(px, w, h), [left, top, cw, ch] = box;
   const re = new Float64Array(N * N), im = new Float64Array(N * N);
@@ -98,7 +136,7 @@ function measure(px, w, h) {
   }
   rough.sort((a, b) => a - b);
   const at = q => Math.round(100 * (rough[Math.floor(q * (rough.length - 1))] || 0)) / 100;
-  return { box, bands: [...bands].map(log), blocks, rough: [0.1, 0.25, 0.5, 0.75, 0.9].map(at) };
+  return { box, bands: [...bands].map(log), blocks, rough: [0.1, 0.25, 0.5, 0.75, 0.9].map(at), dropped: dropped(px, w, h) };
 }
 
 const mean = (list, from, to) => list.slice(from, to).reduce((a, b) => a + b, 0) / (to - from);
@@ -125,8 +163,8 @@ function worth({ box, bands, blocks, rough }, bytes, format) {
   return Math.round(100 * parts.reduce((sum, [weight, x]) => sum + weight * x, 0)) / 100;
 }
 
-/** image: a sharp image, bytes: the size of its file. Resolves to { worth, grey }. */
-async function measurePicture(image, bytes, format) {
+/** image: a sharp image, bytes: the size of its file, into: gets all that was measured (for the proof). Resolves to { worth, grey }. */
+async function measurePicture(image, bytes, format, into) {
   const { data, info } = await image.clone().removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
   const small = await image.clone().removeAlpha().resize(48, 48, { fit: 'fill' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
   let colour = 0;
@@ -135,7 +173,9 @@ async function measurePicture(image, bytes, format) {
     colour += (Math.max(r, g, b) - Math.min(r, g, b)) / (48 * 48);
   }
   const px = info.channels === 1 ? data : data.filter((v, i) => i % info.channels === 0);
-  return { worth: worth(measure(px, info.width, info.height), bytes, format || (await image.metadata()).format), colour: Math.round(colour) };
+  const found = measure(px, info.width, info.height);
+  into?.(found);
+  return { worth: worth(found, bytes, format || (await image.metadata()).format), colour: Math.round(colour) };
 }
 
 module.exports = { measure, worth, measurePicture, QUALITY_VERSION };

@@ -21,10 +21,12 @@ const some = (list, n) => { const a = [...list], out = []; while (out.length < n
   let spent = 0, pixels = 0, count = 0;
   for (const line of fs.readFileSync(path.join(dir, 'truth.csv'), 'utf8').trim().split('\n')) {
     const [name, db] = line.split(','), buf = fs.readFileSync(path.join(dir, name)), start = performance.now();
-    const quality = await measurePicture(sharp(buf), buf.length);
+    let raw;
+    const quality = await measurePicture(sharp(buf), buf.length, undefined, found => { raw = found; });
     spent += performance.now() - start;
     const { width, height } = await sharp(buf).metadata(), [picture, kind] = name.split('~');
     pixels += width * height; count++;
+    console.log('Q ' + [name, db, width, height, buf.length, 0, raw.box.join(' '), raw.bands.join(' '), raw.blocks, raw.rough.join(' '), raw.dropped, quality.colour].join(','));
     if (!sets.has(picture)) sets.set(picture, []);
     sets.get(picture).push({ path: name, kind: kind.split('.')[0], db: db === '' ? null : Math.min(45, Number(db)), width, height, size: buf.length, quality });
   }
