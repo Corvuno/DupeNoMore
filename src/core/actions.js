@@ -3,6 +3,9 @@ const fs   = require('fs');
 const path = require('path');
 const configMgr = require('../core/config');
 const { loadResult, markGone } = require('./results');
+const relations = require('./relations');
+const Grouping = require('../../ui/js/grouping');
+const { pictures } = require('../../ui/js/autoselect');
 
 // ── Persistent undo log ──────────────────────────────────────────────────────
 // The app auto-restarts on crash, so an in-memory undo log would be lost while
@@ -206,7 +209,7 @@ function pickWinner(allFiles, strategy) {
 
 async function executeActions(resultFile, actionSpec, dryRun = false) {
   if (!dryRun) mayChangeFiles();
-  const { groups } = loadResult(resultFile, actionSpec);      // the groups as the user saw them
+  const result = loadResult(resultFile, actionSpec), { groups } = result;      // the groups as the user saw them
   const log    = [];
   const stats  = { recycled: 0, moved: 0, deleted: 0, kept: 0, skipped: 0, errors: 0 };
 
@@ -251,17 +254,18 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
 
     const si       = group.source_info || {};
     const allFiles = [
-      { path: group.source,   isSource: true,  size: si.size, width: si.width,  height: si.height,  mtime: parseMtime(si.mtime_fmt),    exif_date: si.exif_date },
+      { path: group.source,   isSource: true,  size: si.size, width: si.width,  height: si.height,  mtime: parseMtime(si.mtime_fmt),    exif_date: si.exif_date, md5: si.md5, picture: si.picture },
       ...(group.matches||[]).map(m => ({
-        path: m.path,         isSource: false, size: m.size,  width: m.width,   height: m.height,   mtime: parseMtime(m.mtime_fmt),     exif_date: m.exif_date
+        path: m.path,         isSource: false, size: m.size,  width: m.width,   height: m.height,   mtime: parseMtime(m.mtime_fmt),     exif_date: m.exif_date, md5: m.md5, picture: m.picture
       }))
     ];
 
-    let winner = null;
+    let winners = null;
     if (strategy !== 'keep_in_place' && !BY_MARKS.includes(strategy)) {
       // A file that is gone from disk can't be the one to keep, or the others would all go too
       const present = allFiles.filter(f => fs.existsSync(f.path));
-      if (present.length) winner = pickWinner(present, strategy);
+      // Variants the user marked are pictures of their own: one of each stays
+      if (present.length) winners = new Set(pictures(present).map(p => pickWinner(p, strategy)?.path));
     }
 
     for (const file of allFiles) {
@@ -287,8 +291,8 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
         isKeep = true;
       } else if (BY_MARKS.includes(strategy)) {
         isKeep = (effectiveSelections[file.path] || 'keep') === 'keep';
-      } else if (winner) {
-        isKeep = file.path === winner.path;
+      } else if (winners) {
+        isKeep = winners.has(file.path);
       } else {
         isKeep = true;
       }
@@ -329,9 +333,27 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
 
   if (!dryRun) {
     const gone = log.filter(l => ['move_remove', 'recycle', 'delete'].includes(l.action) || l.reason === 'not found on disk');
+    passMarksOn(result, chosen, log);
     if (gone.length) markGone(resultFile, new Set(gone.map(l => l.file)));
   }
   return { stats, log, dryRun };
+}
+
+// Where the same picture was cleaned up and another file of it stays, that one goes on with
+// what the user marked, or cleaning up would lose the mark
+function passMarksOn(result, groups, log) {
+  if (!Grouping.canRegroup(result)) return;
+  const done = new Map(log.map(l => [l.file, l])), pairs = [];
+  for (const g of groups) for (const files of pictures([{ ...g.source_info, path: g.source }, ...(g.matches || [])])) {
+    const stays = files.filter(f => ['kept', 'move_keep'].includes(done.get(f.path)?.action));
+    for (const f of files) {
+      if (!['recycle', 'move_remove', 'delete'].includes(done.get(f.path)?.action) || stays.some(k => k.md5 === f.md5)) continue;
+      const like = k => Grouping.likeness(result, f.path, k.path) ?? 0;
+      const kept = [...stays].sort((x, y) => like(y) - like(x))[0];
+      if (kept && f.md5 && kept.md5 && like(kept) >= Grouping.DEFAULT) pairs.push({ gone: { code: f.md5 }, kept: { code: kept.md5, path: done.get(kept.path).dest || kept.path } });
+    }
+  }
+  if (pairs.length) relations.takeOver(configMgr.getDataDir(), pairs);
 }
 
 function parseMtime(s) {

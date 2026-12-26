@@ -2,6 +2,8 @@
 const fs = require('fs');
 const path = require('path');
 const Grouping = require('../../ui/js/grouping');
+const relations = require('./relations');
+const { getDataDir } = require('./config');
 
 // The lines of the result list, kept until a file changes: reading a large result takes a moment
 const listed = new Map();
@@ -48,9 +50,10 @@ function writeView(filePath, view) {
 // ── What a scan saves ────────────────────────────────────────────────────────
 // Not groups, but the files that look like another one and what the checks found for each
 // pair, so the groups can be made for any strictness later. See ui/js/grouping.js.
-function packResult(files, { same, pairs, clips = [], seconds = new Map() }, level = Grouping.DEFAULT) {
+// marked: files the user said belong together, which stay in also when nothing resembles them.
+function packResult(files, { same, pairs, clips = [], seconds = new Map(), marked = [] }, level = Grouping.DEFAULT) {
   const parts = clips.filter(([, , ...found]) => Grouping.clipScore([0, 0, ...found]) >= Grouping.FLOOR);
-  const used = new Set([...same, ...pairs, ...parts].flatMap(([a, b]) => [a, b]));
+  const used = new Set([...same, ...pairs, ...parts].flatMap(([a, b]) => [a, b]).concat(marked));
   const kept = files.filter(f => used.has(f.path));       // in folder order: the first of a group is the one to keep
   const at = new Map(kept.map((f, i) => [f.path, i]));
   const result = {
@@ -88,6 +91,7 @@ function fmtSize(b) {
 function loadResult(filePath, { level, checks } = {}) {
   const result = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   if (Grouping.canRegroup(result)) {
+    result.known = relations.between(relations.load(getDataDir()), result.files);
     const last = readViews(path.dirname(filePath))[path.basename(filePath)] || {};
     result.level = Grouping.clamp(level ?? last.level ?? result.level);
     result.checks = Grouping.tidy(checks ?? last.checks);
@@ -98,9 +102,9 @@ function loadResult(filePath, { level, checks } = {}) {
   return result;
 }
 
-// The groups follow from the files and pairs, so they are not written next to them
+// The groups follow from the files, the pairs and the user's marks, so they are not written next to them
 function saveResult(filePath, result) {
-  const { groups, level, checks, ...rest } = result, live = Grouping.canRegroup(result);
+  const { groups, known, level, checks, ...rest } = result, live = Grouping.canRegroup(result);
   fs.writeFileSync(filePath, JSON.stringify(live ? rest : result));
   if (live) writeView(filePath, { level, checks, groupCount: result.groupCount });
 }
@@ -159,7 +163,7 @@ function filterGroups(filePath, filterType, filterValue) {
       folder:          g => [g.source, ...(g.matches || []).map(m => m.path)].some(p => p.startsWith(filterValue)),
       singletons:      g => !g.matches?.length && g.confidenceLabel !== 'clip',
       empty:           g => !g.matches?.length && g.confidenceLabel !== 'clip',
-      match_pct_below: g => best(g) < lo,
+      match_pct_below: g => best(g) < lo && !g.matches?.every(m => m.byHand),      // joined by a mark: never measured
       match_pct_above: g => best(g) > lo,
       match_pct_range: g => best(g) >= lo && best(g) <= hi
     }[filterType] || (() => false);

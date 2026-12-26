@@ -10,6 +10,8 @@
 'use strict';
 
 const Grouping = (() => {
+  // By another name than the page's own Relations, which is there already in the browser
+  const Marks = typeof module !== 'undefined' ? require('./relations') : Relations;
   // A saved pair: file, file, one percentage per check, how much of each picture is in the
   // overlap, by how many degrees the second is turned, and whether it is mirrored.
   // On every check 0 is what two unrelated pictures get and 100 means no difference.
@@ -102,7 +104,7 @@ const Grouping = (() => {
     const near = new Map(), put = (i, j, x) => { if (!near.has(i)) near.set(i, new Map()); near.get(i).set(j, x); };
     const all = result.pairs.map(p => {
       const x = code(p[0]), y = code(p[1]);
-      const pair = { p, a: p[0], b: p[1], score: 0, all: everything(p), key: x < y ? x + y : y + x };
+      const pair = { p, a: p[0], b: p[1], score: 0, sure: scoreOf(p), all: everything(p), key: x < y ? x + y : y + x };
       put(pair.a, pair.b, pair); put(pair.b, pair.a, pair);
       return pair;
     });
@@ -111,11 +113,11 @@ const Grouping = (() => {
     return out;
   }
 
-  // The same, with every pair scored under these check settings and the ones that can join
+  // The same, with every pair scored under the check settings of the result (result.checks) and the ones that can join
   // two files listed surest first. Equal ones go by what is in the files, never by their
   // place in the list. Only another level leaves all of this as it is.
-  function read(result, rule = STANDARD) {
-    const out = open(result), id = JSON.stringify(rule);
+  function read(result) {
+    const out = open(result), rule = tidy(result.checks), id = JSON.stringify(rule);
     if (out.rule === id) return out;
     for (const pair of out.all) pair.score = scoreOf(pair.p, rule);
     out.pairs = out.all.filter(pair => pair.score >= FLOOR)
@@ -124,6 +126,50 @@ const Grouping = (() => {
     return out;
   }
 
+  const linksFor = new WeakMap();
+  /**
+   * What the user said about the files of a result, or null: { of(i, j), joined }.
+   * of tells how two are marked, joined lists the pairs that belong together whatever was found.
+   */
+  function linksOf(result) {
+    if (!result.known) return null;
+    const { near, copyOf } = read(result), was = linksFor.get(near);
+    if (was?.known === result.known) return was.links;
+    const marked = Marks.index(result.known), nodes = new Map(), codes = [];
+    result.files.forEach((f, i) => {
+      if (copyOf.has(i) || !f.md5) return;
+      codes[i] = Marks.follow(result.known.same, f.md5);
+      if (!nodes.has(codes[i])) nodes.set(codes[i], []);
+      nodes.get(codes[i]).push(i);
+    });
+    const direct = (i, j) => marked?.get(codes[i])?.get(codes[j])?.kind;
+    // The same picture saved differently goes by the marks of the one it is most alike. Under the
+    // standard settings, because marks must not wander when the checks are set looser.
+    const twins = new Map();
+    const twin = i => {
+      if (!twins.has(i)) {
+        const own = [...(near.get(i)?.values() || [])].filter(p => p.sure >= DEFAULT).sort((x, y) => y.sure - x.sure || y.all - x.all)
+          .map(p => p.a === i ? p.b : p.a).find(j => marked?.has(codes[j]) && !direct(i, j));
+        twins.set(i, own ?? i);
+      }
+      return twins.get(i);
+    };
+    const of = (i, j) => {
+      const kind = direct(i, j) ?? direct(twin(i), j) ?? direct(i, twin(j)) ?? direct(twin(i), twin(j));
+      return kind === 'none' ? undefined : kind;
+    };
+    const joined = [], done = new Set();
+    for (const [x, others] of marked || []) {
+      done.add(x);
+      for (const [y, { kind }] of others) if (!done.has(y) && together(kind))
+        for (const i of nodes.get(x) || []) for (const j of nodes.get(y) || []) joined.push([i, j]);
+    }
+    const links = { of, joined };
+    linksFor.set(near, { known: result.known, links });
+    return links;
+  }
+  const together = kind => kind === 'duplicate' || kind === 'variant';
+
   /**
    * Which files belong together at a level: { groups: [[file, …], …], notes: [[file, group, member], …] }.
    *
@@ -131,27 +177,45 @@ const Grouping = (() => {
    * like C" is never enough, because in a large set such a row grows into one big wrong
    * group. A file can still resemble files of two groups that don't resemble each other.
    * It stays where it is most alike, and notes says which file is also like which group.
+   *
+   * What the user marked goes over that. Files marked as belonging together are in one group
+   * at every level, and files marked as not related never are. What was found stays apart
+   * from what was joined by hand (partOf), so one mark doesn't make others stricter or looser.
    */
-  function gather(result, level, rule = STANDARD) {
-    const { copies, near, pairs } = read(result, rule), files = result.files;
+  function gather(result, level) {
+    const { copies, near, pairs } = read(result), files = result.files;
     const present = i => (copies.get(i) || [i]).filter(k => !files[k].out);
     const gone = new Set();
     files.forEach((f, i) => { if (f.out && !present(i).length) gone.add(i); });
     const group = new Map(), of = i => group.get(i) || [i], passing = [];
+    const links = linksOf(result), whole = new Map(), wholeOf = i => whole.get(i) || of(i);
+    const unrelated = (A, B) => links !== null && A.some(i => B.some(j => links.of(i, j) === 'unrelated'));
+    const join = (A, B) => { const all = A.concat(B); for (const i of all) whole.set(i, all); };
+    for (const [a, b] of links?.joined || []) {
+      if (gone.has(a) || gone.has(b)) continue;
+      const A = wholeOf(a), B = wholeOf(b);
+      if (A !== B && !A.includes(b) && !unrelated(A, B)) join(A, B);
+    }
     for (const pair of pairs) {
       const { a, b, score } = pair;
       if (score < level) break;
       if (gone.has(a) || gone.has(b)) continue;
+      if (links?.of(a, b) === 'unrelated') continue;
       passing.push(pair);
       const A = of(a), B = of(b);
       if (A === B || !A.every(i => B.every(j => near.get(i)?.get(j)?.score >= score - SLACK - 1e-9))) continue;
+      if (links) {
+        const allA = wholeOf(a), allB = wholeOf(b);
+        if (!allA.includes(b)) { if (unrelated(allA, allB)) continue; join(allA, allB); }
+      }
       const all = A.concat(B);
       for (const i of all) group.set(i, all);
     }
     for (const i of copies.keys()) if (!group.has(i)) group.set(i, [i]);
+    for (const i of group.keys()) if (!whole.has(i)) whole.set(i, group.get(i));
 
     const groups = [], at = new Map();
-    for (const members of new Set(group.values())) {
+    for (const members of new Set(whole.values())) {
       const all = members.flatMap(present).sort((x, y) => x - y);
       if (all.length < 2) continue;
       for (const m of members) at.set(m, groups.length);
@@ -164,7 +228,7 @@ const Grouping = (() => {
       noted.add(id);
       notes.push([present(i)[0], g, present(j)[0]]);
     }
-    return { groups, notes, clips: gatherClips(result, level, at, i => present(i)[0]) };
+    return { groups, notes, partOf: of, clips: gatherClips(result, level, at, i => present(i)[0]) };
   }
 
   // Text over a clip or a crop makes the picture less alike, but the same movement at the
@@ -180,14 +244,17 @@ const Grouping = (() => {
    * clip's and mine which of its files it is about. So a file is never in two groups.
    */
   function gatherClips(result, level, at, first) {
+    const links = linksOf(result);
     const rows = (result.clips || []).map(p => ({ p, clip: p[0], long: p[1], score: clipScore(p) }))
-      .filter(r => r.score >= level && first(r.clip) !== undefined && first(r.long) !== undefined);
+      .filter(r => r.score >= level && links?.of(r.clip, r.long) !== 'unrelated' && first(r.clip) !== undefined && first(r.long) !== undefined);
     const seconds = r => result.files[r.long].seconds || 0;
     rows.sort((x, y) => seconds(y) - seconds(x) || y.score - x.score || x.p[START] - y.p[START]);
+    // Clips the user marked as not related don't share a group either
+    const fits = (clip, group) => !links || !group?.rows.some(r => links.of(r.clip, clip) === 'unrelated');
     const longs = new Map(), taken = new Map(), notes = [], left = [];
     for (const r of rows) {
       const free = i => !at.has(i) && !taken.has(i);
-      if (free(r.long) && free(r.clip) && !longs.has(r.clip)) {
+      if (free(r.long) && free(r.clip) && !longs.has(r.clip) && fits(r.clip, longs.get(r.long))) {
         if (!longs.has(r.long)) longs.set(r.long, { long: r.long, rows: [] });
         longs.get(r.long).rows.push(r);
         taken.set(r.clip, longs.get(r.long));
@@ -199,9 +266,11 @@ const Grouping = (() => {
     for (const { clip, long, ...r } of left) {
       const home = homeOf(long);
       if (at.has(clip) || taken.has(clip) || longs.has(clip) || home === undefined) continue;
-      if (!apart.has(home)) apart.set(home, { long: null, rows: [] });
-      apart.get(home).rows.push({ clip, long, ...r });
-      taken.set(clip, apart.get(home));
+      if (!apart.has(home)) apart.set(home, []);
+      let group = apart.get(home).find(g => fits(clip, g));
+      if (!group) apart.get(home).push(group = { long: null, rows: [] });
+      group.rows.push({ clip, long, ...r });
+      taken.set(clip, group);
     }
     const noted = new Map();
     const note = (row, group, own) => {
@@ -217,7 +286,31 @@ const Grouping = (() => {
       if (own !== undefined) note(row, own, true);
       if (other !== undefined) note(row, other, false);
     }
-    return { groups: [...longs.values(), ...apart.values()], notes, homeOf };
+    return { groups: [...longs.values(), ...[...apart.values()].flat()], notes, homeOf };
+  }
+
+  /**
+   * Which picture each file of a group is, as file → number, or null when the user marked no
+   * variants in it. Files with one number are the same picture, others are variants of it.
+   */
+  function picturesIn(result, nodes, partOf) {
+    const links = linksOf(result);
+    if (!links || !nodes.some((i, k) => nodes.slice(k + 1).some(j => links.of(i, j) === 'variant'))) return null;
+    const { near } = read(result), set = new Map(nodes.map(i => [i, [i]]));
+    const unite = (i, j) => {
+      const A = set.get(i), B = set.get(j);
+      if (A === B || A.some(x => B.some(y => links.of(x, y) === 'variant'))) return;
+      const all = A.concat(B);
+      for (const x of all) set.set(x, all);
+    };
+    const pairs = nodes.flatMap((i, k) => nodes.slice(k + 1).map(j => [i, j]));
+    for (const [i, j] of pairs) if (links.of(i, j) === 'duplicate') unite(i, j);
+    // The surest first, so a file goes with the picture it is most alike. Files that are only
+    // together because of a mark were never found alike, so they don't count as one picture.
+    const found = ([i, j]) => partOf(i).includes(j) && near.get(i)?.get(j);
+    for (const p of pairs.map(found).filter(Boolean).sort((x, y) => y.score - x.score || y.all - x.all)) unite(p.a, p.b);
+    const numbers = new Map([...new Set(nodes.map(i => set.get(i)))].map((s, k) => [s, k + 1]));
+    return numbers.size > 1 ? new Map(nodes.map(i => [i, numbers.get(set.get(i))])) : null;
   }
 
   /** In words how file `other` differs from `own`, the file its group is shown around. */
@@ -243,25 +336,40 @@ const Grouping = (() => {
   }
 
   /** The groups at a level, as the Review page and the exports use them. */
-  function groupsAt(result, level, rule = tidy(result.checks)) {
+  function groupsAt(result, level) {
     if (!canRegroup(result)) return result.groups || [];
-    const { groups: sets, notes, clips } = gather(result, clamp(level), rule), { copyOf, near, copies } = read(result, rule);
+    const { groups: sets, notes, clips, partOf } = gather(result, clamp(level)), { copyOf, near, copies } = read(result);
     const nodeOf = i => copyOf.get(i) ?? i, home = new Map();
+    const links = linksOf(result);
+    const standsFor = i => copies.get(i)?.find(k => !result.files[k].out) ?? i;
     const groups = sets.map(([first, ...rest]) => {
+      const nodes = [...new Set([first, ...rest].map(nodeOf))], pictures = picturesIn(result, nodes, partOf);
+      const which = i => pictures ? { picture: pictures.get(nodeOf(i)) } : {};
       // The file from the folder highest in the list comes first: it is the one to keep
       const { path, out, ...source_info } = result.files[first], node = nodeOf(first);
       const matches = rest.map(i => {
         const { out: gone, ...file } = result.files[i], other = nodeOf(i);
         home.set(i, path);
-        if (other === node) return { ...file, md5_match: true, score: 1 };
-        const { p, score } = near.get(node).get(other);
-        return { ...file, md5_match: false, score, found: CHECKS.map(c => p[c.at]), differs: explain(p, p[0] === node, source_info, file) };
+        if (other === node) return { ...file, ...which(i), md5_match: true, score: 1 };
+        const pair = near.get(node)?.get(other);
+        if (pair) return { ...file, ...which(i), md5_match: false, score: pair.score, found: CHECKS.map(c => pair.p[c.at]), differs: explain(pair.p, pair.p[0] === node, source_info, file) };
+        // Joined by a mark, so perhaps only like another one in the group
+        const like = nodes.filter(k => near.get(k)?.get(other)).sort((x, y) => near.get(y).get(other).score - near.get(x).get(other).score)[0];
+        return { ...file, ...which(i), md5_match: false, score: like === undefined ? null : near.get(like).get(other).score,
+          ...(like === undefined ? { byHand: true } : { like: result.files[standsFor(like)].path }) };
       }).sort((x, y) => y.score - x.score || (x.path < y.path ? -1 : 1));
       home.set(first, path);
-      return { id: 'g' + first, source: path, source_info, matches, alsoLike: [], clips: [], confidenceLabel: label(matches) };
+      const group = { id: 'g' + first, source: path, source_info: { ...source_info, ...which(first) }, matches, alsoLike: [], clips: [],
+        confidenceLabel: label(matches) };
+      if (links) {
+        // variants: how many pictures; settled: one file of each, so nothing is left to clean up
+        if (pictures) group.variants = new Set(pictures.values()).size;
+        if (pictures) group.settled = group.variants === rest.length + 1;
+        group.duplicates = nodes.some((i, k) => nodes.slice(k + 1).some(j => links.of(i, j) === 'duplicate'));
+      }
+      return group;
     });
     const facts = i => { const { out, ...file } = result.files[i]; return file; };
-    const standsFor = i => copies.get(i)?.find(k => !result.files[k].out) ?? i;
     const clipGroups = new Map(clips.groups.map(c => {
       const matches = [...c.rows].sort((x, y) => x.p[START] - y.p[START]).map(({ p, clip, long, score }) =>
         ({ ...facts(standsFor(clip)), md5_match: false, score, clip: { start: p[START], seconds: p[LENGTH], of: result.files[standsFor(long)].path } }));
@@ -285,9 +393,16 @@ const Grouping = (() => {
     return groups.concat(result.fixed || []);
   }
 
+  /** How alike two files of a result are, or null when that was never found. */
+  function likeness(result, a, b) {
+    const at = p => result.files.findIndex(f => f.path === p), { near, copyOf } = read(result);
+    const [i, j] = [a, b].map(p => { const k = at(p); return copyOf.get(k) ?? k; });
+    return i === j ? 1 : near.get(i)?.get(j)?.score ?? null;
+  }
+
   /** Only the numbers, for while the slider is moving. */
-  function countAt(result, level, rule = tidy(result.checks)) {
-    const { groups, clips } = gather(result, clamp(level), rule), fixed = result.fixed || [];
+  function countAt(result, level) {
+    const { groups, clips } = gather(result, clamp(level)), fixed = result.fixed || [];
     return {
       groups: groups.length + clips.groups.length + fixed.length,
       files: groups.reduce((n, g) => n + g.length, 0) + clips.groups.reduce((n, c) => n + c.rows.length + (c.long === null ? 0 : 1), 0) + fixed.reduce((n, g) => n + (g.matches || []).length + 1, 0),
@@ -303,7 +418,7 @@ const Grouping = (() => {
     return old.length ? Math.max(0, Math.round((1 - Math.min(...old) / 64) * 100)) : null;
   }
 
-  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, CHECKS, STANDARD, tidy, isStandard, numberAt, needFor, worthSaving, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, percent };
+  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, CHECKS, STANDARD, tidy, isStandard, numberAt, needFor, worthSaving, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, likeness, percent };
 })();
 
 if (typeof module !== 'undefined') module.exports = Grouping;

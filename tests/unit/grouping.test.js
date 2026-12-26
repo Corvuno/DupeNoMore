@@ -96,16 +96,16 @@ describe('the check settings', () => {
 
   test('one check alone, and checks together', () => {
     expect(paths(G.groupsAt(mixed(), 0.9))).toEqual(['/a/b']);
-    expect(paths(G.groupsAt(mixed(), 0.9, rule(only(3)))).sort()).toEqual(['/a/b', '/c/d', '/e/f']);
-    expect(paths(G.groupsAt(mixed(), 0.9, rule(only(0, 3)))).sort()).toEqual(['/a/b', '/c/d']);
-    expect(paths(G.groupsAt(mixed(), 0.9, rule(only(0, 1))))).toEqual(['/a/b']);
+    expect(paths(G.groupsAt({ ...mixed(), checks: rule(only(3)) }, 0.9)).sort()).toEqual(['/a/b', '/c/d', '/e/f']);
+    expect(paths(G.groupsAt({ ...mixed(), checks: rule(only(0, 3)) }, 0.9)).sort()).toEqual(['/a/b', '/c/d']);
+    expect(paths(G.groupsAt({ ...mixed(), checks: rule(only(0, 1)) }, 0.9))).toEqual(['/a/b']);
   });
 
   test('how many must agree, and the number of one check', () => {
     const r = mixed();
-    expect(paths(G.groupsAt(r, 0.9, rule({ agree: 2 }))).sort()).toEqual(['/a/b', '/c/d']);
-    expect(paths(G.groupsAt(r, 0.9, rule({ agree: 2, need: [98, 85, 50, 95] })))).toEqual(['/a/b']);
-    expect(paths(G.groupsAt(r, 0.9, rule({ need: [90, 40, 50, 95] }))).sort()).toEqual(['/a/b', '/c/d']);
+    expect(paths(G.groupsAt({ ...r, checks: rule({ agree: 2 }) }, 0.9)).sort()).toEqual(['/a/b', '/c/d']);
+    expect(paths(G.groupsAt({ ...r, checks: rule({ agree: 2, need: [98, 85, 50, 95] }) }, 0.9))).toEqual(['/a/b']);
+    expect(paths(G.groupsAt({ ...r, checks: rule({ need: [90, 40, 50, 95] }) }, 0.9)).sort()).toEqual(['/a/b', '/c/d']);
     // and back: nothing sticks to the pairs
     expect(paths(G.groupsAt(r, 0.9))).toEqual(['/a/b']);
   });
@@ -132,6 +132,6 @@ describe('the check settings', () => {
   });
 
   test('the counts follow the settings too', () => {
-    expect(G.countAt(mixed(), 0.9, rule(only(3)))).toEqual({ groups: 3, files: 6 });
+    expect(G.countAt({ ...mixed(), checks: rule(only(3)) }, 0.9)).toEqual({ groups: 3, files: 6 });
   });
 });

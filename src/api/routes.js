@@ -30,7 +30,9 @@ const { getResultFiles, loadResult, saveView, deleteResult, filterGroups, saveOv
 const { LOOK_ONLY, mayChangeFiles, executeActions, getUndoLog, undo, getTrashStats, emptyTrash } = require('../core/actions');
 const hashCache  = require('../core/hashCache');
 const ignoreList = require('../core/ignoreList');
+const relations  = require('../core/relations');
 const Grouping   = require('../../ui/js/grouping');
+const Relations  = require('../../ui/js/relations');
 const { findFfmpeg, frameAt } = require('../core/ffmpeg');
 const { isVideoFile } = require('../core/fileTypes');
 const { withPicture } = require('../core/picture');
@@ -444,23 +446,16 @@ router.post('/restart', (req, res) => {
   setTimeout(() => { console.log('\n  Restarting…\n'); process.exit(0); }, 1000);
 });
 
-// ─── Ignore list ──────────────────────────────────────────────────────────────
-router.get('/ignore', (req, res) => {
-  res.json(ignoreList.load(configMgr.getDataDir()));
+// ─── Set aside and ignored ───────────────────────────────────────────────────
+router.get('/ignore', async (req, res) => {
+  await hashCache.ensureInit();
+  res.json(ignoreList.current(configMgr.getDataDir(), hashCache));
 });
 
 router.post('/ignore', (req, res) => {
-  const { paths, groups } = req.body;
-  if (groups && Array.isArray(groups)) {
-    // Bulk ignore multiple groups
-    const result = ignoreList.addMultipleGroups(configMgr.getDataDir(), groups);
-    return res.json({ ok: true, ...result });
-  }
-  if (paths && Array.isArray(paths)) {
-    const entries = ignoreList.addGroup(configMgr.getDataDir(), paths);
-    return res.json({ ok: true, total: entries.length });
-  }
-  res.status(400).json({ error: 'Provide paths array or groups array' });
+  const groups = req.body.groups;
+  if (!Array.isArray(groups) || !groups.every(g => Array.isArray(g?.paths))) return res.status(400).json({ error: 'Provide groups, each with its paths' });
+  res.json({ ok: true, ...ignoreList.add(configMgr.getDataDir(), groups) });
 });
 
 router.delete('/ignore', (req, res) => {
@@ -471,6 +466,46 @@ router.delete('/ignore', (req, res) => {
 router.delete('/ignore/:index', (req, res) => {
   const entries = ignoreList.remove(configMgr.getDataDir(), parseInt(req.params.index));
   res.json({ ok: true, total: entries.length });
+});
+
+// ─── What pictures are to each other ─────────────────────────────────────────
+// Answers with what is known about the files of the result on screen, so it can regroup
+function knownIn(known, result) {
+  const file = result && resultPath(result, configMgr.load());
+  return file && fs.existsSync(file) ? relations.between(known, JSON.parse(fs.readFileSync(file, 'utf8')).files || []) : null;
+}
+
+router.get('/relations', async (req, res) => {
+  const dataDir = configMgr.getDataDir();
+  await hashCache.ensureInit();
+  const known = relations.load(dataDir), codes = new Map();
+  for (const c of new Set([...Object.keys(known.same), ...known.marks.flatMap(m => [...m.a, ...(m.b || [])])])) {
+    const root = Relations.follow(known.same, c);
+    codes.set(root, [...(codes.get(root) || []), c]);
+  }
+  // Where each file is now: moved files are found by what is in them
+  const placed = new Map(), place = code => {
+    if (!placed.has(code)) {
+      const all = [code, ...(codes.get(Relations.follow(known.same, code)) || [])];
+      const found = all.flatMap(c => [known.paths[c], ...hashCache.pathsOf(c)]).find(p => p && fs.existsSync(p));
+      placed.set(code, { path: found || known.paths[code] || '', there: !!found });
+    }
+    return placed.get(code);
+  };
+  res.json(known.marks.filter(m => m.kind !== 'none').map(m => ({ id: m.id, kind: m.kind, date: m.date, a: m.a.map(place), b: m.b?.map(place) })).reverse());
+});
+
+router.post('/relations', (req, res) => {
+  const { kind, a, b, result } = req.body;
+  try { res.json({ known: knownIn(relations.mark(configMgr.getDataDir(), kind, a, b), result) }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+router.get('/relations/in/:filename', (req, res) => res.json({ known: knownIn(relations.load(configMgr.getDataDir()), req.params.filename) }));
+
+router.delete('/relations/:id', (req, res) => {
+  relations.forget(configMgr.getDataDir(), req.params.id);
+  res.json({ ok: true });
 });
 
 // ─── Stream video file (for browser <video> thumbnail) ───────────────────────

@@ -1,43 +1,35 @@
 'use strict';
+/**
+ * Groups the user set aside to look at later, and single pictures to ignore.
+ *
+ * An entry is { paths, codes, date }; one path means a single picture. The app works with the
+ * paths. The codes stand for what is in the files and find them again when they were moved.
+ */
 const fs   = require('fs');
 const path = require('path');
 
-const IGNORE_FILE = 'ignore.json';
-
-function getPath(dataDir) {
-  return path.join(dataDir, IGNORE_FILE);
-}
+const fileOf = dataDir => path.join(dataDir, 'ignore.json');
 
 function load(dataDir) {
-  const p = getPath(dataDir);
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); }
+  try { return JSON.parse(fs.readFileSync(fileOf(dataDir), 'utf8')); }
   catch { return []; }
 }
 
 function save(dataDir, entries) {
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(getPath(dataDir), JSON.stringify(entries, null, 2));
+  fs.writeFileSync(fileOf(dataDir), JSON.stringify(entries, null, 2));
 }
 
-function addGroup(dataDir, paths) {
-  const entries = load(dataDir);
-  // Don't add if already ignored
-  const key = [...paths].sort().join('|');
-  if (entries.some(e => [...e.paths].sort().join('|') === key)) return entries;
-  entries.push({ paths, date: new Date().toISOString().slice(0, 10) });
-  save(dataDir, entries);
-  return entries;
-}
+const keyOf = paths => [...paths].sort().join('|');
 
-function addMultipleGroups(dataDir, groupPaths) {
-  const entries = load(dataDir);
-  const existing = new Set(entries.map(e => [...e.paths].sort().join('|')));
+/** Set groups aside, each { paths, codes }. One that is there already is not added again. */
+function add(dataDir, groups) {
+  const entries = load(dataDir), there = new Set(entries.map(e => keyOf(e.paths)));
   let added = 0;
-  for (const paths of groupPaths) {
-    const key = [...paths].sort().join('|');
-    if (existing.has(key)) continue;
-    entries.push({ paths, date: new Date().toISOString().slice(0, 10) });
-    existing.add(key);
+  for (const { paths, codes } of groups) {
+    if (!paths.length || there.has(keyOf(paths))) continue;
+    there.add(keyOf(paths));
+    entries.push({ paths, codes: paths.map((_, i) => codes?.[i] || null), date: new Date().toISOString().slice(0, 10) });
     added++;
   }
   save(dataDir, entries);
@@ -56,28 +48,38 @@ function clear(dataDir) {
   save(dataDir, []);
 }
 
-// Check if a group should be ignored
-// A group is ignored if ALL its file paths appear in any single ignore entry
-function isIgnored(entries, groupPaths) {
-  const gpSet = new Set(groupPaths);
-  return entries.some(entry => {
-    const entrySet = new Set(entry.paths);
-    return groupPaths.every(p => entrySet.has(p));
-  });
+// How many names at the end of two paths are the same: the file's, its folder's, and so on
+function sharedEnd(a, b) {
+  const x = a.split(/[\\/]/).reverse(), y = b.split(/[\\/]/).reverse();
+  const n = x.findIndex((name, i) => name !== y[i]);
+  return n < 0 ? x.length : n;
 }
 
-// Check if a specific file path is individually ignored
-function isFileIgnored(entries, filePath) {
-  return entries.some(entry => entry.paths.length === 1 && entry.paths[0] === filePath);
+/**
+ * The entries, with files that were moved or renamed found again by what is in them.
+ * cache: { codeOf(path), pathsOf(code) }, from what scans learned.
+ */
+function current(dataDir, cache) {
+  const entries = load(dataDir);
+  let changed = false;
+  for (const e of entries) {
+    e.codes = e.paths.map((p, i) => {
+      const code = e.codes?.[i] || cache.codeOf(p) || null;
+      if (code !== (e.codes?.[i] || null)) changed = true;
+      return code;
+    });
+    e.paths.forEach((p, i) => {
+      // A drive that isn't connected is no reason to look elsewhere
+      if (!e.codes[i] || fs.existsSync(p) || !fs.existsSync(path.parse(p).root || '.')) return;
+      // Two copies set aside together are two files, so a place is only given away once
+      const found = cache.pathsOf(e.codes[i]).filter(q => !e.paths.includes(q) && fs.existsSync(q));
+      if (!found.length) return;
+      changed = true;
+      e.paths[i] = found.sort((x, y) => sharedEnd(y, p) - sharedEnd(x, p))[0];
+    });
+  }
+  if (changed) save(dataDir, entries);
+  return entries;
 }
 
-// Get all individually ignored file paths as a Set (for fast lookup)
-function getIgnoredFiles(entries) {
-  const set = new Set();
-  entries.forEach(entry => {
-    if (entry.paths.length === 1) set.add(entry.paths[0]);
-  });
-  return set;
-}
-
-module.exports = { load, save, addGroup, addMultipleGroups, remove, clear, isIgnored, isFileIgnored, getIgnoredFiles };
+module.exports = { load, add, remove, clear, current };

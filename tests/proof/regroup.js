@@ -21,7 +21,7 @@ const RULES = {
 const kept = saved.pairs.filter(p => Grouping.scoreOf(p) >= Grouping.FLOOR - Grouping.SLACK).length;
 console.log(`pictures ${files.length}, pairs ${saved.pairs.length} (${Math.round(JSON.stringify(saved.pairs).length / 1e6)} MB), useful for the standard settings ${kept}`);
 for (const [name, given] of Object.entries(RULES)) for (const level of [0.95, 0.9, 0.75, 0.6]) {
-  const rule = Grouping.tidy(given), start = Date.now(), { groups, notes } = Grouping.gather(saved, level, rule), ms = Date.now() - start;
+  const rule = Grouping.tidy(given), start = Date.now(), { groups, notes } = Grouping.gather({ ...saved, checks: rule }, level), ms = Date.now() - start;
   const r = score(groups, files);
   console.log(`${name} at ${level}: saved ${share(r, SAVED)} edited ${share(r, EDITED)} groups ${r.groups} mixed ${r.mixed} most unlike ${r.biggest} notes ${notes.length} ${ms}ms`);
 }

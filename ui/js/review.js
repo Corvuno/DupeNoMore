@@ -27,6 +27,10 @@ const Page_review = (() => {
   let deselectFilters = [];
   let ignoredFiles = new Set();  // every file on the ignore list
   let hiddenFiles  = new Set();  // those ignored one by one: their card is not shown either
+  let picked       = new Set();  // files ticked to say what they are to others
+  // Groups of variants you marked, with one file of each: show, hide or only those. Hidden ones are not on the page for Run either.
+  let knownVariants = localStorage.getItem('review.knownVariants') || 'show';
+  let hiddenKnown   = 0;
   let _changeCount = 0;
   const AUTO_SAVE_INTERVAL = 50;
   let _page = 0;
@@ -199,7 +203,7 @@ const Page_review = (() => {
         <button class="btn btn-ghost btn-xs" data-sel="select_groups" title="Tick all visible groups so actions apply to them">☑ Select visible</button>
         <button class="btn btn-ghost btn-xs" data-sel="deselect_groups" title="Untick all visible groups — actions will skip them entirely">☐ Deselect visible</button>
         <div class="sep" style="height:16px;margin:0 2px"></div>
-        <button class="btn btn-ghost btn-xs" data-sel="ignore_visible" title="Add all visible groups to the ignore list — they won't appear in future reviews">🚫 Ignore visible</button>
+        <button class="btn btn-ghost btn-xs" data-sel="ignore_visible" title="Set all visible groups aside to look at later. Find them under Remembered.">🕓 Set visible aside</button>
         <div class="sep" style="height:16px;margin:0 2px"></div>
         <span class="text-muted text-sm" style="white-space:nowrap">Match%:</span>
         <button class="btn btn-ghost btn-xs" id="filter-pct-below" title="Permanently remove groups below a match %">－ Below %</button>
@@ -220,6 +224,16 @@ const Page_review = (() => {
         <button class="btn btn-ghost btn-xs" id="filter-singletons-btn">－ Singletons</button>
         <button class="btn btn-ghost btn-xs" id="filter-empty-btn">－ Empty groups</button>
         <button class="btn btn-ghost btn-xs" id="filter-missing-btn" title="Check every file in this result still exists on disk; drop missing files and groups that are no longer duplicates">🔍 Re-check files on disk</button>
+        <div style="flex:1"></div>
+        <!-- What the user marked: known variants in or out of this result, and the way back -->
+        <span class="find-label" id="known-label">Known variants</span>
+        <span class="seg" id="known-seg" role="group" aria-labelledby="known-label">
+          ${[['show', 'Show', 'Groups of variants you marked are in the results'],
+             ['hide', 'Hide', 'Groups with one file of each variant you marked stay out of the results, and Run leaves them alone'],
+             ['only', 'Only', 'Only groups with variants you marked']].map(([v, l, t]) => `<button class="seg-btn" data-known="${v}" title="${t}">${l}</button>`).join('')}
+        </span>
+        <span class="text-muted text-sm" id="known-note"></span>
+        <button class="btn btn-ghost btn-xs" id="remembered-btn" title="Groups you set aside, and everything you marked. Put back or change it here.">🗂 Remembered</button>
       </div>
 
       <div id="actions-panel" class="hidden" style="padding:16px 24px;border-bottom:1px solid var(--border);background:var(--bg-2);max-height:55vh;overflow-y:auto;overscroll-behavior:contain">
@@ -232,6 +246,7 @@ const Page_review = (() => {
       </div>
       </div>
       <div id="review-groups" style="padding:16px 24px"></div>
+      <div id="pick-bar" class="pick-bar hidden" role="toolbar" aria-label="What the picked pictures are"></div>
       <div class="kbd-hint" id="kbd-hint">
         <kbd>j</kbd>/<kbd>↓</kbd> next group &nbsp;
         <kbd>k</kbd>/<kbd>↑</kbd> prev group<br>
@@ -381,6 +396,7 @@ const Page_review = (() => {
     });
     wireFind();
     wireAlike();
+    wireMarks();
     el('save-overrides-btn')?.addEventListener('click', saveOverrides);
     el('actions-toggle-btn')?.addEventListener('click', () => { actionsOpen=!actionsOpen; el('actions-panel').classList.toggle('hidden',!actionsOpen); });
     el('review-result-select')?.addEventListener('change', e => { if (e.target.value) loadFile(e.target.value); });
@@ -703,10 +719,11 @@ const Page_review = (() => {
       if (filename !== currentFile) return;        // another result was opened meanwhile
       result = data;
       level  = Grouping.clamp(data.level);
-      checks = Grouping.tidy(data.checks);
+      checks = result.checks = Grouping.tidy(data.checks);
       overrides = data.overrides || {};
       locked = {};
       skippedFiles = new Set(data.deselectedGroups || []);
+      picked = new Set();
       ignoredFiles = new Set(); hiddenFiles = new Set();
       (await API.get('/ignore')).forEach(e => leaveAlone(e.paths));
       showAlike();
@@ -720,9 +737,13 @@ const Page_review = (() => {
   // Make the groups for the current level. Marks belong to files, not to groups, so
   // they stay as they are whichever way the files are grouped.
   function regroup() {
-    groups = Grouping.groupsAt(result, level, checks).filter(g => !allFiles(g).every(f => ignoredFiles.has(f.path)));
+    const all = Grouping.groupsAt(result, level).filter(g => !allFiles(g).every(f => ignoredFiles.has(f.path)));
+    groups = all.filter(g => knownVariants === 'only' ? g.variants : knownVariants === 'show' || !g.settled);
+    hiddenKnown = all.filter(g => g.settled).length;
+    showKnown();
     deselectedGroups = new Set(groups.filter(g => allFiles(g).some(f => skippedFiles.has(f.path))).map(g => g.source));
     applyDefaults();
+    keepNewVariants();
     countShown();
     renderTypeChips();
     sortGroups(el('sort-groups')?.value || 'default');
@@ -768,7 +789,7 @@ const Page_review = (() => {
     container.querySelectorAll('.alike-stop').forEach(b => b.addEventListener('click', () => go(Number(b.dataset.level))));
 
     // The checks. set() takes what changes and keeps the rest.
-    const set = to => { checks = Grouping.tidy({ ...checks, ...to }); changed(); };
+    const set = to => { checks = result.checks = Grouping.tidy({ ...checks, ...to }); changed(); };
     const swap = (list, i, v) => list.map((x, k) => k === i ? v : x);
     container.querySelectorAll('.check').forEach(box => {
       const i = Number(box.dataset.check), { least } = Grouping.CHECKS[i];
@@ -785,19 +806,20 @@ const Page_review = (() => {
       box.querySelector('.check-only').addEventListener('click', () => set({ on: Grouping.CHECKS.map((c, k) => k === i), agree: 1 }));
     });
     container.querySelectorAll('[data-agree]').forEach(b => b.addEventListener('click', () => set({ agree: Number(b.dataset.agree) })));
-    el('checks-reset').addEventListener('click', () => { checks = Grouping.tidy(); changed(); });
+    el('checks-reset').addEventListener('click', () => set(Grouping.STANDARD));
     el('checks-toggle').addEventListener('click', () => { localStorage.setItem('dnm-checks', checksOpen() ? 'closed' : 'open'); showAlike(); });
   }
   // On a low screen the toolbar would push the pictures out of sight, so there they start closed
   const checksOpen = () => (localStorage.getItem('dnm-checks') || (window.innerHeight >= 1050 ? 'open' : 'closed')) === 'open';
 
-  // The slider came to rest: show the new groups and remember the place for this result
+  const rememberView = file => file === currentFile && API.saveView(file, { level, checks, groupCount: groups.length });
+
+  // A slider came to rest: show the new groups and remember the place for this result
   function settle() {
     _page = 0;
     regroup();
     const file = currentFile;
-    const view = { level, checks, groupCount: groups.length };
-    API.saveOverrides(file, overrides, [...skippedFiles]).then(() => API.saveView(file, view)).then(populateDropdown).catch(e => toast(e.message, 'error'));
+    API.saveOverrides(file, overrides, [...skippedFiles]).then(() => rememberView(file)).then(populateDropdown).catch(e => toast(e.message, 'error'));
   }
 
   // Name, place and counts of the current level; cheap enough to run while dragging
@@ -822,7 +844,7 @@ const Page_review = (() => {
     el('alike-hint').textContent = stop.hint;
     container.querySelectorAll('.alike-stop').forEach(b => b.classList.toggle('active', Number(b.dataset.level) === stop.level));
     showChecks();
-    showCount(Grouping.countAt(result, level, checks));
+    showCount(Grouping.countAt(result, level));
   }
 
   // The numbers move along with the big slider, so it shows what that slider adjusts
@@ -860,8 +882,8 @@ const Page_review = (() => {
   function allFiles(g) {
     const si = g.source_info || {};
     return [
-      { path:g.source, isSource:true, clip:si.clip, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
-      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, differs:m.differs, found:m.found, distances:m.distances }))
+      { path:g.source, isSource:true, clip:si.clip, picture:si.picture, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
+      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, picture:m.picture, like:m.like, differs:m.differs, found:m.found, distances:m.distances }))
     ];
   }
 
@@ -971,6 +993,7 @@ const Page_review = (() => {
     if (!visible.length) {
       wrap.innerHTML = '<div class="empty-state"><div style="font-size:32px">✓</div><p>No groups match current filters.</p></div>';
       updateStats(visible);
+      drawPickBar();
       return;
     }
 
@@ -1008,6 +1031,7 @@ const Page_review = (() => {
 
     updateStats(visible);
     applyCardVisibility();
+    drawPickBar();
   }
 
   /** Bring the group kept around this file on screen, on whatever page it is. */
@@ -1071,9 +1095,11 @@ const Page_review = (() => {
         '<input type="checkbox" class="group-select-cb"' + (isDesel ? '' : ' checked') + '>' +
         '<span class="group-desel-label">' + (isDesel ? 'Skipped' : '') + '</span>' +
       '</label>' +
-      '<span class="confidence-badge ' + (group.confidenceLabel||'certain') + '">' + (group.confidenceLabel||'certain') + '</span>' +
+      ((group.matches||[]).length && group.matches.every(m => m.byHand) ? '' : '<span class="confidence-badge ' + (group.confidenceLabel||'certain') + '">' + (group.confidenceLabel||'certain') + '</span>') +
       '<span class="text-muted text-sm">' + files.length + ' files</span>' +
       (hasMd5 ? '<span class="badge-md5">MD5✓</span>' : '') +
+      (group.variants ? '<span class="known-badge" title="You marked these as variants">' + group.variants + ' variants</span>' : '') +
+      (group.duplicates ? '<span class="known-badge" title="You marked files in this group as duplicates">Marked duplicate</span>' : '') +
       (pctStr ? '<span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;' + pctBadgeStyle + '">' + pctStr + '</span>' : '') +
       (bigGroup ? '<span style="background:var(--orange-bg);color:var(--orange);font-size:11px;font-weight:600;padding:2px 8px;border-radius:4px">⚠ Large group</span>' : '') +
       (files.length > 1 && new Set(files.map(f => f.path.replace(/[\\/][^\\/]+$/, ''))).size === 1
@@ -1082,7 +1108,10 @@ const Page_review = (() => {
       '</div>' +
       '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
       (keptName ? '<span style="color:var(--green);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px" title="' + escH(keptFile?.path||'') + '">✓ ' + escH(keptName) + '</span>' : '') +
-      '<button class="btn btn-ghost btn-xs ignore-group-btn" title="Ignore this group in future scans">🚫</button>' +
+      (canMark(group) ? '<select class="select select-sm mark-group" aria-label="What the files of this group are to each other" title="What the files of this group are to each other. It is remembered in every scan.">' +
+        '<option value="">Mark group…</option>' + (isClipGroup(group) ? '' : '<option value="duplicate">All duplicates</option><option value="variant">All variants</option>') +
+        '<option value="unrelated">Not related</option>' + (group.variants || group.duplicates ? '<option value="none">Remove marks</option>' : '') + '</select>' : '') +
+      '<button class="btn btn-ghost btn-xs ignore-group-btn" title="Set this group aside to look at later. Find it under Remembered.">🕓 Later</button>' +
       '<button class="btn btn-ghost btn-xs collapse-group-btn" title="Collapse/expand">▾</button>' +
       '</div>' +
     '</div>';
@@ -1124,7 +1153,7 @@ const Page_review = (() => {
       // Stop Shift-click from selecting text on the page
       card.addEventListener('mousedown', e => { if (e.shiftKey) e.preventDefault(); });
       card.addEventListener('click', e => {
-        if (e.target.closest('button')) return;
+        if (e.target.closest('button, .card-pick')) return;
         if (locked[path]) return;
         const next = overrides[path]==='keep' ? 'remove' : 'keep';
         if (e.shiftKey && cardAnchor) {
@@ -1146,8 +1175,13 @@ const Page_review = (() => {
         updateCard(card, path, card.dataset.conf);
         applyFilters();
       });
-      // Click thumbnail to zoom
+      card.querySelector('.card-pick input')?.addEventListener('change', e => {
+        if (e.target.checked) picked.add(path); else picked.delete(path);
+        card.classList.toggle('picked', e.target.checked);
+        drawPickBar();
+      });
     });
+    div.querySelector('.mark-group')?.addEventListener('change', e => markFiles(e.target.value, files));
 
     // Group select checkbox: unticked groups are skipped entirely by actions
     // Shift-click ticks or unticks every shown group from the last ticked one to this one.
@@ -1170,8 +1204,8 @@ const Page_review = (() => {
 
     // Ignore group button
     div.querySelector('.ignore-group-btn')?.addEventListener('click', async () => {
-      await ignore(allFiles(group).map(f => f.path));
-      toast('Group ignored — will not appear in future reviews', 'success', 2000);
+      await setAside([files]);
+      toast('Set aside. Find it under Remembered.', 'success', 3000);
     });
 
     // Collapse toggle
@@ -1218,8 +1252,9 @@ const Page_review = (() => {
       card.querySelector('.btn-use-name')?.addEventListener('click', async e => {
         e.stopPropagation();
         // Find the kept file in this group
+        const samePicture = new Set(files.filter(f => f.picture === files[i].picture).map(f => f.path));
         const keptCard = [...card.closest('.review-group').querySelectorAll('.rev-card')].find(c =>
-          (overrides[c.dataset.path] || 'keep') === 'keep'
+          samePicture.has(c.dataset.path) && (overrides[c.dataset.path] || 'keep') === 'keep'
         );
         if (!keptCard) { toast('No kept file in this group', 'info'); return; }
         const keptPath = keptCard.dataset.path;
@@ -1242,7 +1277,7 @@ const Page_review = (() => {
       });
       card.querySelector('.btn-ignore-image')?.addEventListener('click', async e => {
         e.stopPropagation();
-        await ignore([path]);
+        await setAside([[files.find(f => f.path === path)]]);
         toast('Image ignored. It is locked, so clean-up leaves it alone', 'success', 1500);
       });
       card.querySelector('.btn-view')?.addEventListener('click', e => {
@@ -1299,11 +1334,118 @@ const Page_review = (() => {
     paths.forEach(p => { ignoredFiles.add(p); locked[p] = true; overrides[p] = 'keep'; });
   }
 
-  async function ignore(paths) {
-    await API.post('/ignore', { paths });
-    leaveAlone(paths);
+  // Groups as lists of files. One file is a picture ignored by itself.
+  async function setAside(sets) {
+    try { await API.post('/ignore', { groups: sets.map(files => ({ paths: files.map(f => f.path), codes: files.map(f => f.md5 || null) })) }); }
+    catch (e) { toast(e.message, 'error'); return false; }
+    sets.forEach(files => leaveAlone(files.map(f => f.path)));
+    regroupHere();
+    persistDeselected();
+    return true;
+  }
+
+  // Regroup without losing the page the user is on
+  function regroupHere() {
+    const page = _page;
     regroup();
-    await API.saveOverrides(currentFile, overrides, [...skippedFiles]);
+    if (page) { _page = page; renderPage(); }
+  }
+
+  // ── What pictures are to each other ───────────────────────────────────────
+  // Only files whose contents were read can be recognised again in a later scan
+  const canMark = group => Grouping.canRegroup(result) && !(result.fixed || []).includes(group) && allFiles(group).every(f => f.md5);
+
+  function wireMarks() {
+    container.querySelectorAll('[data-known]').forEach(b => b.addEventListener('click', () => {
+      knownVariants = b.dataset.known;
+      localStorage.setItem('review.knownVariants', knownVariants);
+      if (result) { _page = 0; regroup(); } else showKnown();
+    }));
+    showKnown();
+    el('remembered-btn')?.addEventListener('click', () => Remembered.open(takeBack));
+    el('pick-bar')?.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (!b.dataset.kind) { picked = new Set(); renderPage(); return; }
+      const { files, rest } = pickedFiles();
+      markFiles(b.dataset.kind, files, b.dataset.rest ? rest : undefined);
+    });
+  }
+
+  function showKnown() {
+    container.querySelectorAll('[data-known]').forEach(b => {
+      b.classList.toggle('active', b.dataset.known === knownVariants);
+      b.setAttribute('aria-pressed', b.dataset.known === knownVariants);
+    });
+    const note = el('known-note');
+    if (note) note.textContent = knownVariants === 'hide' && hiddenKnown ? hiddenKnown + (hiddenKnown === 1 ? ' group' : ' groups') + ' hidden' : '';
+  }
+
+  // The picked files on the page, and the others of their group when they are all from one
+  function pickedFiles() {
+    const from = groups.filter(g => allFiles(g).some(f => picked.has(f.path)));
+    const all = from.flatMap(allFiles);
+    return { files: all.filter(f => picked.has(f.path)), rest: from.length === 1 ? all.filter(f => !picked.has(f.path)) : [], groups: from };
+  }
+
+  function drawPickBar() {
+    const bar = el('pick-bar');
+    if (!bar) return;
+    const { files, rest, groups: from } = pickedFiles(), clips = from.some(isClipGroup);
+    // Picks that left the page with a regroup are no picks any more
+    picked = new Set(files.map(f => f.path));
+    bar.classList.toggle('hidden', !files.length);
+    const button = (kind, label, withRest) => '<button class="btn btn-ghost btn-sm" data-kind="' + kind + '"' + (withRest ? ' data-rest="1"' : '') + '>' + label + '</button>';
+    const other = new Set(files.map(f => f.md5)).size > 1;
+    bar.innerHTML = '<strong>' + files.length + ' picked</strong>' +
+      (other ? '<span class="pick-set"><span>With each other</span>' + (clips ? '' : button('duplicate', 'Duplicates') + button('variant', 'Variants')) + button('unrelated', 'Not related') + '</span>' : '') +
+      (rest.length ? '<span class="pick-set"><span>With the rest of the group</span>' + (clips ? '' : button('duplicate', 'Duplicates', true) + button('variant', 'Variants', true)) + button('unrelated', 'Not related', true) + '</span>' : '') +
+      '<button class="btn btn-ghost btn-sm">Clear</button>';
+  }
+
+  // Choices made before pictures were marked as variants may leave a variant with nothing to
+  // keep. So the first time a result is seen with new marks, one file of each is kept.
+  function keepNewVariants() {
+    const newest = result.known?.marks.map(m => m.id).join(' ') || '', key = 'review.marksSeen';
+    let seen = {};
+    try { seen = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+    if ((seen[currentFile] || '') === newest) return;
+    if (newest) seen[currentFile] = newest; else delete seen[currentFile];
+    localStorage.setItem(key, JSON.stringify(seen));
+    for (const g of Grouping.groupsAt(result, level)) if (g.variants) for (const files of AutoSelect.pictures(allFiles(g)))
+      if (files.every(f => overrides[f.path] === 'remove')) Object.assign(overrides, AutoSelect.keepBest(files), files.length === 1 ? { [files[0].path]: 'keep' } : {});
+  }
+
+  const SAID = { duplicate: 'Marked as duplicates', variant: 'Marked as variants', unrelated: 'Marked as not related', none: 'Marks removed' };
+  async function markFiles(kind, files, rest) {
+    if (!kind) return;
+    const send = list => list.map(f => ({ code: f.md5, path: f.path })), file = currentFile;
+    try {
+      const { known } = await API.post('/relations', { kind, a: send(files), b: rest && send(rest), result: file });
+      if (file !== currentFile) return;
+      result.known = known;
+      picked = new Set();
+      regroupHere();
+      toast(SAID[kind] + '. ' + (kind === 'none' ? 'The groups follow the finding again.' : 'Remembered in every scan.'), 'success', 3000);
+      await API.saveOverrides(file, overrides, [...skippedFiles]);
+      await rememberView(file);
+    } catch (e) { toast(e.message, 'error'); renderPage(); }
+  }
+
+  // Something was put back or a mark was removed under Remembered
+  async function takeBack() {
+    if (!currentFile || !result) return;
+    const file = currentFile, was = ignoredFiles;
+    try {
+      const [entries, { known }] = await Promise.all([API.get('/ignore'), API.get('/relations/in/' + encodeURIComponent(file))]);
+      if (file !== currentFile) return;
+      if (Grouping.canRegroup(result)) result.known = known;
+      ignoredFiles = new Set(); hiddenFiles = new Set();
+      entries.forEach(e => leaveAlone(e.paths));
+      was.forEach(p => { if (!ignoredFiles.has(p)) delete locked[p]; });
+      regroupHere();
+      persistDeselected();
+    } catch (e) { toast(e.message, 'error'); }
   }
 
   // Name quality scoring — higher = better, more descriptive name
@@ -1349,7 +1491,7 @@ const Page_review = (() => {
     if (file.md5_match) return 'The same file, byte for byte';
     if (file.clip) return 'This video is ' + spanOf(file.clip) + ' of ' + baseName(file.clip.of);
     const pct = matchPct(file);
-    return pct === null ? '' : pct + '% like the first file of the group' + (file.differs ? ' (' + file.differs + ')' : '');
+    return pct === null ? '' : pct + '% like ' + (file.like ? baseName(file.like) : 'the first file of the group') + (file.differs ? ' (' + file.differs + ')' : '');
   }
 
   // What each check found between this file and the first of its group; faint where it fell short
@@ -1485,10 +1627,12 @@ const Page_review = (() => {
     // Build HTML using array join to avoid quote escaping issues
     const isIgnoredFile = hiddenFiles.has(path);
     const parts = [
-      '<div class="rev-card ' + cls + (isIgnoredFile ? ' card-ignored' : '') + '" data-path="' + escH(path) + '" data-conf="' + conf + '"' + (isIgnoredFile ? ' style="display:none"' : '') + '>',
+      '<div class="rev-card ' + cls + (picked.has(path) ? ' picked' : '') + (isIgnoredFile ? ' card-ignored' : '') + '" data-path="' + escH(path) + '" data-conf="' + conf + '"' + (isIgnoredFile ? ' style="display:none"' : '') + '>',
 
         // Full-width status bar (old layout)
-        '<div class="rev-card-status ' + cls + '" style="display:flex;align-items:center;gap:5px;flex-wrap:nowrap"><span class="action-text">' + actionLabel + '</span>' + (md5badge||filetypeBadge) + hifiBadge + pctBadge + '</div>',
+        '<div class="rev-card-status ' + cls + '" style="display:flex;align-items:center;gap:5px;flex-wrap:nowrap"><span class="action-text">' + actionLabel + '</span>' + (md5badge||filetypeBadge) + hifiBadge + pctBadge +
+          (file.picture ? ' <span class="known-badge">Variant ' + file.picture + '</span>' : '') +
+          (canMark(group) ? '<label class="card-pick" title="Pick, to say what this picture is to others"><input type="checkbox" aria-label="Pick ' + escH(name) + '"' + (picked.has(path) ? ' checked' : '') + '></label>' : '') + '</div>',
 
         // Thumbnail
         isFileScan
@@ -1531,7 +1675,7 @@ const Page_review = (() => {
           '<button class="btn btn-ghost btn-xs btn-view" title="Open image in default viewer">👁</button>',
           '<button class="btn btn-ghost btn-xs btn-open" title="Show in folder">📂</button>',
           '<button class="btn btn-ghost btn-xs btn-filter-folder" title="Filter folder from results">－</button>',
-          '<button class="btn btn-ghost btn-xs btn-ignore-image" title="Ignore this image in future scans">🚫</button>',
+          '<button class="btn btn-ghost btn-xs btn-ignore-image" title="Ignore this picture in every scan. Undo it under Remembered.">🚫</button>',
           '<button class="btn btn-ghost btn-xs btn-use-name" title="Rename the kept file to this filename">✏</button>',
         '</div>',
       '</div>'
@@ -1579,7 +1723,7 @@ const Page_review = (() => {
     const isLock  = locked[path];
     const cls     = isLock ? 'locked' : sel;
     const confStr = conf || cardEl.dataset.conf || 'certain';
-    cardEl.className = 'rev-card ' + cls;
+    cardEl.className = 'rev-card ' + cls + (picked.has(path) ? ' picked' : '');
 
     const badge = cardEl.querySelector('.rev-card-status');
     if (badge) {
@@ -1616,34 +1760,36 @@ const Page_review = (() => {
       const proposals = [];
       for (const g of visible) {
         if (isClipGroup(g)) continue;
-        const files = allFiles(g);
-        // Find the kept file
-        const keptFile = files.find(f => (overrides[f.path] || 'keep') === 'keep');
-        if (!keptFile) continue;
-        const keptName = baseName(keptFile.path);
-        const keptScore = nameScore(keptName);
+        // A variant keeps its own name, so files are only compared within one picture
+        for (const files of AutoSelect.pictures(allFiles(g))) {
+          // Find the kept file
+          const keptFile = files.find(f => (overrides[f.path] || 'keep') === 'keep');
+          if (!keptFile) continue;
+          const keptName = baseName(keptFile.path);
+          const keptScore = nameScore(keptName);
 
-        // Find the best-named non-kept file
-        let bestAlt = null, bestAltScore = keptScore;
-        for (const f of files) {
-          if (f.path === keptFile.path) continue;
-          const name = baseName(f.path);
-          const score = nameScore(name);
-          if (score > bestAltScore) {
-            bestAlt = f;
-            bestAltScore = score;
+          // Find the best-named non-kept file
+          let bestAlt = null, bestAltScore = keptScore;
+          for (const f of files) {
+            if (f.path === keptFile.path) continue;
+            const name = baseName(f.path);
+            const score = nameScore(name);
+            if (score > bestAltScore) {
+              bestAlt = f;
+              bestAltScore = score;
+            }
           }
-        }
-        if (bestAlt && bestAltScore > keptScore) {
-          proposals.push({
-            keptPath: keptFile.path,
-            keptName,
-            keptScore,
-            newName: baseName(bestAlt.path),
-            newScore: bestAltScore,
-            sourcePath: bestAlt.path,
-            checked: true
-          });
+          if (bestAlt && bestAltScore > keptScore) {
+            proposals.push({
+              keptPath: keptFile.path,
+              keptName,
+              keptScore,
+              newName: baseName(bestAlt.path),
+              newScore: bestAltScore,
+              sourcePath: bestAlt.path,
+              checked: true
+            });
+          }
         }
       }
 
@@ -1728,18 +1874,9 @@ const Page_review = (() => {
       return;
     }
     if (action === 'ignore_visible') {
-      // Collect only VISIBLE cards (not hidden by match% filter)
-      const visiblePaths = [];
-      document.querySelectorAll('.rev-card').forEach(card => {
-        if (card.style.display !== 'none' && card.offsetParent !== null) {
-          visiblePaths.push(card.dataset.path);
-        }
-      });
-      if (!visiblePaths.length) { toast('No visible cards', 'info'); return; }
-      try {
-        await ignore(visiblePaths);
-        toast(visiblePaths.length + ' images added to ignore list', 'success', 3000);
-      } catch(e) { toast(e.message, 'error'); }
+      const sets = getVisible().map(allFiles);
+      if (!sets.length) { toast('No visible groups', 'info'); return; }
+      if (await setAside(sets)) toast(sets.length + (sets.length === 1 ? ' group' : ' groups') + ' set aside. Find them under Remembered.', 'success', 3000);
       return;
     }
     if (action === 'select_groups' || action === 'deselect_groups') {
@@ -1759,18 +1896,21 @@ const Page_review = (() => {
       return;
     }
     getVisible().forEach(g => {
-      const files = allFiles(g);
-      if (action==='keep_all')   { files.forEach(f=>{if(!locked[f.path])overrides[f.path]='keep';}); return; }
-      if (action==='remove_all') { files.forEach(f=>{if(!locked[f.path])overrides[f.path]='remove';}); return; }
-      if (action==='invert')     { files.forEach(f=>{if(!locked[f.path])overrides[f.path]=overrides[f.path]==='keep'?'remove':'keep';}); return; }
-      let winner = null;
-      if (action==='keep_largest')       winner=files.reduce((a,b)=>(b.size||0)>(a.size||0)?b:a);
-      else if(action==='keep_highest_res') winner=files.reduce((a,b)=>((b.width||0)*(b.height||0))>((a.width||0)*(a.height||0))?b:a);
-      else if(action==='keep_newest')    winner=files.reduce((a,b)=>(b.mtime||'')>(a.mtime||'')?b:a);
-      else if(action==='keep_oldest')    winner=files.reduce((a,b)=>(b.mtime||'')>(a.mtime||'')?a:b);
-      else if(action==='keep_reference') winner=files.find(f=>f.isSource)||files[0];
-      else if(action==='keep_shortest_name') winner=files.reduce((a,b)=>baseName(b.path).length<baseName(a.path).length?b:a);
-      if (winner && !isClipGroup(g)) files.forEach(f=>{if(!locked[f.path])overrides[f.path]=f.path===winner.path?'keep':'remove';});
+      const all = allFiles(g);
+      if (action==='keep_all')   { all.forEach(f=>{if(!locked[f.path])overrides[f.path]='keep';}); return; }
+      if (action==='remove_all') { all.forEach(f=>{if(!locked[f.path])overrides[f.path]='remove';}); return; }
+      if (action==='invert')     { all.forEach(f=>{if(!locked[f.path])overrides[f.path]=overrides[f.path]==='keep'?'remove':'keep';}); return; }
+      if (isClipGroup(g)) return;
+      for (const files of AutoSelect.pictures(all)) {       // one of every variant stays
+        let winner = null;
+        if (action==='keep_largest')       winner=files.reduce((a,b)=>(b.size||0)>(a.size||0)?b:a);
+        else if(action==='keep_highest_res') winner=files.reduce((a,b)=>((b.width||0)*(b.height||0))>((a.width||0)*(a.height||0))?b:a);
+        else if(action==='keep_newest')    winner=files.reduce((a,b)=>(b.mtime||'')>(a.mtime||'')?b:a);
+        else if(action==='keep_oldest')    winner=files.reduce((a,b)=>(b.mtime||'')>(a.mtime||'')?a:b);
+        else if(action==='keep_reference') winner=files.find(f=>f.isSource)||files[0];
+        else if(action==='keep_shortest_name') winner=files.reduce((a,b)=>baseName(b.path).length<baseName(a.path).length?b:a);
+        if (winner) files.forEach(f=>{if(!locked[f.path])overrides[f.path]=f.path===winner.path?'keep':'remove';});
+      }
     });
     container.querySelectorAll('.rev-card').forEach(c=>updateCard(c,c.dataset.path,c.dataset.conf));
     applyFilters();

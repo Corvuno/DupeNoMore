@@ -84,7 +84,7 @@ test('a skipped group stays skipped at every level', async () => {
 test('what clean-up took away does not come back in the result', async () => {
   const { saved, a, b, c } = scan();
   await run(saved, { level: 1, selections: { [a]: 'remove', [b]: 'keep' } });
-  const groups = results.loadResult(saved, 0.9).groups;
+  const groups = results.loadResult(saved, { level: 0.9 }).groups;
   expect(groups.map(g => [g.source, ...g.matches.map(m => m.path)].sort())).toEqual([[b, c]]);
   await run(saved, { level: 0.9, groups: [b], selections: { [b]: 'keep', [c]: 'remove' } });
   expect(there(c)).toBe(false);
@@ -114,8 +114,8 @@ test('missing files are dropped and groups filtered out stay out at every level'
   expect(results.loadResult(saved).groups[0].source).not.toBe(a);
   results.saveView(saved, { level: 0.6 });
   expect(results.filterGroups(saved, 'match_pct_below', 80)).toMatchObject({ removed: 1, remaining: 1 });
-  expect(results.loadResult(saved, 0.55).groups).toHaveLength(1);
-  expect(results.loadResult(saved, 0.55).groups[0].matches.map(m => m.path)).toEqual([c]);
+  expect(results.loadResult(saved, { level: 0.55 }).groups).toHaveLength(1);
+  expect(results.loadResult(saved, { level: 0.55 }).groups[0].matches.map(m => m.path)).toEqual([c]);
 });
 
 describe('scan memory', () => {
