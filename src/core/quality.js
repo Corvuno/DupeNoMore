@@ -7,7 +7,7 @@
  * worth() weighs that into one number. It only means something between versions of the same
  * picture: the higher one is closest to the original. Used by ui/js/autoselect.js.
  */
-const QUALITY_VERSION = 2;    // raise when the number changes, so what was remembered is measured again
+const QUALITY_VERSION = 3;    // raise when the number changes, so what was remembered is measured again
 const N = 128, BINS = 16, SPREAD = 5;
 
 const WINDOW = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / N));
@@ -80,7 +80,7 @@ function dropped(px, w, h) {
         all++; if (Math.abs(sum) < 1.2) none++;
       }
     }
-    return all < 2000 ? null : none / all;
+    return all < 300 ? null : none / all;
   };
   // A sample is enough, unless hardly any block in it says something
   let every = Math.max(1, Math.floor(Math.sqrt(across * down / 900))), on = share(0, 0, every);
@@ -148,22 +148,24 @@ const MODERN = new Set(['webp', 'heif', 'jxl', 'avif', 'jp2']);               //
  * which it is known how close each is to the original (tests/proof/versions.py).
  * bytes: size of the file, format: as sharp names it.
  */
-function worth({ box, bands, blocks, rough }, bytes, format) {
+function worth({ box, bands, blocks, rough, dropped }, bytes, format) {
   const [, , w, h] = box, log = Math.log2, lossless = EVERYTHING.has(format);
   const low = mean(bands, 1, 4), step = k => mean(bands, k, k + 2) - (k === 4 ? low : mean(bands, k - 2, k));
+  // Saving without loss is worth nothing any more once JPEG threw the detail away before
+  const intact = lossless ? 1 - Math.min(1, Math.max(0, (dropped - 0.9) / 0.08)) : 0;
   const parts = [
-    [4.83, log(Math.max(w, h))],                                               // size, without an even border
-    [-2.66, Math.min(2, log(blocks))],                                          // blocks left by JPEG
-    [0.59, lossless ? 4 : Math.min(4, log(bytes * 8 / (w * h)))],              // room the file takes per pixel
-    [-0.37, MODERN.has(format) ? 1 : 0], [-0.32, lossless ? 1 : 0],
+    [4.86, log(Math.max(w, h))],                                               // size, without an even border
+    [-2.4, Math.min(2, log(blocks))],                                           // blocks left by JPEG
+    [0.79, lossless ? 1 + 3 * intact : Math.min(4, log(bytes * 8 / (w * h)))], // room the file takes per pixel
+    [-0.24, MODERN.has(format) ? 1 : 0], [1.48, intact],
     // How the detail goes on from coarse to fine. An enlarged or blurred picture falls off early.
-    [0.65, step(4)], [0.88, step(6)], [0.36, step(8)], [-0.22, step(10)], [1.62, step(12)], [-1.36, step(14)],
-    [0.70, log(0.3 + rough[0])], [0.48, log(0.3 + rough[4]) - log(0.3 + rough[0])],
+    [0.66, step(4)], [0.8, step(6)], [0.5, step(8)], [-0.61, step(10)], [1.69, step(12)], [-0.62, step(14)],
+    [1.07, log(0.3 + rough[0])], [0.87, log(0.3 + rough[4]) - log(0.3 + rough[0])],
   ];
   return Math.round(100 * parts.reduce((sum, [weight, x]) => sum + weight * x, 0)) / 100;
 }
 
-/** image: a sharp image, bytes: the size of its file, into: gets all that was measured (for the proof). Resolves to { worth, grey }. */
+/** image: a sharp image, bytes: the size of its file, into: gets all that was measured (for the proof). Resolves to { worth, colour }. */
 async function measurePicture(image, bytes, format, into) {
   const { data, info } = await image.clone().removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
   const small = await image.clone().removeAlpha().resize(48, 48, { fit: 'fill' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
