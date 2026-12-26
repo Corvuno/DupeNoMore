@@ -1,0 +1,35 @@
+name: Clip proof
+
+# Cuts clips out of real public videos and counts which are found again, and what is
+# wrongly called a clip. Large, so it only runs when asked: by hand, or when the request
+# file changes. CLIPS_REQUEST holds how many old films, modern videos and clips.
+on:
+  workflow_dispatch:
+  push:
+    paths: [tests/proof/CLIPS_REQUEST]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund && (which ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg))
+      - name: Videos
+        run: |
+          read films modern clips < tests/proof/CLIPS_REQUEST
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android
+          python3 tests/proof/clips_fetch.py /tmp/set $films $modern
+          du -sh /tmp/set
+      - name: Measure
+        run: |
+          read films modern clips < tests/proof/CLIPS_REQUEST
+          node --max-old-space-size=12000 tests/proof/clips.js /tmp/set /tmp/out $clips
+          cat /tmp/out/table.md >> "$GITHUB_STEP_SUMMARY"
+      - name: The doubtful finds, as text
+        run: test ! -f /tmp/out/doubtful.jpg || base64 -w 1000 /tmp/out/doubtful.jpg | sed 's/^/IMG /'

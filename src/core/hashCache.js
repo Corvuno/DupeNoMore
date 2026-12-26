@@ -136,6 +136,7 @@ function close() {
 async function clear() {
   close();
   for (const p of [dbPath(), binPath()]) fs.rmSync(p, { force: true });
+  fs.rmSync(path.join(getDataDir(), 'timelines'), { recursive: true, force: true });   // of videos, see clips.js
   await ensureInit();
 }
 

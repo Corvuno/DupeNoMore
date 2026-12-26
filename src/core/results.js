@@ -25,17 +25,19 @@ function getResultFiles(scansDir) {
 // ── What a scan saves ────────────────────────────────────────────────────────
 // Not groups, but the files that look like another one and what the checks found for each
 // pair, so the groups can be made for any strictness later. See ui/js/grouping.js.
-function packResult(files, { same, pairs }, level = Grouping.DEFAULT) {
+function packResult(files, { same, pairs, clips = [], seconds = new Map() }, level = Grouping.DEFAULT) {
   // Pairs too unlike for the loosest level are not kept: there are many and they'd never show
   const useful = pairs.filter(([, , ...found]) => Grouping.scoreOf([0, 0, ...found]) >= Grouping.FLOOR - Grouping.SLACK);
-  const used = new Set([...same, ...useful].flatMap(([a, b]) => [a, b]));
+  const parts = clips.filter(([, , ...found]) => Grouping.clipScore([0, 0, ...found]) >= Grouping.FLOOR);
+  const used = new Set([...same, ...useful, ...parts].flatMap(([a, b]) => [a, b]));
   const kept = files.filter(f => used.has(f.path));       // in folder order: the first of a group is the one to keep
   const at = new Map(kept.map((f, i) => [f.path, i]));
   const result = {
     level,
-    files: kept.map(fileFacts),
+    files: kept.map(f => seconds.get(f.path) ? { ...fileFacts(f), seconds: Math.round(seconds.get(f.path) * 10) / 10 } : fileFacts(f)),
     same: same.map(([a, b]) => [at.get(a), at.get(b)]),
-    pairs: useful.map(([a, b, ...found]) => [at.get(a), at.get(b), ...found])
+    pairs: useful.map(([a, b, ...found]) => [at.get(a), at.get(b), ...found]),
+    clips: parts.map(([clip, long, ...found]) => [at.get(clip), at.get(long), ...found])
   };
   result.groupCount = Grouping.countAt(result, level).groups;
   return result;
@@ -127,8 +129,8 @@ function filterGroups(filePath, filterType, filterValue) {
       : [parseFloat(filterValue) || 0, parseFloat(filterValue) || 0];
     const unwanted = {
       folder:          g => [g.source, ...(g.matches || []).map(m => m.path)].some(p => p.startsWith(filterValue)),
-      singletons:      g => !g.matches?.length,
-      empty:           g => !g.matches?.length,
+      singletons:      g => !g.matches?.length && g.confidenceLabel !== 'clip',
+      empty:           g => !g.matches?.length && g.confidenceLabel !== 'clip',
       match_pct_below: g => best(g) < lo,
       match_pct_above: g => best(g) > lo,
       match_pct_range: g => best(g) >= lo && best(g) <= hi

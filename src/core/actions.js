@@ -245,7 +245,9 @@ async function executeActions(resultFile, actionSpec, dryRun = false) {
       continue;
     }
     const conf     = group.confidenceLabel || 'certain';
-    const strategy = actions[conf] || 'keep_in_place';
+    let strategy   = actions[conf] || 'keep_in_place';
+    // A clip is no copy of its longer video: only what the user marked by hand may go there
+    if (conf === 'clip' && !BY_MARKS.includes(strategy)) strategy = 'keep_in_place';
 
     const si       = group.source_info || {};
     const allFiles = [

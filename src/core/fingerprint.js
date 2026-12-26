@@ -199,13 +199,8 @@ function coloursOf(rgb, channels) {
   return Buffer.from(share.map(v => Math.round(Math.sqrt(v / total) * 255)));
 }
 
-async function packView(data, w, h) {
-  const buf = Buffer.alloc(VIEW_BYTES);
-  const g = await sharp(data, { raw: { width: w, height: h, channels: 1 } })
-    .resize(GREY, GREY, { fit: 'inside' }).greyscale().raw().toBuffer({ resolveWithObject: true });
-  buf[0] = g.info.width; buf[1] = g.info.height;
-  g.data.copy(buf, OFF_GREY);
-
+/** The detail points of a grey picture, at most `want`, spread over all sizes. */
+async function pointsOf(data, w, h, want) {
   const points = [];
   let total = 0;
   for (let l = 0; l < LEVELS; l++) total += Math.pow(STEP, -l);
@@ -213,9 +208,20 @@ async function packView(data, w, h) {
     const lw = Math.round(w / scale), lh = Math.round(h / scale);
     const px = l === 0 ? data : await sharp(data, { raw: { width: w, height: h, channels: 1 } })
       .resize(lw, lh, { fit: 'fill' }).greyscale().raw().toBuffer();
-    findPoints(px, lw, lh, scale, Math.round(MAX_POINTS * Math.pow(STEP, -l) / total), points);
+    findPoints(px, lw, lh, scale, Math.round(want * Math.pow(STEP, -l) / total), points);
   }
-  const n = Math.min(points.length, MAX_POINTS);
+  return points.slice(0, want);
+}
+
+async function packView(data, w, h) {
+  const buf = Buffer.alloc(VIEW_BYTES);
+  const g = await sharp(data, { raw: { width: w, height: h, channels: 1 } })
+    .resize(GREY, GREY, { fit: 'inside' }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  buf[0] = g.info.width; buf[1] = g.info.height;
+  g.data.copy(buf, OFF_GREY);
+
+  const points = await pointsOf(data, w, h, MAX_POINTS);
+  const n = points.length;
   buf.writeUInt16LE(n, 2); buf.writeUInt16LE(w, 4); buf.writeUInt16LE(h, 6);
   for (let i = 0; i < n; i++) {
     const p = points[i];
@@ -229,4 +235,4 @@ async function packView(data, w, h) {
   return buf;
 }
 
-module.exports = { viewOf, VIEW_BYTES, GREY, FRAME, MAX_POINTS, OFF_GREY, OFF_POINTS, OFF_DESC, OFF_MIRROR, OFF_COLOUR, COLOURS, FINGERPRINT_VERSION };
+module.exports = { viewOf, pointsOf, VIEW_BYTES, GREY, FRAME, MAX_POINTS, OFF_GREY, OFF_POINTS, OFF_DESC, OFF_MIRROR, OFF_COLOUR, COLOURS, FINGERPRINT_VERSION };
