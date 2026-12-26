@@ -656,6 +656,7 @@ const Page_review = (() => {
     if (strategy === 'keep_in_place') return '✗ Remove (no action)';
     if (strategy === 'recycle_removed') return '♻ Recycle';
     if (strategy === 'delete_permanent') return '🗑 Delete';
+    if (strategy === 'move_removed' && !actionCfg.removeTarget) return '📁 Move (choose a folder)';
     if (actionCfg.removeTarget) {
       const folder = actionCfg.removeTarget.split(/[\\/]/).pop() || actionCfg.removeTarget;
       return '📁 → ' + folder;
@@ -1749,6 +1750,11 @@ const Page_review = (() => {
       deselectFilters: [...deselectFilters],
       locked: Object.keys(locked).filter(p=>locked[p])
     };
+    if (Object.values(actions).includes('move_removed') && !spec.removeTarget) {
+      toast('Choose the folder at "Removed → move to" first.', 'error');
+      el('remove-target')?.focus();
+      return;
+    }
     if (!dryRun && Object.values(actions).includes('delete_permanent')) {
       if (!await confirm('⚠ Permanent delete','Files will be permanently deleted — no recovery possible.','Yes, delete permanently')) return;
     }

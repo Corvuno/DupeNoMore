@@ -330,3 +330,86 @@ describe('executeActions — deselected groups', () => {
     expect(r.stats.recycled).toBe(1);
   });
 });
+
+describe('executeActions — every choice in the menu does what it says', () => {
+  const load = () => require('../../src/core/actions');
+  const facts = { size: 4, mtime_fmt: '2024-05-01' };
+  // The first file is the reference; marks: its own keep, the rest remove
+  function group(files) {
+    const [{ path: source, ...info }, ...matches] = files.map(f => ({ ...facts, ...f }));
+    const selections = Object.fromEntries(files.map((f, i) => [f.path, i ? 'remove' : 'keep']));
+    return { file: makeResult([{ confidenceLabel: 'certain', source, source_info: info, matches }]), selections };
+  }
+  const there = p => fs.existsSync(p);
+
+  test('move_removed moves to the folder, can be undone, and the dry run shows the same place', async () => {
+    const { executeActions, getUndoLog, undo } = load();
+    const a = write('one/a.jpg'), b = write('two/a.jpg', 'b'), c = write('three/a.jpg', 'c');
+    const { file, selections } = group([{ path: a }, { path: b }, { path: c }]);
+    const before = getUndoLog().length;
+    for (const reproduceStructure of [false, true]) {
+      const spec = { actions: { certain: 'move_removed' }, selections, removeTarget: path.join(tmpDir, 'q' + reproduceStructure), reproduceStructure };
+      const saved = fs.readFileSync(file);
+      const dry = await executeActions(file, spec, true);
+      expect([a, b, c].every(there)).toBe(true);
+      const real = await executeActions(file, spec, false);
+      const dests = r => r.log.filter(l => l.action === 'move_remove').map(l => l.dest);
+      expect(dests(dry)).toEqual(dests(real));
+      expect(real.stats).toMatchObject({ moved: 2, kept: 1 });
+      expect(dests(real).map(p => fs.readFileSync(p, 'utf8'))).toEqual(['b', 'c']);
+      expect([a, b, c].map(there)).toEqual([true, false, false]);
+      while (getUndoLog().length > before) undo(getUndoLog().length - 1);
+      expect([b, c].map(p => fs.readFileSync(p, 'utf8'))).toEqual(['b', 'c']);
+      fs.writeFileSync(file, saved);
+    }
+  });
+
+  test('move_removed without a folder touches nothing and says so', async () => {
+    const a = write('a.jpg'), b = write('b.jpg');
+    const { file, selections } = group([{ path: a }, { path: b }]);
+    await expect(load().executeActions(file, { actions: { certain: 'move_removed' }, selections })).rejects.toThrow('Choose the folder');
+    expect([a, b].every(there)).toBe(true);
+  });
+
+  test('recycle_removed recycles, also when a folder is filled in', async () => {
+    const a = write('a.jpg'), b = write('b.jpg');
+    const { file, selections } = group([{ path: a }, { path: b }]);
+    const r = await load().executeActions(file, { actions: { certain: 'recycle_removed' }, selections, removeTarget: path.join(tmpDir, 'q') });
+    expect(r.stats).toMatchObject({ recycled: 1, moved: 0 });
+  });
+
+  test('files with one name don\'t overwrite each other, in a folder or in the trash', async () => {
+    const { moveFile, recycleFile } = load();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1);
+    try {
+      for (const put of [p => moveFile(p, path.join(tmpDir, 'q'), false), recycleFile]) {
+        const dests = [1, 2, 3, 4].map(n => put(write(n + '/dnm-same-name.jpg', String(n))));
+        expect(dests.map(p => fs.readFileSync(p, 'utf8'))).toEqual(['1', '2', '3', '4']);
+        dests.forEach(p => fs.unlinkSync(p));
+      }
+    } finally { now.mockRestore(); }
+  });
+
+  async function kept(strategy, files) {
+    await load().executeActions(group(files).file, { actions: { certain: strategy }, removeTarget: path.join(tmpDir, 'q') });
+    return files.map(f => f.path).filter(there).map(p => path.basename(p, '.jpg'));
+  }
+  const at = (name, hour) => { const p = write(name + '.jpg'), t = new Date(Date.UTC(2024, 4, 1, hour)); fs.utimesSync(p, t, t); return { path: p }; };
+
+  test('newest and oldest tell files of one day apart', async () => {
+    expect(await kept('keep_newest_file', [at('mid', 9), at('late', 20), at('early', 1)])).toEqual(['late']);
+    expect(await kept('keep_oldest_file', [at('mid', 9), at('late', 20), at('early', 1)])).toEqual(['early']);
+  });
+
+  test('a file without an EXIF date is not the oldest', async () => {
+    const f = (n, exif_date) => ({ path: write(n + '.jpg'), exif_date });
+    expect(await kept('keep_oldest_exif', [f('none', null), f('young', '2022-01-01'), f('old', '2010-01-01')])).toEqual(['old']);
+  });
+
+  test('when the file to keep is gone from disk, the best one left is kept', async () => {
+    const f = (n, size) => ({ path: write(n + '.jpg'), size });
+    const files = [f('small', 1), f('large', 9), f('middle', 5)];
+    fs.unlinkSync(files[1].path);
+    expect(await kept('keep_largest', files)).toEqual(['middle']);
+  });
+});

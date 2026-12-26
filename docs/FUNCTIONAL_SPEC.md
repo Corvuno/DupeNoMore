@@ -856,7 +856,8 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Solution:**
 - Actions panel (opened via "⚡ Actions" button) with:
-  - "Removed → move to" destination selector (default: application trash)
+  - "Removed → move to" destination selector (default: application trash). "Move removed to folder" needs it and asks for it when it is empty; "Recycle" always uses the application trash
+  - "Keep newest" and "Keep oldest" go by the time on disk, also within one day. A file without an EXIF date is never the oldest by EXIF date, and a file that is gone from disk is never the one to keep
   - "Kept → move to" destination selector (optional)
   - "Reproduce folder structure" toggle
   - Browse buttons for folder selection
