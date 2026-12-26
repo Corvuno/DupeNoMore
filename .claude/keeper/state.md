@@ -14,6 +14,13 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 ## What comes next, most important first
 
+- Remember what pictures are to each other, across scans. Agreed; waits until the finding is found right on the user's own batch.
+  - Marks: duplicate, variant or not related, on a whole group or on picked pictures, always changeable. The app never sets one itself.
+  - Not related: never in one group again at any strictness. Variant: always belong together, also when the finding misses it; the results can hide known variants (cleaning up) or show them (collecting), and Run never touches hidden ones. Choosing the best picks one per variant.
+  - A mark says what pictures are to each other, never which is better or what was thrown away: a picture can be the lesser in one batch and the keeper in the next.
+  - Marks go by what is in the file, so they survive moving and renaming. A surely identical picture saved differently takes over the mark; this still has to be tested.
+  - "Ignore group" is a different need and stays: it sets a group aside to look at later. What it lacks is the way back, so it gets a place where groups set aside can be opened again and taken off, those ignored earlier included, and it too has to survive moving and renaming.
+
 ## Open questions
 
 
