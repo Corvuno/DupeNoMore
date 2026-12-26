@@ -7,7 +7,7 @@
  * worth() weighs that into one number. It only means something between versions of the same
  * picture: the higher one is closest to the original. Used by ui/js/autoselect.js.
  */
-const QUALITY_VERSION = 1;    // raise when the number changes, so what was remembered is measured again
+const QUALITY_VERSION = 2;    // raise when the number changes, so what was remembered is measured again
 const N = 128, BINS = 16, SPREAD = 5;
 
 const WINDOW = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / N));
@@ -114,13 +114,13 @@ function worth({ box, bands, blocks, rough }, bytes, format) {
   const [, , w, h] = box, log = Math.log2, lossless = EVERYTHING.has(format);
   const low = mean(bands, 1, 4), step = k => mean(bands, k, k + 2) - (k === 4 ? low : mean(bands, k - 2, k));
   const parts = [
-    [7.25, log(Math.max(w, h))],                                               // size, without an even border
-    [-3.5, Math.min(2, log(blocks))],                                          // blocks left by JPEG
-    [0.63, lossless ? 4 : Math.min(4, log(bytes * 8 / (w * h)))],              // room the file takes per pixel
-    [-1.26, MODERN.has(format) ? 1 : 0], [-0.86, lossless ? 1 : 0],
+    [4.83, log(Math.max(w, h))],                                               // size, without an even border
+    [-2.66, Math.min(2, log(blocks))],                                          // blocks left by JPEG
+    [0.59, lossless ? 4 : Math.min(4, log(bytes * 8 / (w * h)))],              // room the file takes per pixel
+    [-0.37, MODERN.has(format) ? 1 : 0], [-0.32, lossless ? 1 : 0],
     // How the detail goes on from coarse to fine. An enlarged or blurred picture falls off early.
-    [1.17, step(4)], [0.27, step(6)], [0.24, step(8)], [0.64, step(10)], [0.87, step(12)], [-0.72, step(14)],
-    [1.88, log(0.3 + rough[0])], [1.6, log(0.3 + rough[4]) - log(0.3 + rough[0])],
+    [0.65, step(4)], [0.88, step(6)], [0.36, step(8)], [-0.22, step(10)], [1.62, step(12)], [-1.36, step(14)],
+    [0.70, log(0.3 + rough[0])], [0.48, log(0.3 + rough[4]) - log(0.3 + rough[0])],
   ];
   return Math.round(100 * parts.reduce((sum, [weight, x]) => sum + weight * x, 0)) / 100;
 }

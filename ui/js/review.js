@@ -1561,7 +1561,7 @@ const Page_review = (() => {
     if (!file.quality || !files.every(f => f.quality) || files.every(f => f.md5 === file.md5)) return '';
     const less = Math.max(...files.map(f => f.quality.worth)) - file.quality.worth;
     const best = AutoSelect.best(files).path === file.path;
-    const text = best ? 'best' : less <= AutoSelect.NO_LESS ? 'as good as the best' : less <= 3 ? 'a little less' : 'clearly less';
+    const text = best ? 'best' : less <= AutoSelect.NO_LESS ? 'as good as the best' : less <= 2 ? 'a little less' : 'clearly less';
     return '<tr><td class="rml">Quality</td><td' + (best ? ' style="color:#4ade80"' : '') + '>' + text + '</td></tr>';
   }
 

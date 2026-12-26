@@ -45,6 +45,9 @@ describe('the choice', () => {
 
   test('of files that hold the same, the one with the fewest pixels is the real one', () => {
     expect(chosen(f('large', 80.4, { width: 2000 }), f('real', 80))).toBe('real');
+    expect(chosen(f('largest', 80.5, { width: 4000 }), f('large', 80.4, { width: 2000 }), f('real', 80))).toBe('real');
+    expect(chosen(f('whole', 80.6, { width: 1100 }), f('cut', 80))).toBe('whole');
+    expect(chosen(f('bordered', 80.1, { width: 1100 }), f('plain', 80))).toBe('plain');
     expect(chosen(f('large', 81, { width: 2000 }), f('real', 80))).toBe('large');
   });
 
