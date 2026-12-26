@@ -747,6 +747,41 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
 .alike-stop:hover { color: var(--text); background: var(--bg-3); }
 .alike-stop.active { color: var(--accent-2); font-weight: 600; }
 .alike-off .alike-scale { visibility: hidden; }
+.alike-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.alike-toggle { border: 0; background: none; padding: 2px 0; font: inherit; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.alike-toggle:hover, .alike-toggle.own { color: var(--accent-2); }
+
+/* The checks behind that slider */
+.checks-row { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)) auto; gap: 8px 28px; padding: 10px 24px 12px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.checks-row[hidden] { display: none; }
+.checks-row.unused .check { opacity: 0.45; }
+.check-head { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; color: var(--text); }
+.check-head label { display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.check-head input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+.check-only, .check-reset { border: 0; background: none; padding: 2px 4px; font: inherit; font-size: 11px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.check-only:hover:enabled, .check-reset:hover { color: var(--accent-2); text-decoration: underline; }
+.check-only:disabled { visibility: hidden; }
+.check-number { margin-left: auto; display: flex; align-items: center; gap: 3px; font-size: 12px; color: var(--text-2); }
+.check-value { width: 46px; padding: 1px 2px; text-align: center; font-variant-numeric: tabular-nums; }
+.check-slider { width: 100%; height: 18px; margin: 2px 0; display: block; cursor: pointer; appearance: none; background: none; }
+.check-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--border) var(--at, 0%), var(--accent) var(--at, 0%)); }
+.check-slider::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; border: none; background: var(--accent); }
+.check-slider::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--border) var(--at, 0%), var(--accent) var(--at, 0%)); }
+.check-slider::-moz-range-thumb { width: 14px; height: 14px; border: none; border-radius: 50%; background: var(--accent); }
+.check-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.check-hint { font-size: 11px; color: var(--text-2); }
+.check.off label { color: var(--text-3); }
+.check.off .check-slider, .check.off .check-number, .check.off .check-hint { opacity: 0.35; }
+.check-agree { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.check-agree .seg-btn { padding: 4px 11px; font-size: 12px; color: var(--text-2); }
+.check-agree .seg-btn.active { color: var(--accent-2); font-weight: 600; }
+.check-agree .seg-btn:disabled { opacity: 0.35; cursor: default; }
+.check-reset { padding: 0; color: var(--accent-2); }
+.found { line-height: 1.6; }
+.found span { white-space: nowrap; margin-right: 6px; }
+.found b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.found .no { color: var(--text-3); }
+@media (max-width: 1150px) { .checks-row { grid-template-columns: repeat(2, minmax(150px, 1fr)); } }
 @media (max-width: 900px) {
   .alike-row { grid-template-columns: 1fr auto; }
   .alike-scale { grid-column: 1 / -1; grid-row: 2; }

@@ -9,7 +9,7 @@ const { withPicture } = require('./picture');
 const { frameAt, videoInfo } = require('./ffmpeg');
 const { Views, compare, compareVideos } = require('./similarity');
 const { prepareWhole, wholeLookalikes, colourLookalikes, buildTable, pointLookalikes } = require('./candidates');
-const { packPair, worthKeeping } = require('./pairs');
+const { packPair, worthSaving } = require('./pairs');
 const clips = require('./clips');
 
 sharp.concurrency(1);      // one thread per picture: the pool already keeps every core busy
@@ -75,8 +75,8 @@ const jobs = {
   compare({ pairs, size, alike }) {
     const out = [];
     for (const p of pairs) {
-      const a = Math.floor(p / size), b = p % size, c = facts(a, b, alike);
-      if (worthKeeping(c)) out.push(...packPair(a, b, c));
+      const a = Math.floor(p / size), b = p % size, row = packPair(a, b, facts(a, b, alike));
+      if (worthSaving(row)) out.push(...row);
     }
     return Int32Array.from(out);
   },

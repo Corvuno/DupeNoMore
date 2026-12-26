@@ -206,7 +206,7 @@ function pickWinner(allFiles, strategy) {
 
 async function executeActions(resultFile, actionSpec, dryRun = false) {
   if (!dryRun) mayChangeFiles();
-  const { groups } = loadResult(resultFile, actionSpec.level);      // the groups as the user saw them
+  const { groups } = loadResult(resultFile, actionSpec);      // the groups as the user saw them
   const log    = [];
   const stats  = { recycled: 0, moved: 0, deleted: 0, kept: 0, skipped: 0, errors: 0 };
 

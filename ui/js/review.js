@@ -2,8 +2,9 @@
 
 const Page_review = (() => {
   let currentFile = null;
-  let result      = null;    // the loaded scan; groups are cut from it at `level`
+  let result      = null;    // the loaded scan; groups are cut from it at `level`, as `checks` say
   let level       = Grouping.DEFAULT;
+  let checks      = Grouping.tidy();
   let groups      = [];
   let overrides   = {};
   let locked      = {};
@@ -126,7 +127,28 @@ const Page_review = (() => {
             ${Grouping.STOPS.map(st => `<button class="alike-stop" data-level="${st.level}" title="${st.hint}" style="left:${Grouping.placeOf(st.level) * 100}%">${st.name}</button>`).join('')}
           </div>
         </div>
-        <div class="alike-count" id="alike-count"></div>
+        <div class="alike-side">
+          <div class="alike-count" id="alike-count"></div>
+          <button class="alike-toggle" id="checks-toggle" aria-controls="checks-row"></button>
+        </div>
+      </div>
+
+      <!-- The checks behind it: which ones count, the number each has to reach, how many must agree -->
+      <div class="checks-row" id="checks-row">
+        ${Grouping.CHECKS.map((c, i) => `<div class="check" data-check="${i}">
+          <div class="check-head">
+            <label title="${c.hint}"><input type="checkbox" class="check-on"> ${c.name}</label>
+            <button class="check-only" title="Show what this check finds by itself">only this</button>
+            <span class="check-number"><input type="number" class="input check-value" min="${c.least}" max="100" step="1" aria-label="${c.name}: at least this many percent alike">%</span>
+          </div>
+          <input type="range" class="check-slider" min="${c.least}" max="100" step="1" aria-label="${c.name}: at least this many percent alike">
+          <div class="check-hint">${c.hint}</div>
+        </div>`).join('')}
+        <div class="check-agree">
+          <div class="check-head" id="agree-label">Must agree</div>
+          <div class="seg" id="agree-seg" role="group" aria-labelledby="agree-label">${Grouping.CHECKS.map((c, i) => `<button class="seg-btn" data-agree="${i + 1}">${i + 1}</button>`).join('')}</div>
+          <button class="check-reset" id="checks-reset">Back to standard</button>
+        </div>
       </div>
 
       <!-- Find row: name search (+ mark matching), size and type filters -->
@@ -681,6 +703,7 @@ const Page_review = (() => {
       if (filename !== currentFile) return;        // another result was opened meanwhile
       result = data;
       level  = Grouping.clamp(data.level);
+      checks = Grouping.tidy(data.checks);
       overrides = data.overrides || {};
       locked = {};
       skippedFiles = new Set(data.deselectedGroups || []);
@@ -697,7 +720,7 @@ const Page_review = (() => {
   // Make the groups for the current level. Marks belong to files, not to groups, so
   // they stay as they are whichever way the files are grouped.
   function regroup() {
-    groups = Grouping.groupsAt(result, level).filter(g => !allFiles(g).every(f => ignoredFiles.has(f.path)));
+    groups = Grouping.groupsAt(result, level, checks).filter(g => !allFiles(g).every(f => ignoredFiles.has(f.path)));
     deselectedGroups = new Set(groups.filter(g => allFiles(g).some(f => skippedFiles.has(f.path))).map(g => g.source));
     applyDefaults();
     countShown();
@@ -734,23 +757,47 @@ const Page_review = (() => {
     const slider = el('alike-slider');
     if (!slider) return;
     let wait = null, frame = null;
-    const go = to => {
-      level = Grouping.clamp(to);
+    const changed = () => {
       if (!frame) frame = requestAnimationFrame(() => { frame = null; showAlike(); });
       clearTimeout(wait);
       wait = setTimeout(settle, 150);
     };
+    const go = to => { level = Grouping.clamp(to); changed(); };
     slider.addEventListener('input', () => { sliding = true; go(Grouping.levelAt(Number(slider.value))); });
     slider.addEventListener('change', () => { sliding = false; });
     container.querySelectorAll('.alike-stop').forEach(b => b.addEventListener('click', () => go(Number(b.dataset.level))));
+
+    // The checks. set() takes what changes and keeps the rest.
+    const set = to => { checks = Grouping.tidy({ ...checks, ...to }); changed(); };
+    const swap = (list, i, v) => list.map((x, k) => k === i ? v : x);
+    container.querySelectorAll('.check').forEach(box => {
+      const i = Number(box.dataset.check), { least } = Grouping.CHECKS[i];
+      const reach = v => set({ need: swap(checks.need, i, Grouping.needFor(Math.max(least, Math.min(100, v)), level)) });
+      box.querySelector('.check-slider').addEventListener('input', e => reach(Number(e.target.value)));
+      box.querySelector('.check-value').addEventListener('change', e => { if (e.target.value === '') showAlike(); else reach(Math.round(Number(e.target.value))); });
+      box.querySelector('.check-on').addEventListener('change', e => {
+        const on = swap(checks.on, i, e.target.checked), many = on.filter(Boolean).length;
+        if (!many) { e.target.checked = true; return toast('At least one check has to stay on.', 'info', 3000); }
+        // All that counted had to agree, or one more joins: keep it that way round
+        const all = checks.agree === checks.on.filter(Boolean).length;
+        set({ on, agree: all && many > 1 ? many : Math.min(checks.agree, many) });
+      });
+      box.querySelector('.check-only').addEventListener('click', () => set({ on: Grouping.CHECKS.map((c, k) => k === i), agree: 1 }));
+    });
+    container.querySelectorAll('[data-agree]').forEach(b => b.addEventListener('click', () => set({ agree: Number(b.dataset.agree) })));
+    el('checks-reset').addEventListener('click', () => { checks = Grouping.tidy(); changed(); });
+    el('checks-toggle').addEventListener('click', () => { localStorage.setItem('dnm-checks', checksOpen() ? 'closed' : 'open'); showAlike(); });
   }
+  // On a low screen the toolbar would push the pictures out of sight, so there they start closed
+  const checksOpen = () => (localStorage.getItem('dnm-checks') || (window.innerHeight >= 1050 ? 'open' : 'closed')) === 'open';
 
   // The slider came to rest: show the new groups and remember the place for this result
   function settle() {
     _page = 0;
     regroup();
     const file = currentFile;
-    API.saveOverrides(file, overrides, [...skippedFiles]).then(() => API.saveLevel(file, level)).then(populateDropdown).catch(e => toast(e.message, 'error'));
+    const view = { level, checks, groupCount: groups.length };
+    API.saveOverrides(file, overrides, [...skippedFiles]).then(() => API.saveView(file, view)).then(populateDropdown).catch(e => toast(e.message, 'error'));
   }
 
   // Name, place and counts of the current level; cheap enough to run while dragging
@@ -760,6 +807,8 @@ const Page_review = (() => {
     const live = Grouping.canRegroup(result);
     row.classList.toggle('alike-off', !live);
     el('alike-slider').disabled = !live;
+    el('checks-row').hidden = !live || !checksOpen();
+    el('checks-toggle').hidden = !live;
     if (!live) {
       el('alike-name').textContent = 'Fixed groups';
       el('alike-hint').textContent = result.scanType === 'files' ? 'A file scan matches on names and exact copies' : 'This scan is from an older version. Scan again to use the slider.';
@@ -772,7 +821,35 @@ const Page_review = (() => {
     el('alike-name').textContent = stop.name + ' · ' + pct + '%' + (pct < 100 ? ' or more alike' : '');
     el('alike-hint').textContent = stop.hint;
     container.querySelectorAll('.alike-stop').forEach(b => b.classList.toggle('active', Number(b.dataset.level) === stop.level));
-    showCount(Grouping.countAt(result, level));
+    showChecks();
+    showCount(Grouping.countAt(result, level, checks));
+  }
+
+  // The numbers move along with the big slider, so it shows what that slider adjusts
+  function showChecks() {
+    const many = checks.on.filter(Boolean).length, own = !Grouping.isStandard(checks);
+    const names = Grouping.CHECKS.filter((c, i) => checks.on[i]).map(c => c.name);
+    el('checks-toggle').textContent = (many === 1 ? 'Only ' + names[0].toLowerCase() : checks.agree + ' of ' + many + ' checks must agree') + (checksOpen() ? ' ▴' : ' ▾');
+    el('checks-toggle').classList.toggle('own', own);
+    el('checks-toggle').setAttribute('aria-expanded', checksOpen());
+    el('checks-reset').style.visibility = own ? '' : 'hidden';
+    const same = level >= 1;             // byte for byte: the checks don't come into it
+    el('checks-row').classList.toggle('unused', same);
+    container.querySelectorAll('.check').forEach(box => {
+      const i = Number(box.dataset.check), c = Grouping.CHECKS[i], number = Grouping.numberAt(checks, i, level);
+      box.classList.toggle('off', !checks.on[i]);
+      box.querySelector('.check-on').checked = checks.on[i];
+      const slider = box.querySelector('.check-slider'), field = box.querySelector('.check-value');
+      if (Number(slider.value) !== number) slider.value = number;
+      slider.style.setProperty('--at', (number - c.least) / (100 - c.least) * 100 + '%');
+      if (document.activeElement !== field || Number(field.value) !== number) field.value = number;
+      slider.disabled = field.disabled = !checks.on[i] || same;
+      box.querySelector('.check-only').disabled = many === 1 && checks.on[i];
+    });
+    container.querySelectorAll('[data-agree]').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.agree) === checks.agree);
+      b.disabled = Number(b.dataset.agree) > many;
+    });
   }
 
   function showCount(n) {
@@ -784,7 +861,7 @@ const Page_review = (() => {
     const si = g.source_info || {};
     return [
       { path:g.source, isSource:true, clip:si.clip, seconds:si.seconds, size:si.size, size_fmt:si.size_fmt, width:si.width, height:si.height, mtime:si.mtime_fmt, exif_date:si.exif_date, md5:si.md5 },
-      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, differs:m.differs, distances:m.distances }))
+      ...(g.matches||[]).map(m=>({ path:m.path, isSource:false, size:m.size, size_fmt:m.size_fmt, width:m.width, height:m.height, mtime:m.mtime_fmt, exif_date:m.exif_date, md5:m.md5, md5_match:m.md5_match, score:m.score, seconds:m.seconds, clip:m.clip, differs:m.differs, found:m.found, distances:m.distances }))
     ];
   }
 
@@ -1275,6 +1352,17 @@ const Page_review = (() => {
     return pct === null ? '' : pct + '% like the first file of the group' + (file.differs ? ' (' + file.differs + ')' : '');
   }
 
+  // What each check found between this file and the first of its group; faint where it fell short
+  function checkRow(file) {
+    if (!file.found) return '';
+    const cells = Grouping.CHECKS.map((c, i) => {
+      const v = file.found[i], unknown = v === Grouping.UNKNOWN, reached = !unknown && v >= Grouping.numberAt(checks, i, level);
+      return '<span class="' + (reached && checks.on[i] ? 'yes' : 'no') + '" title="' + c.name + ': ' + (unknown ? 'nothing to go by in these pictures' : v + '% alike') + '">' +
+        c.name.split(' ').pop() + ' <b>' + (unknown ? '–' : v) + '</b></span>';
+    });
+    return '<tr><td class="rml">Checks</td><td class="found">' + cells.join(' ') + '</td></tr>';
+  }
+
   function bloatCheck(file, group, threshold) {
     const thr = threshold ?? 1.5;
     if (isClipGroup(group)) return false;       // a longer video is always the bigger file
@@ -1391,6 +1479,7 @@ const Page_review = (() => {
           + dims + (mpStr ? ' · ' + mpStr : '') + '</td></tr>')
       + (file.seconds ? '<tr><td class="rml">Length</td><td>' + clock(file.seconds) + '</td></tr>' : '')
       + dateRows
+      + checkRow(file)
       + '</tbody></table>';
 
     // Build HTML using array join to avoid quote escaping issues
@@ -1759,7 +1848,7 @@ const Page_review = (() => {
     container.querySelectorAll('.action-select').forEach(s => { actions[s.dataset.conf]=s.value; });
     const spec = {
       actions,
-      level,
+      level, checks,
       groups: groups.map(g => g.source),     // ignored groups are not on this page, so nothing may happen to them
       removeTarget: el('remove-target')?.value.trim()||null,
       keepTarget:   el('keep-target')?.value.trim()||null,

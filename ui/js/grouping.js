@@ -22,7 +22,7 @@ const Grouping = (() => {
     { name: 'Overall look',   at: 2, need: 90, least: 50, hint: 'Light and dark, as if you squint' },
     { name: 'Fine details',   at: 3, need: 85, least: 30, hint: 'Where the lines and edges run' },
     { name: 'Matching spots', at: 4, need: 50, least: 30, hint: 'Distinct points found back in the same place' },
-    { name: 'Colors',         at: 5, need: 95, least: 80, hint: 'Which colors, and how much of each' },
+    { name: 'Colors',         at: 5, need: 95, least: 90, hint: 'Which colors, and how much of each' },
   ];
   const AGREE   = 3;       // so many checks must agree; one alone is right too often by chance
   // The check settings of a result: per check whether it counts and the number it has to
@@ -66,6 +66,8 @@ const Grouping = (() => {
   const shift = level => Math.round((clamp(level) - DEFAULT) * 100);
   const numberAt = (rule, i, level) => Math.max(CHECKS[i].least, Math.min(100, rule.need[i] + shift(level)));
   const needFor = (number, level) => number - shift(level);
+  // Whether a scan saves a pair: some check, at its loosest, would let these two be together
+  const worthSaving = p => CHECKS.some(c => p[c.at] >= c.least);
 
   /**
    * How alike a pair is: the strictest level at which enough checks agree, so never the
@@ -77,8 +79,9 @@ const Grouping = (() => {
     const room = [];
     for (let i = 0; i < CHECKS.length; i++) {
       const found = p[CHECKS[i].at];
-      // No difference at all is enough however high the number is set
-      if (rule.on[i] && found !== UNKNOWN) room.push(found >= 100 ? 100 : found - rule.need[i]);
+      if (!rule.on[i] || found === UNKNOWN) continue;
+      // No difference at all is enough however high the number is set, and below least it's never enough
+      room.push(found >= 100 ? 100 : found < CHECKS[i].least ? -100 : found - rule.need[i]);
     }
     const votes = Math.max(Math.min(2, rule.agree), Math.min(rule.agree, room.length));
     if (room.length < votes) return 0;
@@ -89,25 +92,35 @@ const Grouping = (() => {
   // Everything the checks found together, to settle pairs with the same score
   const everything = p => CHECKS.reduce((n, c) => n + p[c.at], 0) + Math.min(p[PART_A], p[PART_B]);
 
-  // Which file of the same bytes stands for all of them in the pairs, and how alike every pair
-  // is under these check settings. Only the level changes nothing here, so it's kept.
-  const sorted = new WeakMap();
-  function read(result, rule = STANDARD) {
-    const known = sorted.get(result.pairs), id = JSON.stringify(rule);
-    if (known?.id === id) return known;
+  // Which file of the same bytes stands for all of them in the pairs, and every pair by file
+  const known = new WeakMap();
+  function open(result) {
+    if (known.has(result.pairs)) return known.get(result.pairs);
     const copyOf = new Map(), copies = new Map();
     for (const [a, b] of result.same || []) { copyOf.set(b, a); copies.set(a, (copies.get(a) || [a]).concat(b)); }
     const code = i => result.files[i].md5 || result.files[i].path;
     const near = new Map(), put = (i, j, x) => { if (!near.has(i)) near.set(i, new Map()); near.get(i).set(j, x); };
-    // The surest first. Equal ones go by what is in the files, never by their place in the list.
-    const pairs = result.pairs.map(p => {
+    const all = result.pairs.map(p => {
       const x = code(p[0]), y = code(p[1]);
-      const pair = { p, a: p[0], b: p[1], score: scoreOf(p, rule), all: everything(p), key: x < y ? x + y : y + x };
+      const pair = { p, a: p[0], b: p[1], score: 0, all: everything(p), key: x < y ? x + y : y + x };
       put(pair.a, pair.b, pair); put(pair.b, pair.a, pair);
       return pair;
-    }).sort((x, y) => y.score - x.score || y.all - x.all || (x.key < y.key ? -1 : 1));
-    const out = { id, copyOf, copies, near, pairs };
-    sorted.set(result.pairs, out);
+    });
+    const out = { rule: null, copyOf, copies, near, all, pairs: [] };
+    known.set(result.pairs, out);
+    return out;
+  }
+
+  // The same, with every pair scored under these check settings and the ones that can join
+  // two files listed surest first. Equal ones go by what is in the files, never by their
+  // place in the list. Only another level leaves all of this as it is.
+  function read(result, rule = STANDARD) {
+    const out = open(result), id = JSON.stringify(rule);
+    if (out.rule === id) return out;
+    for (const pair of out.all) pair.score = scoreOf(pair.p, rule);
+    out.pairs = out.all.filter(pair => pair.score >= FLOOR)
+      .sort((x, y) => y.score - x.score || y.all - x.all || (x.key < y.key ? -1 : 1));
+    out.rule = id;
     return out;
   }
 
@@ -290,7 +303,7 @@ const Grouping = (() => {
     return old.length ? Math.max(0, Math.round((1 - Math.min(...old) / 64) * 100)) : null;
   }
 
-  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, CHECKS, STANDARD, tidy, isStandard, numberAt, needFor, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, percent };
+  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, CHECKS, STANDARD, tidy, isStandard, numberAt, needFor, worthSaving, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, percent };
 })();
 
 if (typeof module !== 'undefined') module.exports = Grouping;

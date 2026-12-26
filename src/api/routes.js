@@ -26,7 +26,7 @@ function isPathAllowed(filePath) {
   });
 }
 const scanManager= require('../core/scanManager');
-const { getResultFiles, loadResult, saveLevel, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups } = require('../core/results');
+const { getResultFiles, loadResult, saveView, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups } = require('../core/results');
 const { LOOK_ONLY, mayChangeFiles, executeActions, getUndoLog, undo, getTrashStats, emptyTrash } = require('../core/actions');
 const hashCache  = require('../core/hashCache');
 const ignoreList = require('../core/ignoreList');
@@ -243,11 +243,11 @@ router.post('/results/:filename/filter', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Where the strictness slider was left for this result
-router.post('/results/:filename/level', (req, res) => {
+// Where the sliders were left for this result
+router.post('/results/:filename/view', (req, res) => {
   const cfg = configMgr.load();
   if (typeof req.body?.level !== 'number') return res.status(400).json({ error: 'level required' });
-  try { res.json(saveLevel(resultPath(req.params.filename, cfg), req.body.level)); }
+  try { res.json(saveView(resultPath(req.params.filename, cfg), req.body)); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
