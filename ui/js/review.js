@@ -452,7 +452,7 @@ const Page_review = (() => {
         case 'a': // Auto-select best for focused group
           { const grp = container.querySelector('.review-group.focused');
             if (grp) { const g = groups.find(x => x.id === grp.dataset.groupId);
-              if (g) { selectOptimal(g); updateAll(); saveOverrides(); toast('Auto-selected', 'success', 1500); } }
+              if (g) { autoSelect([g]); updateAll(); saveOverrides(); toast('Auto-selected', 'success', 1500); } }
           } break;
         case ' ': // Toggle keep/remove on first non-source card in focused group
           e.preventDefault();
@@ -1261,7 +1261,7 @@ const Page_review = (() => {
   const matchPct = file => Grouping.percent(file);
 
   // A group of a longer video and clips out of it. Choices that keep one file and remove the
-  // rest skip it: the longer video holds more, and a clip may have been cut out on purpose.
+  // rest skip it, since that one could be a clip. Auto-select best keeps the longer video.
   const isClipGroup = group => group.confidenceLabel === 'clip';
 
   const clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, two = n => String(n).padStart(2, '0');
@@ -1287,25 +1287,8 @@ const Page_review = (() => {
     });
   }
 
-  function selectOptimal(group) {
-    if (isClipGroup(group)) return;
-    const files = allFiles(group);
-    if (files.length < 2) return;
-    const scored = files.map(f => ({
-      path:   f.path,
-      mp:     (f.width && f.height) ? f.width * f.height : 0,
-      sz:     f.size || 0,
-      dateMs: f.exif_date ? new Date(f.exif_date).getTime() : (f.mtime ? new Date(f.mtime).getTime() : Infinity),
-      fi:     typeof f.folderIndex === 'number' ? f.folderIndex : 999
-    }));
-    scored.sort((a, b) =>
-      b.mp - a.mp ||
-      b.sz - a.sz ||
-      a.dateMs - b.dateMs ||
-      a.fi - b.fi
-    );
-    const best = scored[0].path;
-    scored.forEach(s => { overrides[s.path] = s.path === best ? 'keep' : 'remove'; });
+  function autoSelect(chosen) {
+    Object.assign(overrides, AutoSelect.marks(chosen, groups, overrides, allFiles));
   }
 
   // Compute "best" values across all files in a group for green highlighting
@@ -1529,7 +1512,7 @@ const Page_review = (() => {
       let count = 0;
       getVisible().forEach(g => {
         if (!(g.matches||[]).length || !g.matches.every(m => m.md5_match)) return; // only groups that are exact copies through and through
-        selectOptimal(g);
+        Object.assign(overrides, AutoSelect.keepBest(allFiles(g)));
         count++;
       });
       updateAll();
@@ -1680,7 +1663,7 @@ const Page_review = (() => {
       return;
     }
     if (action === 'auto_optimal') {
-      getVisible().forEach(g => selectOptimal(g));
+      autoSelect(getVisible());
       container.querySelectorAll('.rev-card').forEach(card => updateCard(card, card.dataset.path, card.dataset.conf));
       applyFilters();
       saveOverrides().then(() => toast('Auto-selection applied to all visible groups', 'success', 3000));

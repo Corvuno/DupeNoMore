@@ -134,12 +134,12 @@ const Grouping = (() => {
   const clipScore = p => Math.max(scoreOf(p), Math.min(0.95, (p[MOVEMENT] || 0) / 100));
 
   /**
-   * The clips at a level: { groups: [{ long, rows }, …], notes: [{ row, group, own }, …] }.
+   * The clips at a level: { groups: [{ long, rows }, …], notes: [{ row, group, own, mine }, …] }.
    *
    * A longer video and its clips are a group. When the longer video is in a group already,
    * its clips are one without it (long is null). A clip that has copies stays with those.
    * Whoever is in another group is noted, own telling whether the noting group is the
-   * clip's. So a file is never in two groups.
+   * clip's and mine which of its files it is about. So a file is never in two groups.
    */
   function gatherClips(result, level, at, first) {
     const rows = (result.clips || []).map(p => ({ p, clip: p[0], long: p[1], score: clipScore(p) }))
@@ -165,11 +165,12 @@ const Grouping = (() => {
       apart.get(home).rows.push({ clip, long, ...r });
       taken.set(clip, apart.get(home));
     }
-    const noted = new Set();
+    const noted = new Map();
     const note = (row, group, own) => {
       // Copies of one video are one mention, the likeliest
       const other = own ? row.long : row.clip, id = [groupId(group), own, at.has(other) ? 'g' + at.get(other) : other].join(' ');
-      if (!noted.has(id)) { noted.add(id); notes.push({ row, group, own }); }
+      if (!noted.has(id)) { noted.set(id, { row, group, own, mine: new Set() }); notes.push(noted.get(id)); }
+      noted.get(id).mine.add(own ? row.clip : row.long);
     };
     const ids = new Map(), groupId = g => { if (!ids.has(g)) ids.set(g, ids.size); return ids.get(g); };
     for (const row of left) {
@@ -231,10 +232,11 @@ const Grouping = (() => {
     }));
     const groupOf = home => typeof home === 'number' ? groups[home] : clipGroups.get(home);
     // Where a clip or its longer video is in another group, both groups mention the other
-    for (const { row, group, own } of clips.notes) {
+    for (const { row, group, own, mine: about } of clips.notes) {
       const other = own ? row.long : row.clip, mine = own ? row.clip : row.long;
       groupOf(group).clips.push({ path: result.files[standsFor(other)].path, of: result.files[standsFor(mine)].path, longer: own,
-        start: row.p[START], seconds: row.p[LENGTH], group: groupOf(clips.homeOf(other))?.source || null });
+        start: row.p[START], seconds: row.p[LENGTH], group: groupOf(clips.homeOf(other))?.source || null,
+        files: [...about].flatMap(i => read(result).copies.get(i) || [i]).filter(i => !result.files[i].out).map(i => result.files[i].path) });
     }
     // Files outside a group that resemble one in it, and the group they are in themselves
     for (const [i, g, like] of notes) groups[g].alsoLike.push({ path: result.files[i].path, like: result.files[like].path, group: home.get(i) || null });

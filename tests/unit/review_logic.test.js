@@ -1,8 +1,9 @@
 /**
  * Unit tests for review.js logic functions extracted for testability.
- * These mirror the functions in review.js: matchPct, bloatCheck, selectOptimal.
+ * These mirror the functions in review.js: matchPct, bloatCheck.
  */
 'use strict';
+const AutoSelect = require('../../ui/js/autoselect');
 
 // ── Mirror the logic from review.js for isolated testing ─────────────────────
 
@@ -32,27 +33,7 @@ function bloatCheck(file, group, threshold) {
   });
 }
 
-function selectOptimal(group) {
-  const files = allFiles(group);
-  if (files.length < 2) return {};
-  const overrides = {};
-  const scored = files.map(f => ({
-    path:   f.path,
-    mp:     (f.width && f.height) ? f.width * f.height : 0,
-    sz:     f.size || 0,
-    dateMs: f.exif_date ? new Date(f.exif_date).getTime() : (f.mtime ? new Date(f.mtime).getTime() : Infinity),
-    fi:     typeof f.folderIndex === 'number' ? f.folderIndex : 999
-  }));
-  scored.sort((a, b) =>
-    b.mp - a.mp ||
-    b.sz - a.sz ||
-    a.dateMs - b.dateMs ||
-    a.fi - b.fi
-  );
-  const best = scored[0].path;
-  scored.forEach(s => { overrides[s.path] = s.path === best ? 'keep' : 'remove'; });
-  return overrides;
-}
+const selectOptimal = group => AutoSelect.keepBest(allFiles(group));
 
 // ── matchPct tests ─────────────────────────────────────────────────────────
 describe('matchPct', () => {

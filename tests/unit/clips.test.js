@@ -5,6 +5,7 @@ const fs   = require('fs');
 const os   = require('os');
 const { execFileSync } = require('child_process');
 const G = require('../../ui/js/grouping');
+const A = require('../../ui/js/autoselect');
 const { pair } = require('../helpers/pairs');
 const { findFfmpeg } = require('../../src/core/ffmpeg');
 
@@ -33,8 +34,8 @@ test('a clip never joins the copies of its longer video; both groups mention the
   const r = result([clip(CLIP, FILM, 0.95, 750)], [pair(FILM, FILM2, 0.95), pair(CLIP, CLIP2, 0.95)]);
   const groups = G.groupsAt(r, 0.9), by = s => groups.find(g => g.source === s);
   expect(show(groups).sort()).toEqual(['probable /clip /clip2', 'probable /film /film2']);
-  expect(by('/film').clips).toEqual([{ path: '/clip', of: '/film', longer: false, start: 750, seconds: 20, group: '/clip' }]);
-  expect(by('/clip').clips).toEqual([{ path: '/film', of: '/clip', longer: true, start: 750, seconds: 20, group: '/film' }]);
+  expect(by('/film').clips).toEqual([{ path: '/clip', of: '/film', longer: false, start: 750, seconds: 20, group: '/clip', files: ['/film'] }]);
+  expect(by('/clip').clips).toEqual([{ path: '/film', of: '/clip', longer: true, start: 750, seconds: 20, group: '/film', files: ['/clip'] }]);
 });
 
 test('two copies of the longer video: every clip once, with a card of its own', () => {
@@ -71,6 +72,38 @@ test('taking the longer video out of the result takes its clips out of sight', (
   const r = result([clip(CLIP, FILM, 0.95, 750)]);
   r.files[FILM].out = true;
   expect(G.groupsAt(r, 0.9)).toEqual([]);
+});
+
+describe('Auto-select best', () => {
+  const filesOf = g => [{ path: g.source, ...g.source_info }, ...g.matches];
+  const removed = (r, now = {}, pick = () => true, level = 0.9) => {
+    const groups = G.groupsAt(r, level), out = A.marks(groups.filter(pick), groups, now, filesOf);
+    return Object.keys(out).filter(p => out[p] === 'remove').sort();
+  };
+  test('keeps the longer video and marks its clips', () => {
+    expect(removed(result([clip(CLIP, FILM, 0.95, 750), clip(CLIP2, FILM, 0.95, 30)]))).toEqual(['/clip', '/clip2']);
+  });
+  test('marks every copy of a clip, also the byte-for-byte ones', () => {
+    expect(removed(result([clip(CLIP, FILM, 0.95, 750)], [], [[CLIP, CLIP2]]))).toEqual(['/clip', '/clip2']);
+    expect(removed(result([clip(CLIP, FILM, 0.95, 750), clip(CLIP2, FILM, 0.95, 750)], [pair(CLIP, CLIP2, 0.95)]))).toEqual(['/clip', '/clip2']);
+  });
+  test('a file alike to a clip but not found in the longer video stays', () => {
+    expect(removed(result([clip(CLIP, FILM, 0.95, 750)], [pair(CLIP, CLIP2, 0.95)]))).toEqual(['/clip']);
+  });
+  test('one copy of the longer video stays, and the clips go', () => {
+    const r = result([clip(CLIP, FILM, 0.95, 750), clip(CLIP, FILM2, 0.95, 750)], [pair(FILM, FILM2, 0.95)]);
+    r.files[FILM2].width = r.files[FILM2].height = 1000;
+    expect(removed(r)).toEqual(['/clip', '/film']);
+  });
+  test('a clip of a clip goes when the longest one stays', () => {
+    expect(removed(result([clip(OTHER, FILM, 0.95, 700, 900), clip(CLIP, OTHER, 0.95, 5)]))).toEqual(['/clip', '/other']);
+  });
+  test('clips stay when every copy of their longer video is marked for removal', () => {
+    const r = result([clip(CLIP, FILM, 0.95, 750)], [pair(FILM, FILM2, 0.95)]);
+    const onlyClips = g => g.confidenceLabel === 'clip';
+    expect(removed(r, { '/film': 'remove', '/film2': 'remove' }, onlyClips)).toEqual([]);
+    expect(removed(r, { '/film': 'remove' }, onlyClips)).toEqual(['/clip']);
+  });
 });
 
 describe('clean-up', () => {
