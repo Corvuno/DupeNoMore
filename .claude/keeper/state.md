@@ -27,7 +27,9 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The finding comes first and has to be trusted: a picture is in a group only when it resembles the whole group, and one that also fits elsewhere is shown there, never settled silently. A change to the matching is measured on the large proof before it lands, because small sets hide big wrong groups.
 
-- A scan saves what every check found. Choosing checks, their strictness and how many must agree happens on the results and is still to be built, after the finding is approved. So is a really good automatic choice of the best version.
+- A scan saves what every check found, and everything about the checks is set on the results: which count, the number each has to reach, how many must agree. The big slider moves all those numbers together, so it shows what it adjusts. Marks a user gave go by the standard settings, so they never wander.
+
+- Auto-select best keeps the file that holds the most of the picture, measured in the scan, not the most pixels. A change to it is measured on versions of public pictures first (the quality proof in tests/proof). It can't tell an enlargement by AI from a picture that really has that detail; that is accepted.
 
 - Scan flow, so a running scan is easy to get back to: the top-bar pill shows a running scan, turns into "Review N groups" when it finishes until opened; reopening the app mid-scan lands on that scan; the Run page shows only the live scan (or the last finished one when idle), older scans live under Recent scans.
 

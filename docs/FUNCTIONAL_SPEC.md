@@ -83,7 +83,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Solution:**
 - Drag-and-drop folder reordering
-- Priority is the 4th criterion in auto-selection (after pixel count, file size, oldest date)
+- Priority is the last criterion in auto-selection (after quality, camera date and age)
 
 ---
 
@@ -104,7 +104,8 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - Marked stops explain in plain words what each place on the slider means
 - The place I leave it at is remembered per result
 - Files I marked keep their mark when the groups change
-- Moving the slider never marks a file for removal that is not a byte-identical copy, and never leaves a group with everything marked for removal
+- Under the slider are the four checks behind it. Each can be on or off, has its own number that moves along with the slider, and can be shown by itself; how many must agree is set there too. A card shows what every check found
+- Moving any of these never marks a file for removal that is not a byte-identical copy, and never leaves a group with everything marked for removal
 
 **Solution:**
 - Four stops: Identical files, Sure (where a new result opens), Less sure, Slightly sure
@@ -344,7 +345,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Story:** As a user, I want each result to remember how alike I asked for, so that I find it back the way I left it.
 
 **Acceptance Criteria:**
-- Each result remembers its place on the slider
+- Each result remembers its place on the slider and its check settings
 - The Review page shows it in words and as a percentage, with the number of groups and files
 
 ---
@@ -610,14 +611,17 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Acceptance Criteria:**
 - I can auto-select the best file across all visible groups with one click
-- The selection priority is clear and deterministic (resolution, then file size, then date, then folder priority)
+- The file that holds the most of the picture stays, whatever its number of pixels or bytes; the same files always give the same choice
 - For byte-identical groups, I can accept all of them at once — since the files are literally the same, there's nothing to visually review
 - I can see how many groups were processed
 
 **Solution:**
-- "⭐ Auto-select best" button: applies the priority algorithm to all visible groups
+- "⭐ Auto-select best" button: keeps the best file of every visible group; locked files keep their mark
 - "✓ Accept all MD5" button: auto-selects in all byte-identical groups (no review possible or needed)
-- Priority order: most pixels → biggest file → oldest capture/file date → highest folder priority
+- The scan measures real detail and traces of compression in every picture that has a lookalike. A coarse, blurred, shrunk, cropped or grey copy loses, also when it was saved again as a large file. A border doesn't count
+- Of files that hold the same, the one with the fewest pixels stays, then: a camera date, the oldest, the folder highest in the list. A camera RAW file goes before all
+- Videos and files that can't be measured go by most pixels, then the biggest file
+- Each card tells how the file compares with the best of its group
 
 ---
 

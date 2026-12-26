@@ -490,7 +490,7 @@ const Page_review = (() => {
         case 'a': // Auto-select best for focused group
           { const grp = container.querySelector('.review-group.focused');
             if (grp) { const g = groups.find(x => x.id === grp.dataset.groupId);
-              if (g) autoSelect([g]).then(done => { if (done) { updateAll(); saveOverrides(); toast('Auto-selected', 'success', 1500); } }); }
+              if (g) autoSelect(() => groups.filter(x => x.source === g.source)).then(done => { if (done) { updateAll(); saveOverrides(); toast('Auto-selected', 'success', 1500); } }); }
           } break;
         case ' ': // Toggle keep/remove on first non-source card in focused group
           e.preventDefault();
@@ -818,6 +818,7 @@ const Page_review = (() => {
   function settle() {
     _page = 0;
     regroup();
+    slowCount = false;
     const file = currentFile;
     API.saveOverrides(file, overrides, [...skippedFiles]).then(() => rememberView(file)).then(populateDropdown).catch(e => toast(e.message, 'error'));
   }
@@ -844,8 +845,13 @@ const Page_review = (() => {
     el('alike-hint').textContent = stop.hint;
     container.querySelectorAll('.alike-stop').forEach(b => b.classList.toggle('active', Number(b.dataset.level) === stop.level));
     showChecks();
+    // In a very large result counting takes too long to do at every step; settle() does it then
+    if (slowCount) return;
+    const start = performance.now();
     showCount(Grouping.countAt(result, level));
+    slowCount = performance.now() - start > 80;
   }
+  let slowCount = false;
 
   // The numbers move along with the big slider, so it shows what that slider adjusts
   function showChecks() {
@@ -1517,10 +1523,16 @@ const Page_review = (() => {
     });
   }
 
-  // Resolves to false when another result was opened meanwhile. Locked files keep their mark.
-  async function autoSelect(chosen) {
+  // choose() gives the groups it is about. Measuring can take a while, and when a slider moved
+  // meanwhile it is asked again, so marks are only ever made for the groups on screen.
+  // Resolves to false when another result was opened. Locked files keep their mark.
+  async function autoSelect(choose) {
     const file = currentFile;
-    if (!await measureMissing(chosen) || file !== currentFile) return false;
+    let chosen, now;
+    do {
+      now = groups; chosen = choose();
+      if (!await measureMissing(chosen) || file !== currentFile) return false;
+    } while (now !== groups);
     const marks = AutoSelect.marks(chosen, groups, overrides, allFiles);
     for (const path of Object.keys(marks)) if (locked[path]) delete marks[path];
     Object.assign(overrides, marks);
@@ -1922,7 +1934,7 @@ const Page_review = (() => {
       return;
     }
     if (action === 'auto_optimal') {
-      if (!await autoSelect(getVisible())) return;
+      if (!await autoSelect(getVisible)) return;
       container.querySelectorAll('.rev-card').forEach(card => updateCard(card, card.dataset.path, card.dataset.conf));
       applyFilters();
       saveOverrides().then(() => toast('Auto-selection applied to all visible groups', 'success', 3000));
