@@ -118,6 +118,21 @@ test('missing files are dropped and groups filtered out stay out at every level'
   expect(results.loadResult(saved, { level: 0.55 }).groups[0].matches.map(m => m.path)).toEqual([c]);
 });
 
+test('taking out a folder needs a folder', () => {
+  const { saved } = scan();
+  expect(() => results.filterGroups(saved, 'folder', '')).toThrow('No folder');
+  expect(results.loadResult(saved).groups).toHaveLength(1);
+});
+
+test('locks and what the user marked are remembered per result', () => {
+  results.saveReviewed(dir, 'one.json', { locked: ['a'], decided: ['a', 'b'] });
+  results.saveReviewed(dir, 'two.json', { locked: [], decided: ['c'] });
+  expect(results.loadReviewed(dir, 'one.json')).toEqual({ locked: ['a'], decided: ['a', 'b'] });
+  results.saveReviewed(dir, 'one.json', { locked: [], decided: [] });
+  expect(results.loadReviewed(dir, 'one.json')).toEqual({ locked: [], decided: [] });
+  expect(results.loadReviewed(dir, 'two.json').decided).toEqual(['c']);
+});
+
 describe('scan memory', () => {
   const { VIEW_BYTES } = require('../../src/core/fingerprint');
   const md5 = 'ab'.repeat(16), facts = { md5, width: 4, height: 3, exif_date: null, views: 1 };

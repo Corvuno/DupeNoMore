@@ -26,7 +26,7 @@ function isPathAllowed(filePath) {
   });
 }
 const scanManager= require('../core/scanManager');
-const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups } = require('../core/results');
+const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups, saveReviewed, loadReviewed } = require('../core/results');
 const { LOOK_ONLY, mayChangeFiles, executeActions, getUndoLog, undo, getTrashStats, emptyTrash } = require('../core/actions');
 const hashCache  = require('../core/hashCache');
 const ignoreList = require('../core/ignoreList');
@@ -228,7 +228,7 @@ router.get('/results/:filename', (req, res) => {
     const data = loadResult(resultPath(req.params.filename, cfg));
     const overrides = loadOverrides(configMgr.getDataDir(), req.params.filename);
     const deselectedGroups = loadDeselectedGroups(configMgr.getDataDir(), req.params.filename);
-    res.json({ ...data, overrides, deselectedGroups });
+    res.json({ ...data, overrides, deselectedGroups, ...loadReviewed(configMgr.getDataDir(), req.params.filename) });
   } catch (e) { res.status(404).json({ error: e.message }); }
 });
 
@@ -275,6 +275,7 @@ router.post('/results/:filename/overrides', (req, res) => {
     if (Array.isArray(req.body.deselectedGroups)) {
       saveDeselectedGroups(configMgr.getDataDir(), req.params.filename, req.body.deselectedGroups);
     }
+    if (req.body.locked || req.body.decided) saveReviewed(configMgr.getDataDir(), req.params.filename, req.body);
     res.json({ ok: true });
   }
   catch (e) { res.status(500).json({ error: e.message }); }

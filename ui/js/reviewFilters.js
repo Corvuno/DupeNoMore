@@ -23,6 +23,16 @@ const ReviewFilters = (() => {
     return new RegExp(re).test(name);
   }
 
+  // The folder a file is in, whichever slash its path uses
+  const folderOf = path => String(path || '').replace(/[\\/][^\\/]*$/, '');
+
+  // A path that starts with the text, or fits it as a whole with * and ? as wildcards
+  function pathMatches(path, text) {
+    if (path.startsWith(text)) return true;
+    const re = text.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    return new RegExp('^' + re + '$', 'i').test(path);
+  }
+
   function emptyFilters() {
     return { name: '', sizeMin: null, sizeMax: null, sizeMode: 'any', types: new Set(), typeMode: 'any' };
   }
@@ -86,7 +96,7 @@ const ReviewFilters = (() => {
     return { count: included.length, hidden: included.filter(g => !onScreen.has(g)).length };
   }
 
-  return { extOf, nameMatches, emptyFilters, isActive, groupPasses, typeCounts, parseSize, rangeBetween, runScope };
+  return { extOf, nameMatches, folderOf, pathMatches, emptyFilters, isActive, groupPasses, typeCounts, parseSize, rangeBetween, runScope };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = ReviewFilters;

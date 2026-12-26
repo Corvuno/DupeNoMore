@@ -12,9 +12,13 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The flow through the app was janky, above all getting back to a running scan. Bugs are fixed and a new flow is built (see Settled); whether it is better now has to show in use.
 
+- The review page serves the controls better than the pictures: 84 controls above the first group, thumbnails cut square with a bar over them, and no working side by side view. Choices under Actions that pick a file ignore the marks on the cards.
+
 ## What comes next, most important first
 
 ## Open questions
+
+- How the review page is built up. Proposed, not agreed: one slim bar (slider, Auto-select best, Remembered, Clean up), checks and filters in a side panel, whole pictures with nothing over them, a compare view, "Only these" for ticked pictures, and a clean-up that follows the marks and says first what will happen.
 
 
 ## Settled
@@ -34,6 +38,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 - Scan flow, so a running scan is easy to get back to: the top-bar pill shows a running scan, turns into "Review N groups" when it finishes until opened; reopening the app mid-scan lands on that scan; the Run page shows only the live scan (or the last finished one when idle), older scans live under Recent scans.
 
 ## Noticed, not yet raised or settled
+
+- Undo last brings back one file at a time, also after a run of many. "Set visible aside" takes all shown groups without saying how many, and they come back one by one.
 
 - Running the integration tests overwrites the app's own saved folders and settings in data/ (they point it at temp test folders).
 
