@@ -485,7 +485,7 @@ router.delete('/checkpoints/:checkpointId', (req, res) => {
 
 router.post('/restart', (req, res) => {
   res.json({ ok: true, message: 'Restarting…' });
-  // Exit after response is sent — start.bat restart loop will relaunch
+  // Exit after response is sent — launch.js starts it again, with a waiting update
   setTimeout(() => { console.log('\n  Restarting…\n'); process.exit(0); }, 1000);
 });
 

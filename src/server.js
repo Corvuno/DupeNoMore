@@ -13,9 +13,11 @@ const { WebSocketServer } = require('ws');
 
 const routes = require('./api/routes');
 const scanManager = require('./core/scanManager');
+const { findFfmpeg } = require('./core/ffmpeg');
 
 const PORT = process.env.PORT || 8888;
 const UI_DIR = path.join(__dirname, '../ui');
+const { version: VERSION } = require('../package.json');
 
 // Session token — regenerated each server start. Injected into the served HTML,
 // required on every state-changing request. Prevents other websites from making
@@ -150,7 +152,7 @@ wss.on('connection', (ws, req) => {
     } catch { ws.close(); return; }
   }
   // Send current scan states on connect
-  ws.send(JSON.stringify({ type: 'init', scans: scanManager.getAll() }));
+  ws.send(JSON.stringify({ type: 'init', version: VERSION, scans: scanManager.getAll() }));
   ws.on('error', () => {});
 });
 
@@ -160,7 +162,6 @@ scanManager.on('scan:any', ({ id, event, state }) => {
 
 scanManager.restore();
 server.listen(PORT, '127.0.0.1', () => {
-  const pkg = JSON.parse(require('fs').readFileSync(require('path').join(__dirname,'../package.json'),'utf8'));
   console.log('');
   console.log('  ██████╗ ██╗   ██╗██████╗ ███████╗███╗   ██╗ ██████╗ ███╗   ███╗ ██████╗ ██████╗ ███████╗');
   console.log('  ██╔══██╗██║   ██║██╔══██╗██╔════╝████╗  ██║██╔═══██╗████╗ ████║██╔═══██╗██╔══██╗██╔════╝');
@@ -169,10 +170,11 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('  ██████╔╝╚██████╔╝██║     ███████╗██║ ╚████║╚██████╔╝██║ ╚═╝ ██║╚██████╔╝██║  ██║███████╗');
   console.log('  ╚═════╝  ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝ ╚═════╝ ╚═╝     ╚═╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝');
   console.log('');
-  console.log(`  v${pkg.version}  →  http://localhost:${PORT}`);
+  console.log(`  v${VERSION}  →  http://localhost:${PORT}`);
   console.log('  Browser window can be closed — scans continue running here.');
   console.log('  Close this window (or Ctrl+C) to stop the server.');
   console.log('');
+  if (!findFfmpeg()) console.log('  ffmpeg was not found, so videos have no previews. Put ffmpeg.exe next to start.bat and start again.\n');
   console.log('  Waiting for scan activity...');
   console.log('  ─────────────────────────────────────────────────────────────────────────────');
 });
