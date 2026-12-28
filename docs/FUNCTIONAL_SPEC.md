@@ -452,8 +452,8 @@ The way of working: filter to a portion of the groups, decide what to do with th
 - I can stop the restart loop permanently by closing the server window
 
 **Solution:**
-- Startup script runs in a restart loop with a short delay between restarts
-- Closing the terminal window stops the loop
+- A small starter runs the server, opens the page once it answers, and starts the server again 3 seconds after a crash
+- Closing the terminal window stops both
 
 ---
 
@@ -507,19 +507,23 @@ The way of working: filter to a portion of the groups, decide what to do with th
 
 ---
 
-### US-151: Non-destructive updates
+### US-151: Updates that go in by themselves
 
-**Story:** As a user, I want to update the application by extracting a new version over the existing folder, without losing any of my data.
+**Story:** As a user, I want a new version to go in by itself the next time I start the application, so that I always have the latest one without doing anything or losing anything.
 
 **Acceptance Criteria:**
-- Extracting the update replaces only application code files
-- All data (settings, results, decisions, ignore list, fingerprint cache) is preserved
-- No manual migration or data backup is needed
+- A new version waits next to the running one and changes nothing until I start or restart the application
+- After a crash the same version comes back; an update never goes in then
+- Settings, results, decisions, unfinished scans, the trash and the fingerprint cache are never touched
+- An update that is damaged, or not copied completely, is left out and the version I have starts
+- An update that doesn't start is taken out again and the version I had is put back; so is one that was cut short by a power loss
+- A page that was still open loads again by itself when the version changed
 
 **Solution:**
-- Distribution archive excludes all data directories
-- All persistent state stored in dedicated data directories that are not overwritten
-- Code files (application logic, interface, stylesheets) are safely overwritable
+- One update file waits in its own folder; the starter unpacks it beside the program, checks it, and swaps only the program's own files
+- The version before is kept until the next update
+- New packages the version needs are fetched before anything is swapped; without internet the old version starts and the update waits
+- Every step is written to a small log beside the update
 
 ---
 

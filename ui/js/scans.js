@@ -175,6 +175,9 @@ const Scan = {
 ['started', 'progress', 'log', 'done', 'error', 'paused', 'resumed', 'aborted'].forEach(e => WS.on('scan:' + e, m => Scan.tell(m.state)));
 WS.on('scan:dismissed', m => { Scan.all.delete(m.id); Scan.redraw(); });
 WS.on('down', () => { Scan.down = true; Scan.redraw(); if (HERE === 'run') go('run', true); });
+// The app came back as another version: this page is of the old one, so it loads again, with the choices saved
+let appVersion = null;
+WS.on('init', m => { const other = appVersion && m.version !== appVersion; appVersion = m.version; if (other) Saver.now().then(() => location.reload(), () => {}); });
 WS.on('init', m => { const was = Scan.down; Scan.down = false; Scan.all.clear(); (m.scans || []).forEach(s => Scan.all.set(s.id, s)); if (Saver.unsaved) Saver.quietly(); Scan.redraw(); if (was && HERE === 'run') go('run', true); });
 
 /* The picker: every scan with what is in it */

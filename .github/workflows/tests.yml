@@ -19,3 +19,14 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
       - run: npx jest --runInBand --forceExit --silent
+
+  # The app is used on Windows: starting it and updating it there, through start.bat
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npx jest --runInBand --forceExit tests/integration/update.test.js
