@@ -51,7 +51,7 @@ const ff = args => new Promise(r => execFile('ffmpeg', ['-nostdin', '-loglevel',
 
   const list = [...here, ...clips.map(c => c.name)].map(n => { const p = path.join(dir, n), s = fs.statSync(p); return { path: p, size: s.size, mtime: 1, video: true }; });
   const matcher = new Matcher(), clock = Date.now, t0 = clock();
-  await matcher.read(list, null);
+  await matcher.read(list, null, null, path.join(out, 'timelines'));
   console.log('read', Math.round((clock() - t0) / 1000));
   const t1 = clock();
   await matcher.timelines(path.join(out, 'timelines'));

@@ -22,6 +22,7 @@ const { WIDTH } = require('../../ui/js/grouping');
 
 const VIDEO_FRAMES = 12;
 const PATIENCE = 3 * 60000;      // for opening one picture
+const FINAL = new Set(['ENOENT', 'EACCES', 'EPERM']);      // trying again won't help
 // Saved steps are only good for the code that made them
 const CODE = crypto.createHash('md5');
 for (const f of ['fingerprint', 'candidates', 'similarity', 'pairs', 'clips', 'matcher', 'matchWorker']) CODE.update(fs.readFileSync(path.join(__dirname, f + '.js')));
@@ -141,16 +142,18 @@ class Matcher {
   /**
    * Read every file. files: [{ path, mtime, size, video }]; cache: hashCache or null.
    * done(file, facts, fromCache) is called per file; facts.error when it could not be read at all.
+   * dir: where to keep the timelines of videos, so that each is gone through only once.
+   * A file that failed while others were being read is tried again after them, on its own.
    */
-  async read(files, cache, done) {
+  async read(files, cache, done, dir = null) {
     const kinds = [files.filter(f => !f.video), files.filter(f => f.video)];
     this.store = kinds.map((list, k) => {
       const frames = k ? VIDEO_FRAMES : 1;
       return { frames, list, facts: new Array(list.length), views: new SharedArrayBuffer(list.length * frames * VIEW_BYTES) };
     });
     for (const s of this.store) {
-      const bytes = s.frames * VIEW_BYTES;
-      await inSteps(s.list.length, 1, this.cores * 2, this.gate, async i => {
+      const bytes = s.frames * VIEW_BYTES, again = [];
+      const one = async (i, last) => {
         const f = s.list[i], place = Buffer.from(s.views, i * bytes, bytes);
         let facts = cache?.get(f.path, f.mtime, f.size, place), known = !!facts;
         // Files that showed no picture are worth another try once ffmpeg is there
@@ -158,21 +161,24 @@ class Matcher {
         if (facts?.views <= 0) facts = { ...facts, views: 0, problem: 'it could not be opened as a picture' };
         if (!facts) {
           try {
-            const { prints, ...rest } = await this._open('read', { file: f.path, video: f.video, frames: s.frames });
+            const { prints, ...rest } = await this._open('read', { file: f.path, video: f.video, frames: s.frames, dir });
             facts = rest;
             if (prints) place.set(prints);
             cache?.set(f.path, f.mtime, f.size, facts.problem && !this.ffmpeg ? { ...facts, views: -1 } : facts, place);
           } catch (e) {
             if (this.readers.closed) throw e;
+            if (!last && !this.bad.has(f.path) && !FINAL.has(e.code)) { again.push(i); return; }
             facts = { error: e.message, code: e.code };
             // Exact copies of it can still be found. Not kept in the cache, so a next scan tries it again
-            if (this.bad.has(f.path)) try { facts = { md5: await this.readers.run('code', { file: f.path }), views: 0, problem: e.message }; } catch {}
+            if (!FINAL.has(e.code)) try { facts = { md5: await this.readers.run('code', { file: f.path }), views: 0, problem: e.message }; } catch {}
             if (this.readers.closed) throw e;
           }
         }
         s.facts[i] = facts;
         done?.(f, facts, known);
-      });
+      };
+      await inSteps(s.list.length, 1, this.cores * 2, this.gate, i => one(i, false));
+      await inSteps(again.length, 1, 1, this.gate, k => one(again[k], true));
     }
   }
 
@@ -248,12 +254,17 @@ class Matcher {
     });
     if (!this.ffmpeg || videos.length < 2) return;
     let done = 0;
-    await inSteps(videos.length, 1, cores, gate, async i => {
-      const v = videos[i];
-      v.timeline = await this._safely(pool.run('timeline', { file: v.path, md5: v.md5, dir }));
+    const again = [], look = async (v, last) => {
+      try { v.timeline = await pool.run('timeline', { file: v.path, md5: v.md5, dir }); }
+      catch (e) {
+        if (pool.closed) throw e;
+        if (!last) { again.push(v); return; }
+      }
       if (v.timeline) v.seconds = v.timeline[1] / 1000;
       progress(++done, videos.length, v.path);
-    });
+    };
+    await inSteps(videos.length, 1, cores, gate, i => look(videos[i], false));
+    await inSteps(again.length, 1, 1, gate, k => look(again[k], true));
     s.seconds = new Map(videos.map(v => [v.path, v.seconds]));
   }
 

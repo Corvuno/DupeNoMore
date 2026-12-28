@@ -40,6 +40,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The time left counts the work ahead by size and only what still has to be read, looking through the videos included, at the speed of the last while; pauses don't count (src/core/timeLeft.js).
 
+- A video is gone through once, while it is read: its exact-copy code, the pictures it is compared by and what finding clips needs come out of that one time (lookThrough in src/core/clips.js). Every change there has to give byte for byte the same pictures, or what earlier scans kept is of no use any more. A file that can't be read while many others are is tried again after them, alone.
+
 - Words in the app are the normal ones of an application: Restore, Invert, Exceptions. Nothing clever, literal or wordy.
 
 - Looks: grey, green with blue buttons, and dark grey blue. What can be pressed and what is selected must stand out by colour, not by a shade of the same grey. Pictures are whole, at one height, with nothing over them.
@@ -56,9 +58,6 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 ## Noticed, not yet raised or settled
 
-- Reading videos is what makes a scan slow: each is opened some 14 to 20 times, and read twice in full. For videos up to a minute, one pass gives byte for byte the same pictures in 3 to 7 times less processor time (tried on four made-up videos). On a real scan the disk gave about 21 MB a second over 137 GB; how much of that is the many files read at once is not measured.
-
-- A video can be skipped with "spawn UNKNOWN": ffmpeg could not be started, seen once among fifty 8K videos read 16 at a time, so probably out of memory. It is not tried again in that scan, and not matched as an exact copy either.
 
 - The size and quality of a Photoshop file are taken from the small preview inside it, so it can lose from a smaller copy in Auto-select best. Not fixed; ask Kuno first.
 

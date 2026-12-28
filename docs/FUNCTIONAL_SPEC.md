@@ -116,6 +116,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - One scan finds copies that were resized, re-saved, converted, recolored, turned, mirrored, cropped, stretched, or given a border or text, and pictures that are only drawn or shot alike
 - The same method works for drawings, photos and videos
 - iPhone photos (HEIC), BMP and camera RAW files are compared like any other picture
+- A file that could not be opened while many others were is tried again after them, on its own
 - Files that could not be opened are counted and named after the scan; exact copies of them are still found
 
 **Solution:**
@@ -141,7 +142,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - Two videos of clearly different length are never called copies of each other
 
 **Solution:**
-- Every video is looked at once over its whole length and more closely in a few stretches; this is kept, so a next scan is fast
+- Every video is looked at over its whole length and more closely in a few stretches, in the same go as it is read; this is kept, so a next scan is fast
 - Videos that share details at the same distance in time are laid side by side: they must show the same picture, and what moves must move the same way at the same moment
 - Needs ffmpeg and "Include video files"
 

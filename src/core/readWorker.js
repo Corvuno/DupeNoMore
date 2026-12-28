@@ -5,15 +5,16 @@ const crypto = require('crypto');
 const sharp  = require('sharp');
 const { viewOf, VIEW_BYTES } = require('./fingerprint');
 const { withPicture } = require('./picture');
-const { frameAt, videoInfo } = require('./ffmpeg');
+const { frameAt } = require('./ffmpeg');
+const { lookThrough, keep } = require('./clips');
 const { measurePicture } = require('./quality');
 
 sharp.concurrency(1);      // one thread per picture: there is a reader for every core
 sharp.cache(false);
 
 const jobs = {
-  /** Read one file: its exact-copy code, facts and fingerprints. */
-  async read({ file, video, frames, ffmpeg }) {
+  /** Read one file: its exact-copy code, facts and fingerprints. dir: where to keep what clips.js needs of a video. */
+  async read({ file, video, frames, ffmpeg, dir }) {
     if (!video) {
       const bytes = await fs.promises.readFile(file);
       const md5 = crypto.createHash('md5').update(bytes).digest('hex');
@@ -22,18 +23,21 @@ const jobs = {
         return { md5, width: p.width, height: p.height, exif_date: p.exif_date, views: 1, prints: p.result };
       } catch (e) { return { md5, views: 0, problem: e.message }; }
     }
-    const md5 = await jobs.code({ file });
-    if (!ffmpeg) return { md5, views: 0, problem: 'ffmpeg is not installed' };
-    const info = await videoInfo(ffmpeg, file), prints = Buffer.alloc(frames * VIEW_BYTES);
+    if (!ffmpeg) return { md5: await jobs.code({ file }), views: 0, problem: 'ffmpeg is not installed' };
+    // Side by side, so that the disk gives the file once for both
+    const [code, looked] = await Promise.allSettled([jobs.code({ file }), lookThrough(ffmpeg, file, frames)]);
+    if (code.status === 'rejected') throw code.reason;
+    if (looked.status === 'rejected') throw looked.reason;
+    const md5 = code.value, { width, height, shots, timeline } = looked.value, prints = Buffer.alloc(frames * VIEW_BYTES);
+    keep(dir, md5, timeline);
     let views = 0;
-    for (let k = 0; k < frames; k++) {
-      const png = await frameAt(ffmpeg, file, info.seconds * (k + 0.5) / frames, 320);
+    for (const [k, png] of shots.entries()) {
       if (!png) continue;                       // stays empty, which matches nothing
       (await viewOf(sharp(png))).copy(prints, k * VIEW_BYTES);
       views++;
     }
-    if (!views) return { md5, width: info.width, height: info.height, views: 0, problem: 'no pictures could be read from this video' };
-    return { md5, width: info.width, height: info.height, views: frames, prints };
+    if (!views) return { md5, width, height, views: 0, problem: 'no pictures could be read from this video' };
+    return { md5, width, height, views: frames, prints };
   },
 
   /** What a picture really holds, see quality.js. Null when it can't be opened as a picture. */

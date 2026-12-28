@@ -39,7 +39,16 @@ class Readers {
   }
 
   _pump() {
-    while (this.waiting.length && (this.idle.length || this.all.size < this.size)) this._give(this.idle.pop() || this._open(), this.waiting.shift());
+    while (this.waiting.length && (this.idle.length || this.all.size < this.size)) {
+      let r;
+      try { r = this.idle.pop() || this._open(); }
+      catch (e) {                                // Windows has no room for another process: the ones there are go on
+        if (this.all.size) return;
+        this.waiting.shift().reject(e);
+        continue;
+      }
+      this._give(r, this.waiting.shift());
+    }
   }
 
   _open() {

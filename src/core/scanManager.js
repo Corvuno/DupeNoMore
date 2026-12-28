@@ -443,7 +443,7 @@ class ScanManager extends EventEmitter {
           this._log(state, `Hashing: ${done}/${files.length} (${percent}%), ${rate ? `${rate < 10 ? rate.toFixed(1) : Math.round(rate)} files/s, ` : ''}${left ? `about ${fmtDur(left)} left, ` : ''}${reused} already known`);
         }
         if (done % 25 === 0) this._emit(state, 'progress');
-      });
+      }, videos > 1 ? hashCache.timelinesDir() : null);
       this._log(state, `Read ${files.length} files in ${fmtDur(Date.now() - start)} (${reused} already known from an earlier scan)`);
       const missed = Object.values(unread).reduce((a, b) => a + b, 0);
       if (missed) this._log(state, `⚠ Skipped ${missed} file${missed > 1 ? 's' : ''} (${Object.entries(unread).map(([w, n]) => `${n} ${w}`).join(', ')}); they were left untouched`);
@@ -674,14 +674,14 @@ class ScanManager extends EventEmitter {
     this._emit(state, 'progress');
   }
 
-  /** The work ahead in reading: files no scan read before, and videos not yet looked through. */
+  /** The work ahead in reading: files no scan read before, and known videos that were never looked through. */
   _timeLeft(state, files, look) {
     const time = new TimeLeft(() => (state.pausedAt || Date.now()) - (state.pausedFor || 0));
     const kept = look ? keptIn(hashCache.timelinesDir()) : null;
     for (const f of files) {
       const code = hashCache.knows(f.path, f.mtime, f.size);
       if (!code) time.add(f.path, f);
-      if (look && f.video && !kept.has(code)) time.add(lookAt(f), f);
+      else if (look && f.video && !kept.has(code)) time.add(lookAt(f), f);
     }
     return time;
   }
