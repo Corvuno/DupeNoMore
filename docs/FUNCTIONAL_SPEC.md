@@ -158,6 +158,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Acceptance Criteria:**
 - One line on New scan says which files are scanned. "Change" opens the rules: pictures, videos or both, types, size, date of the file or of the photo, patterns to exclude, and Windows folders
 - "Only groups with new files" leaves out groups of which every file was in an earlier scan
+- "Read known files again" reads every file afresh, also those an earlier scan has read. It holds for one scan
 - "Reset" brings back the standard rules
 
 ---
@@ -341,6 +342,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 **Acceptance Criteria:**
 - A run is undone as a whole: files, groups and selections come back, also after a restart. An undo never overwrites a file and says what it couldn't bring back
 - When the file that has to stay is no longer on the disk, the others of its group are not removed, and the app says so
+- A picture that is no longer where the scan found it says "Not found on disk". A line above the results says how many there are, with a button to remove them from the results. When a drive is not connected it says that instead
 - The history lists earlier runs and can be saved as text. Files that were deleted permanently can't come back
 
 ### US-104: Trash

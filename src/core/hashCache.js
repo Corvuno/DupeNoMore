@@ -156,6 +156,19 @@ async function clear() {
   await ensureInit();
 }
 
+/** Forget what was read of these files, so that they are read again. */
+function forget(files) {
+  if (!db) return;
+  db.run('BEGIN');
+  for (const file of files) {
+    db.run('DELETE FROM quality WHERE md5 IN (SELECT md5 FROM files WHERE path=?)', [file]);
+    db.run('DELETE FROM files WHERE path=?', [file]);
+  }
+  db.run('COMMIT');
+  dirty = true;
+  flush();
+}
+
 /** Whether an earlier scan read this file as it is now. */
 const has = (file, mtime, size) => !!db && !!row('SELECT 1 AS yes FROM files WHERE path=? AND mtime=? AND size=?', [file, mtime, size]);
 
@@ -185,4 +198,4 @@ function stats() {
   return { count: row('SELECT COUNT(*) AS n FROM files', []).n, bytes: binEnd };
 }
 
-module.exports = { has, moveTo, timelinesDir, ensureInit, get, set, getQuality, setQuality, compact, clear, close, stats, codeOf, pathsOf };
+module.exports = { has, moveTo, timelinesDir, ensureInit, get, set, getQuality, setQuality, compact, forget, clear, close, stats, codeOf, pathsOf };

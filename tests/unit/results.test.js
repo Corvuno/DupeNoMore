@@ -2,7 +2,7 @@
 const path = require('path');
 const fs   = require('fs');
 const os   = require('os');
-const { getResultFiles, loadResult, deleteResult, dropMissing, saveChoices, loadChoices } = require('../../src/core/results');
+const { getResultFiles, loadResult, deleteResult, findMissing, dropMissing, saveChoices, loadChoices } = require('../../src/core/results');
 
 let tmpDir;
 beforeEach(() => { tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-res-')); });
@@ -90,6 +90,9 @@ test('files that are gone leave groups that never change, and those that end up 
     { source: gone, source_info: {}, matches: [{ path: gone2 }] },
   ]);
   const file = path.join(tmpDir, 'duplicates_m.json');
+  const seen = await findMissing(file);
+  expect({ ...seen, gone: seen.gone.sort() }).toEqual({ gone: [gone, gone2], away: [] });
+  expect(loadResult(file).groups).toHaveLength(3);      // only looking changes nothing
   expect((await dropMissing(file)).sort()).toEqual([gone, gone2]);
   const left = loadResult(file).groups.map(g => [{ path: g.source, ...g.source_info }, ...g.matches].filter(f => !f.out).map(f => f.path)).filter(g => g.length > 1);
   expect(left).toEqual([[a, b], [c, d]]);

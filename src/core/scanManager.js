@@ -307,6 +307,7 @@ class ScanManager extends EventEmitter {
         if (!moreToCome) { this._forget(state); state.status = 'done'; state.finishedAt = Date.now(); this._emit(state, 'done'); }
         return;
       }
+      if (fi.readAgain) { hashCache.forget(files.map(f => f.path)); this._log(state, 'Files that were read before are read again'); }
       saveFiles(dataDir, state.id, files);
     }
     state.fileCount = files.length;

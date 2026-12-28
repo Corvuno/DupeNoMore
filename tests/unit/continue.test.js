@@ -114,6 +114,16 @@ describe('Scans', () => {
     require('../../src/core/hashCache').close();
   }, 60000);
 
+  test('files that are known are only read again when that is asked for', async () => {
+    const at = await pictures(6), config = { folders: [{ path: at, active: true, recursive: true }], filters: { minSizeKB: 0, extensions: [] }, settings: {}, scan: { scanType: 'images' } };
+    const m = fresh(), known = async readAgain => {
+      const s = await until(m, await m.start({ ...config, filters: { ...config.filters, readAgain } }), x => x.status === 'done');
+      return Number(s.log.map(l => /\((\d+) already known/.exec(l.message || l.msg || l)).find(Boolean)[1]);
+    };
+    expect([await known(false), await known(false), await known(true), await known(false)]).toEqual([0, 6, 0, 6]);
+    require('../../src/core/hashCache').close();
+  }, 60000);
+
   test('a folder that is away does not look like deleted pictures, and the scan can still be continued', async () => {
     const at = await pictures(6), config = { folders: [{ path: at, active: true, recursive: true }, { path: 'Downloads', active: true }], filters: { minSizeKB: 0, extensions: [] }, settings: {}, scan: { scanType: 'images' } };
     let m = fresh();
