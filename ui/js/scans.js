@@ -95,7 +95,7 @@ const Scans = {
     if (chosen.skipped?.length) { const left = new Set(chosen.skipped); S.out.push(...groups().filter(g => paths(g).some(p => left.has(p))).map(g => ({ paths: paths(g) }))); _pool = null; }
     if (quiet && was) S.f = was;
     const back = Places.use(filename); await loadRuns(); refilter(); Saver.opened(); Scan.seen(filename);
-    await this.load(); go('results', quiet); back();
+    await this.load(); go('results', quiet); back(); lookMissing(filename);
   },
   drop(id) {
     const s = this.get(id), mine = s === this.now;
@@ -150,7 +150,7 @@ const Scan = {
   },
   redraw() { if (this.frame) return; this.frame = requestAnimationFrame(() => { this.frame = 0; drawBar(); if (HERE === 'run') PAGES.run().live(); if (HERE === 'results') drawGrow(); }); },
 
-  start() { return attempt(async () => { if (this.busy()) throw new Error('Another scan is still running.'); await NEW.saved(); this.shown = null; await API.startScan(); go('run'); }); },
+  start() { return attempt(async () => { if (this.busy()) throw new Error('Another scan is still running.'); await NEW.saved(); this.shown = null; await API.startScan(); NEW.file.readAgain = false; go('run'); }); },
   resume(id) { return attempt(async () => { if (this.busy()) throw new Error('Another scan is still running.'); this.shown = id; await API.continueScan(id); go('run'); }); },
   pause() { const s = this.live(); return s && attempt(() => API.tellScan(s.id, s.status === 'paused' ? 'resume' : 'pause')); },
   /* The results so far, as a result of their own. Again gives what was found since */

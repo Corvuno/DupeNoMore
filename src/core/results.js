@@ -17,7 +17,7 @@ function summary(full) {
     line.groupCount = parsed.groupCount || parsed.groups?.length || 0;
     line.scannedAt = parsed.scannedAt || null;
     line.totalFiles = parsed.totalFiles || 0;
-    line.folders = (parsed.scanConfig?.folders || []).filter(f => f.active !== false).map(f => f.path);
+    line.folders = (parsed.scanConfig?.folders || []).filter(f => f?.active !== false).map(f => f?.path || f).filter(p => typeof p === 'string');
     // A few pictures from all over it, to know a scan by
     const shown = (parsed.files || []).filter(f => f.width && !f.seconds && !f.out);
     line.sample = shown.filter((f, i) => i % Math.ceil(shown.length / 24) === 0).map(f => ({ path: f.path, md5: f.md5 }));
@@ -149,16 +149,22 @@ function deleteResult(filePath) {
   writeView(filePath, null);
 }
 
-/** Files moved or deleted outside the app since the scan stay out of the result from now on. Returns them. */
-async function dropMissing(filePath) {
+/** Which files of a result are no longer on the disk. away: drives that are not connected. */
+async function findMissing(filePath) {
   const result = loadResult(filePath), all = [...new Set(everyFile(result).filter(f => !f.out).map(f => f.path))], gone = new Set();
   for (let i = 0; i < all.length; i += 64) await Promise.all(all.slice(i, i + 64).map(async p => {
     try { await fs.promises.access(p); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') gone.add(p); }
   }));
   // A drive that isn't connected would look as if everything on it was deleted
-  for (const root of new Set([...gone].map(p => path.parse(p).root))) if (!fs.existsSync(root)) throw new Error(`${root} can't be found. Is the drive connected?`);
-  if (gone.size) markGone(filePath, gone);
-  return [...gone];
+  const away = [...new Set([...gone].map(p => path.parse(p).root))].filter(root => !fs.existsSync(root));
+  return { gone: [...gone], away };
+}
+/** Files moved or deleted outside the app since the scan stay out of the result from now on. Returns them. */
+async function dropMissing(filePath) {
+  const { gone, away } = await findMissing(filePath);
+  if (away.length) throw new Error(`${away[0]} can't be found. Is the drive connected?`);
+  if (gone.length) markGone(filePath, new Set(gone));
+  return gone;
 }
 
 /** Files that got another name. names: Map of old path to new path. */
@@ -235,4 +241,4 @@ function replaceResult(from, to, dataDir, name = to) {
   deleteResult(from); deleteChoices(dataDir, from);
 }
 
-module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, bringBack, dropMissing, renameIn, replaceResult, deleteResult, saveChoices, saveChoicesOf, restoreChoices, loadChoices, deleteChoices };
+module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, bringBack, findMissing, dropMissing, renameIn, replaceResult, deleteResult, saveChoices, saveChoicesOf, restoreChoices, loadChoices, deleteChoices };

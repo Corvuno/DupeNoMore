@@ -97,7 +97,10 @@ async function attempt(work) { try { return await work(); } catch (e) { toast(e.
 document.addEventListener('error', e => {
   const img = e.target; if (img.tagName !== 'IMG' || !img.src.includes('/api/thumbnail')) return;
   const p = new URL(img.src).searchParams.get('path'), box = document.createElement(isVideo(p) && !img.closest('.strip, .thumbs, .r-pics') ? 'video' : 'span');
+  // Not there any more, or there and not to be shown: the picture itself doesn't say
+  fetch(img.src, { method: 'HEAD' }).then(r => { if (r.status === 404) $$('.nopic').filter(x => x.dataset.p === p).forEach(notThere); }).catch(() => {});
   if (box.tagName === 'VIDEO') { box.muted = true; box.preload = 'metadata'; box.src = '/api/stream?path=' + encodeURIComponent(p); box.onerror = () => { const s = noPicture(p); box.replaceWith(s); }; }
   img.replaceWith(box.tagName === 'VIDEO' ? box : noPicture(p));
 }, true);
-const noPicture = p => { const s = document.createElement('span'); s.className = 'nopic'; s.textContent = (ReviewFilters.extOf(p) || 'file').toUpperCase(); return s; };
+const noPicture = p => { const s = document.createElement('span'); s.className = 'nopic'; s.dataset.p = p; s.textContent = (ReviewFilters.extOf(p) || 'file').toUpperCase(); if (SCAN.missing?.has(p)) notThere(s); return s; };
+const notThere = s => { s.textContent = 'Not found on disk'; s.classList.add('gone'); };

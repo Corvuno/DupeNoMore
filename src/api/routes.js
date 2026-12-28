@@ -28,7 +28,7 @@ function isPathAllowed(filePath) {
   });
 }
 const scanManager= require('../core/scanManager');
-const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, dropMissing, saveChoicesOf, loadChoices, deleteChoices } = require('../core/results');
+const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, findMissing, dropMissing, saveChoicesOf, loadChoices, deleteChoices } = require('../core/results');
 const { LOOK_ONLY, run, undoRun, listRuns, runsAsText, rename, listTrash, emptyTrash, trashDir } = require('../core/actions');
 const { look } = require('../core/folderLook');
 const hashCache  = require('../core/hashCache');
@@ -193,6 +193,7 @@ router.post('/scans/start', async (req, res) => {
   try {
     const config = configMgr.load(); // always fresh from disk
     const id = await scanManager.start(config);
+    if (config.filters.readAgain) configMgr.saveFilters({ ...config.filters, readAgain: false });
     res.json({ id });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -295,7 +296,12 @@ router.delete('/results/:filename', (req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Look on the disk which files of a result are gone, and leave them out from now on
+// Which files of a result are gone from the disk
+router.get('/results/:filename/missing', async (req, res) => {
+  try { res.json(await findMissing(resultPath(req.params.filename, configMgr.load()))); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+// The same, and leave them out from now on
 router.post('/results/:filename/missing', async (req, res) => {
   try { res.json({ gone: await dropMissing(resultPath(req.params.filename, configMgr.load())) }); }
   catch (e) { res.status(400).json({ error: e.message }); }

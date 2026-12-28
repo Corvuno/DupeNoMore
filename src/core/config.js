@@ -42,7 +42,8 @@ const DEFAULT_FILTERS = {
   extensions:         [],
   includeImages:      true,
   includeVideos:      false,
-  onlyNew:            false     // only groups with a file no earlier scan read
+  onlyNew:            false,    // only groups with a file no earlier scan read
+  readAgain:          false     // read files an earlier scan read once more; for one scan
 };
 
 // How pictures are matched has no settings: strictness is chosen on the Review page.
