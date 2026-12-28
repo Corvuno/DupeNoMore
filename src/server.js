@@ -156,6 +156,7 @@ scanManager.on('scan:any', ({ id, event, state }) => {
   broadcast({ type: 'scan:' + event, id, state });
 });
 
+scanManager.restore();
 server.listen(PORT, '127.0.0.1', () => {
   const pkg = JSON.parse(require('fs').readFileSync(require('path').join(__dirname,'../package.json'),'utf8'));
   console.log('');
@@ -175,7 +176,8 @@ server.listen(PORT, '127.0.0.1', () => {
 });
 
 // Graceful shutdown
-process.on('SIGINT', () => { server.close(() => process.exit(0)); });
-process.on('SIGTERM', () => { server.close(() => process.exit(0)); });
+// SIGHUP is what Windows sends when the window is closed.
+process.on('exit', () => scanManager.closing());
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(0));
 
 module.exports = { app, server };

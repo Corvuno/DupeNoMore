@@ -12,6 +12,7 @@
  */
 const path = require('path');
 const fs = require('fs');
+const { writeSafely } = require('./safeFile');
 const { getDataDir } = require('./config');
 const { VIEW_BYTES, FINGERPRINT_VERSION } = require('./fingerprint');
 const { QUALITY_VERSION } = require('./quality');
@@ -56,9 +57,8 @@ function ensureInit() { return ready || (ready = init()); }
 function flush() {
   if (!db || !dirty) return;
   try {
-    // Write next to it and swap, so a crash halfway leaves the old one whole
-    fs.writeFileSync(dbPath() + '.new', Buffer.from(db.export()));
-    fs.renameSync(dbPath() + '.new', dbPath());
+    fs.fsyncSync(bin);                           // the fingerprints first: the database points to them
+    writeSafely(dbPath(), Buffer.from(db.export()));
     dirty = false;
   } catch (e) { console.warn('[hash_cache] Save failed:', e.message); }
 }

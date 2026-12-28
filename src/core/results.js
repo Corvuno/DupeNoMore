@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const Grouping = require('../../ui/js/grouping');
 const relations = require('./relations');
+const { readJSON, writeJSON } = require('./safeFile');
 const { getDataDir } = require('./config');
 
 // The lines of the result list, kept until a file changes: reading a large result takes a moment
@@ -39,12 +40,12 @@ function getResultFiles(scansDir) {
 // they change with every move of a slider and a result can be large.
 const viewsPath = dir => path.join(dir, 'views.json');
 function readViews(dir) {
-  try { return JSON.parse(fs.readFileSync(viewsPath(dir), 'utf8')); } catch { return {}; }
+  return readJSON(viewsPath(dir), {});
 }
 function writeView(filePath, view) {
   const dir = path.dirname(filePath), views = readViews(dir), name = path.basename(filePath);
   if (view) views[name] = view; else if (views[name]) delete views[name]; else return;
-  fs.writeFileSync(viewsPath(dir), JSON.stringify(views, null, 2));
+  writeJSON(viewsPath(dir), views, 2);
 }
 
 // ── What a scan saves ────────────────────────────────────────────────────────
@@ -105,7 +106,7 @@ function loadResult(filePath, { level, checks } = {}) {
 // The groups follow from the files, the pairs and the user's marks, so they are not written next to them
 function saveResult(filePath, result) {
   const { groups, known, level, checks, ...rest } = result, live = Grouping.canRegroup(result);
-  fs.writeFileSync(filePath, JSON.stringify(live ? rest : result));
+  writeJSON(filePath, live ? rest : result);
   if (live) writeView(filePath, { level, checks, groupCount: result.groupCount });
 }
 
@@ -121,16 +122,17 @@ function saveView(filePath, { level, checks, groupCount }) {
 function saveQuality(filePath, found) {
   const result = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   for (const f of result.files || []) if (found.has(f.path)) f.quality = found.get(f.path);
-  fs.writeFileSync(filePath, JSON.stringify(result));
+  writeJSON(filePath, result);
 }
 
 /** Files that clean-up took away stay out of a result the slider can regroup. */
 function markGone(filePath, paths) {
   const result = loadResult(filePath);
-  if (!Grouping.canRegroup(result)) return;
+  if (!Grouping.canRegroup(result)) return null;
   for (const f of result.files) if (paths.has(f.path)) f.out = true;
   result.groupCount = Grouping.countAt(result, result.level).groups;
   saveResult(filePath, result);
+  return result.groupCount;
 }
 
 function deleteResult(filePath) {
@@ -192,54 +194,36 @@ function filterGroups(filePath, filterType, filterValue) {
   return { removed: before.length - result.groups.length, remaining: result.groups.length, missingFiles };
 }
 
-// Save/load selection overrides
+// ── What was chosen on the review page ───────────────────────────────────────
+// Per result, in three files: the marks (keep or remove), the groups that were deselected (by
+// group source path), and the files locked by hand or marked by the user.
+const paths = list => Array.isArray(list) ? list.filter(s => typeof s === 'string') : [];
+function choose(dataDir, name, resultFile, chosen) {
+  const p = path.join(dataDir, name), all = readJSON(p, {});
+  if (chosen) all[resultFile] = chosen; else if (resultFile in all) delete all[resultFile]; else return;
+  writeJSON(p, all);
+}
+const chosen = (dataDir, name, resultFile) => readJSON(path.join(dataDir, name), {})[resultFile];
+
 function saveOverrides(dataDir, resultFile, overrides) {
-  const overridesPath = path.join(dataDir, 'overrides.json');
-  let all = {};
-  try { all = JSON.parse(fs.readFileSync(overridesPath, 'utf8')); } catch {}
-  all[resultFile] = overrides;
-  fs.writeFileSync(overridesPath, JSON.stringify(all, null, 2));
+  if (!overrides || typeof overrides !== 'object') throw new Error('No choices given');     // never take that for "none"
+  choose(dataDir, 'overrides.json', resultFile, overrides);
 }
+const loadOverrides = (dataDir, resultFile) => chosen(dataDir, 'overrides.json', resultFile) || {};
 
-function loadOverrides(dataDir, resultFile) {
-  const overridesPath = path.join(dataDir, 'overrides.json');
-  try {
-    const all = JSON.parse(fs.readFileSync(overridesPath, 'utf8'));
-    return all[resultFile] || {};
-  } catch { return {}; }
-}
-
-// Save/load the groups the user deselected in the review screen (by group source path)
 function saveDeselectedGroups(dataDir, resultFile, sources) {
-  const p = path.join(dataDir, 'deselected-groups.json');
-  let all = {};
-  try { all = JSON.parse(fs.readFileSync(p, 'utf8')); } catch {}
-  const list = Array.isArray(sources) ? sources.filter(s => typeof s === 'string') : [];
-  if (list.length) all[resultFile] = list; else delete all[resultFile];
-  fs.writeFileSync(p, JSON.stringify(all, null, 2));
+  const list = paths(sources);
+  choose(dataDir, 'deselected-groups.json', resultFile, list.length ? list : null);
 }
+const loadDeselectedGroups = (dataDir, resultFile) => paths(chosen(dataDir, 'deselected-groups.json', resultFile));
 
-function loadDeselectedGroups(dataDir, resultFile) {
-  try {
-    const all = JSON.parse(fs.readFileSync(path.join(dataDir, 'deselected-groups.json'), 'utf8'));
-    return Array.isArray(all[resultFile]) ? all[resultFile] : [];
-  } catch { return []; }
-}
-
-// The rest of what was chosen on the review page: files locked by hand, and files the user marked
 function saveReviewed(dataDir, resultFile, { locked, decided }) {
-  const p = path.join(dataDir, 'reviewed.json'), paths = list => Array.isArray(list) ? list.filter(s => typeof s === 'string') : [];
-  let all = {};
-  try { all = JSON.parse(fs.readFileSync(p, 'utf8')); } catch {}
-  all[resultFile] = { locked: paths(locked), decided: paths(decided) };
-  if (!all[resultFile].locked.length && !all[resultFile].decided.length) delete all[resultFile];
-  fs.writeFileSync(p, JSON.stringify(all, null, 2));
+  const now = { locked: paths(locked), decided: paths(decided) };
+  choose(dataDir, 'reviewed.json', resultFile, now.locked.length || now.decided.length ? now : null);
 }
-
 function loadReviewed(dataDir, resultFile) {
-  let all = {};
-  try { all = JSON.parse(fs.readFileSync(path.join(dataDir, 'reviewed.json'), 'utf8')); } catch {}
-  return { locked: all[resultFile]?.locked || [], decided: all[resultFile]?.decided || [] };
+  const { locked = [], decided = [] } = chosen(dataDir, 'reviewed.json', resultFile) || {};
+  return { locked, decided };
 }
 
 module.exports = { saveReviewed, loadReviewed, packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };

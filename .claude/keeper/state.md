@@ -35,9 +35,13 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - Auto-select best keeps the file that holds the most of the picture, measured in the scan, not the most pixels. A change to it is measured on versions of public pictures first (the quality proof in tests/proof). It can't tell an enlargement by AI from a picture that really has that detail; that is accepted. A file that shows only a part of the picture loses to the whole one, by how much is missing: the saved pairs know that.
 
-- Scan flow, so a running scan is easy to get back to: the top-bar pill shows a running scan, turns into "Review N groups" when it finishes until opened; reopening the app mid-scan lands on that scan; the Run page shows only the live scan (or the last finished one when idle), older scans live under Recent scans.
+- A scan can always go on later, whatever ended it: a stop, a crash, the computer shut off. Every finished step is kept (reading, comparing, clips, file scans), the scan stays in sight with Continue until it is continued or discarded, and the outcome is the same as without the break. A file that is open when the app goes down twice is left out and named. A result opens again at the same group with the same sorting and filters. Everything a user chose is written so that a crash halfway leaves the old version whole (src/core/safeFile.js); new files with user data go through it too.
+
+- Scan flow, so a running scan is easy to get back to: the top-bar pill shows a running scan, turns into "Review N groups" when it finishes until opened; reopening the app mid-scan lands on that scan, and otherwise on the result that was open or the scan that broke off, whichever was last; the Run page shows only the live scan (when idle: scans that can be continued, and the last finished one), older scans live under Recent scans.
 
 ## Noticed, not yet raised or settled
+
+- Big scans sometimes crash for Kuno; the cause is not known. Memory stays flat while reading 1,500 pictures, and 29,000 went through on GitHub. The next crash leaves its trace in data/checkpoints (*.busy) and data/app.log.
 
 - Undo last brings back one file at a time, also after a run of many. "Set visible aside" takes all shown groups without saying how many, and they come back one by one.
 

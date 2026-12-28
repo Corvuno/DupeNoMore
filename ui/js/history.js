@@ -28,8 +28,7 @@ const History = (() => {
     try {
       allResults = await API.getResults();
       render('');
-      // Also surface any resumable checkpoints
-      loadCheckpoints();
+      loadUnfinished();
     } catch (e) {
       container.innerHTML = `<div class="hd-empty">Couldn't load scans</div>`;
     }
@@ -125,24 +124,20 @@ const History = (() => {
     render(document.getElementById('history-search')?.value.trim().toLowerCase() || '');
   }
 
-  async function loadCheckpoints() {
-    try {
-      // A checkpoint is written while a scan runs, so a scan that is still running or
-      // paused in this session also has one. Only the others were really interrupted.
-      const [all, live] = await Promise.all([API.getCheckpoints(), API.getScans().catch(() => [])]);
-      const busy = new Set(live.filter(s => s.status === 'running' || s.status === 'paused').map(s => s.id));
-      const cps = (all || []).filter(c => !busy.has(c.scanId));
-      if (!cps.length) return;
-      // Prepend a resumable banner to the list
-      const banner = document.createElement('div');
-      banner.className = 'hd-resume';
-      banner.innerHTML = `<span>⟳ ${cps.length} interrupted scan${cps.length>1?'s':''}</span><button class="hd-resume-btn">Resume</button>`;
-      banner.querySelector('.hd-resume-btn').addEventListener('click', async () => {
-        try { await API.resumeCheckpoint(cps[0].scanId); Shell.closeDrawer(); Shell.openRun(); }
-        catch (e) { toast('Could not resume: ' + e.message, 'error', 5000); }
-      });
-      container.prepend(banner);
-    } catch {}
+  // Scans that can be continued, above the finished ones
+  async function loadUnfinished() {
+    let open = [];
+    try { open = (await API.getScans()).filter(s => s.canContinue); } catch {}
+    if (!open.length) return;
+    container.querySelector('.hd-resume')?.remove();
+    const banner = document.createElement('div');
+    banner.className = 'hd-resume';
+    banner.innerHTML = `<span>${open.length} unfinished scan${open.length > 1 ? 's' : ''}</span><button class="hd-resume-btn">${open.length > 1 ? 'Show' : 'Continue'}</button>`;
+    banner.querySelector('.hd-resume-btn').addEventListener('click', async () => {
+      try { if (open.length === 1) await API.resumeCheckpoint(open[0].id); Shell.closeDrawer(); Shell.openRun(); }
+      catch (e) { toast(e.message, 'error', 6000); }
+    });
+    container.prepend(banner);
   }
 
   // Advanced tools popover (import/export state, incremental, import result)

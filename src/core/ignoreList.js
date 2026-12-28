@@ -7,17 +7,16 @@
  */
 const fs   = require('fs');
 const path = require('path');
+const { readJSON, writeJSON } = require('./safeFile');
 
 const fileOf = dataDir => path.join(dataDir, 'ignore.json');
 
 function load(dataDir) {
-  try { return JSON.parse(fs.readFileSync(fileOf(dataDir), 'utf8')); }
-  catch { return []; }
+  return readJSON(fileOf(dataDir), []);
 }
 
 function save(dataDir, entries) {
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(fileOf(dataDir), JSON.stringify(entries, null, 2));
+  writeJSON(fileOf(dataDir), entries, 2);
 }
 
 const keyOf = paths => [...paths].sort().join('|');

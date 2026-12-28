@@ -14,7 +14,15 @@
         init.headers.set('X-Session-Token', window.__SESSION_TOKEN__ || '');
       }
     }
-    return _fetch(input, init);
+    return _fetch(input, init).then(async res => {
+      // The app was started again while this page stayed open: take its new token and try once more
+      if (res.status !== 403 || !init.headers || typeof input !== 'string') return res;
+      const { token } = await _fetch('/api/session-token').then(r => r.json()).catch(() => ({}));
+      if (!token || token === init.headers.get('X-Session-Token')) return res;
+      window.__SESSION_TOKEN__ = token;
+      init.headers.set('X-Session-Token', token);
+      return _fetch(input, init);
+    });
   };
 })();
 
@@ -115,6 +123,8 @@ const API = (() => {
 const WS = (() => {
   let ws = null;
   const handlers = {};
+  let up = false;
+  const tell = msg => (handlers[msg.type] || []).forEach(fn => fn(msg));
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -128,7 +138,9 @@ const WS = (() => {
         if (any) any.forEach(fn => fn(msg));
       } catch {}
     };
-    ws.onclose = () => { setTimeout(connect, 2000); };
+    // 'down': the app itself stopped answering. When it is back, 'init' says what there is.
+    ws.onopen  = () => { up = true; };
+    ws.onclose = () => { if (up) { up = false; tell({ type: 'down' }); } setTimeout(connect, 2000); };
     ws.onerror = () => {};
   }
 

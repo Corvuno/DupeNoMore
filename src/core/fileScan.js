@@ -150,9 +150,11 @@ async function walkDir(dir, recursive, results, extensions, minSizeKB, maxSizeMB
 }
 
 // ── MD5 hashing ───────────────────────────────────────────────────────────────
-function md5File(filePath) {
-  const buf = fs.readFileSync(filePath);
-  return crypto.createHash('md5').update(buf).digest('hex');
+// In parts, so a file of many gigabytes neither fills the memory nor stops the app from answering
+async function md5File(filePath) {
+  const hash = crypto.createHash('md5');
+  for await (const part of fs.createReadStream(filePath, { highWaterMark: 1 << 20 })) hash.update(part);
+  return hash.digest('hex');
 }
 
 // ── Main scanner ──────────────────────────────────────────────────────────────
@@ -171,6 +173,8 @@ async function scanFiles({
   useVersionGroups = false,
   excludePatterns  = [],
   onProgress,
+  gate = async () => {},                            // waits while paused and throws when stopped
+  steps = { do: (name, work) => work() },           // what an earlier try left behind, see checkpoint.js
 }) {
   // 1. Collect
   onProgress?.('collect', 0, 0, 'Collecting files…');
@@ -183,13 +187,16 @@ async function scanFiles({
   let hashed = files;
   if (useMd5 || useVersionGroups) {
     hashed = [];
+    let shown = Date.now();
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
+      await gate();
       try {
-        const md5 = useMd5 ? md5File(f.path) : null;
+        const md5 = useMd5 ? await steps.do(`md5 ${f.path} ${f.size} ${f.mtime}`, () => md5File(f.path)) : null;
         hashed.push({ ...f, md5 });
       } catch { hashed.push({ ...f, md5: null }); }
-      if ((i+1) % 100 === 0) {
+      if ((i+1) % 100 === 0 || Date.now() - shown > 2000) {
+        shown = Date.now();
         onProgress?.('hash', i+1, files.length, `Hashing: ${i+1}/${files.length} (${Math.round((i+1)/files.length*100)}%)`);
         await new Promise(r => setImmediate(r));
       }
@@ -244,14 +251,20 @@ async function scanFiles({
   // 5. Name similarity groups
   if (useNameSimilarity) {
     const remaining = hashed.filter(f => !used.has(f.path));
-    for (let i = 0; i < remaining.length; i++) {
-      if (used.has(remaining[i].path)) continue;
-      const matches = [];
+    const about = crypto.createHash('md5').update(nameSimilarityThreshold + remaining.map(f => f.path).join('\n')).digest('hex');
+    const looksLike = i => {
+      const found = [];
       for (let j = i+1; j < remaining.length; j++) {
         if (used.has(remaining[j].path)) continue;
         const sim = nameSimilarity(remaining[i].path, remaining[j].path);
-        if (sim >= nameSimilarityThreshold) matches.push({ ...remaining[j], similarity: sim });
+        if (sim >= nameSimilarityThreshold) found.push([j, sim]);
       }
+      return found;
+    };
+    let rested = Date.now();
+    for (let i = 0; i < remaining.length; i++) {
+      if (used.has(remaining[i].path)) continue;
+      const matches = (await steps.do(`names ${about} ${i}`, () => looksLike(i))).map(([j, similarity]) => ({ ...remaining[j], similarity }));
       if (matches.length > 0) {
         matches.sort((a, b) => b.similarity - a.similarity);
         groups.push(makeGroup('name_similar', 2, 'probable', remaining[i], matches, m => ({
@@ -260,7 +273,12 @@ async function scanFiles({
         used.add(remaining[i].path);
         matches.forEach(m => used.add(m.path));
       }
-      if ((i+1) % 200 === 0) await new Promise(r => setImmediate(r));
+      if (Date.now() - rested > 100) {
+        onProgress?.('compare', i+1, remaining.length, `Comparing names: ${i+1}/${remaining.length}`);
+        await new Promise(r => setImmediate(r));
+        await gate();
+        rested = Date.now();
+      }
     }
   }
 

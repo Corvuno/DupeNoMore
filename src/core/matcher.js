@@ -7,8 +7,10 @@
  * checks count, and how strict, is set on the finished result (ui/js/grouping.js).
  * Pictures and videos go through the same steps; a video is simply a row of pictures.
  */
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const { VIEW_BYTES } = require('./fingerprint');
 const { TABLES, KEYS, REC, MAX_POINTS, friends } = require('./candidates');
@@ -18,6 +20,10 @@ const { buildIndex, isShorter, TABLES: CLIP_TABLES } = require('./clips');
 const { WIDTH } = require('../../ui/js/grouping');
 
 const VIDEO_FRAMES = 12;
+// Saved steps are only good for the code that made them
+const CODE = crypto.createHash('md5');
+for (const f of ['fingerprint', 'candidates', 'similarity', 'pairs', 'clips', 'matcher', 'matchWorker']) CODE.update(fs.readFileSync(path.join(__dirname, f + '.js')));
+const MADE_BY = CODE.digest('hex');
 const LOOK = { whole: { least: 0.8, keep: 40 }, points: { least: 6, keep: 30 }, colours: { least: 0.9, keep: 15 } };
 
 class Pool {
@@ -26,7 +32,7 @@ class Pool {
     this.workers = Array.from({ length: size }, () => {
       const w = new Worker(path.join(__dirname, 'matchWorker.js'), { workerData });
       w.on('message', m => this._done(w, m));
-      w.on('error', e => { for (const c of this.calls.values()) c.reject(e); this.close(); });
+      w.on('error', e => { this.close(e); });
       return w;
     });
     this.idle = [...this.workers];
@@ -59,10 +65,10 @@ class Pool {
   each(job, args) {
     return Promise.all(this.workers.map(w => new Promise((resolve, reject) => this._send(w, { job, args, resolve, reject, broadcast: true }))));
   }
-  close() {
+  close(why = new Error('Stopped')) {
     if (this.closed) return;
     this.closed = true;
-    for (const c of [...this.calls.values(), ...this.waiting]) c.reject(new Error('Stopped'));
+    for (const c of [...this.calls.values(), ...this.waiting]) c.reject(why);
     this.calls.clear(); this.waiting = [];
     this.workers.forEach(w => w.terminate());
   }
@@ -97,15 +103,35 @@ function arrange(buf, bytes, from) {
   });
 }
 
+const keyOf = what => crypto.createHash('md5').update(MADE_BY + JSON.stringify(what)).digest('hex');
+
 class Matcher {
-  /** gate: awaited between pieces of work; it waits while paused and throws when stopped. */
-  constructor({ gate = async () => {}, cores = os.cpus().length } = {}) {
-    this.gate = gate;
+  /**
+   * gate: awaited between pieces of work; it waits while paused and throws when stopped.
+   * steps, busy: what an earlier try at this scan left behind, see checkpoint.js.
+   */
+  constructor({ gate = async () => {}, cores = os.cpus().length, steps = { do: (name, work) => work() }, busy = null } = {}) {
+    this.gate = gate; this.steps = steps; this.busy = busy;
     this.cores = Math.max(1, Math.min(32, cores));
     this.ffmpeg = findFfmpeg();
     this.pool = new Pool(this.cores, { ffmpeg: this.ffmpeg });
   }
   close() { this.pool.close(); }
+
+  /** Run a job that opens a file. If that file brings the app down, busy will know. */
+  async _open(job, args) {
+    if (this.busy?.blamed.has(args.file)) throw Object.assign(new Error('it made the app crash twice, so it is left out'), { code: 'CRASHES' });
+    this.busy?.start(args.file);
+    try { return await this.pool.run(job, args); }
+    finally { if (!this.pool.closed) this.busy?.done(args.file); }
+  }
+  /** Files that were open when the app went down go first, one by one, and then the others side by side. */
+  async _each(files, width, fn) {
+    const alone = new Set();
+    if (this.busy?.suspects.size) files.forEach((f, i) => { if (this.busy.suspects.has(f)) alone.add(i); });
+    for (const i of alone) { await this.gate(); await fn(i); }
+    await inSteps(files.length, 1, width, this.gate, async i => { if (!alone.has(i)) await fn(i); });
+  }
 
   /**
    * Read every file. files: [{ path, mtime, size, video }]; cache: hashCache or null.
@@ -119,7 +145,7 @@ class Matcher {
     });
     for (const s of this.store) {
       const bytes = s.frames * VIEW_BYTES;
-      await inSteps(s.list.length, 1, this.cores * 2, this.gate, async i => {
+      await this._each(s.list.map(f => f.path), this.cores * 2, async i => {
         const f = s.list[i], place = Buffer.from(s.views, i * bytes, bytes);
         let facts = cache?.get(f.path, f.mtime, f.size, place), known = !!facts;
         // Files that showed no picture are worth another try once ffmpeg is there
@@ -127,7 +153,7 @@ class Matcher {
         if (facts?.views <= 0) facts = { ...facts, views: 0, problem: 'it could not be opened as a picture' };
         if (!facts) {
           try {
-            const { prints, ...rest } = await this.pool.run('read', { file: f.path, video: f.video, frames: s.frames });
+            const { prints, ...rest } = await this._open('read', { file: f.path, video: f.video, frames: s.frames });
             facts = rest;
             if (prints) place.set(prints);
             cache?.set(f.path, f.mtime, f.size, facts.problem && !this.ffmpeg ? { ...facts, views: -1 } : facts, place);
@@ -154,8 +180,8 @@ class Matcher {
     }
     const list = [...todo];
     let done = 0;
-    await inSteps(list.length, 1, this.cores, this.gate, async i => {
-      const [md5, file] = list[i], quality = await this._safely(this.pool.run('measure', { file }));
+    await this._each(list.map(([, file]) => file), this.cores, async i => {
+      const [md5, file] = list[i], quality = await this._safely(this._open('measure', { file }));
       if (quality) { found.set(md5, quality); cache?.setQuality(md5, quality); }
       progress(++done, list.length);
     });
@@ -184,8 +210,9 @@ class Matcher {
       const items = from.map(i => s.list[i].path);
       arrange(new Uint8Array(s.views), s.frames * VIEW_BYTES, from);
       const length = items.map(p => s.seconds?.get(p) || 0);
+      const about = keyOf([s.frames, LOOK, from.map(i => s.facts[i].md5), length]);
       const apart = (a, b) => isShorter(length[a], length[b]) || isShorter(length[b], length[a]);
-      for (const [a, b, ...rest] of await this._compareItems(s, items.length, apart, share => progress?.(Math.round(before + share * s.list.length), total))) {
+      for (const [a, b, ...rest] of await this._compareItems(s, items.length, about, apart, share => progress?.(Math.round(before + share * s.list.length), total))) {
         pairs.push([items[a], items[b], ...rest]);
       }
       before += s.list.length;
@@ -227,9 +254,10 @@ class Matcher {
    *   seconds: Map of path to length }.
    */
   async clips(progress = () => {}) {
-    const { pool, gate, cores, videos = [] } = this, n = videos.length, clips = [];
+    const { pool, gate, cores, steps, videos = [] } = this, n = videos.length, clips = [];
     this.looked = [];                            // for the proof
     if (videos.filter(v => v.timeline).length < 2) return { clips, seconds: new Map() };
+    const about = keyOf(videos.map(v => [v.md5, v.seconds]));
     const index = buildIndex(videos.map(v => v.timeline));
     await pool.each('clipIndex', index);
     await inSteps(CLIP_TABLES, 1, cores, gate, t => pool.run('clipTable', { t }));
@@ -237,7 +265,7 @@ class Matcher {
     const tries = new Map();
     await inSteps(n, 1, cores, gate, async video => {
       if (!videos[video].timeline) return;
-      for (const g of await pool.run('guesses', { video, timeline: videos[video].timeline })) {
+      for (const g of await steps.do(`${about} guesses ${video}`, () => pool.run('guesses', { video, timeline: videos[video].timeline }))) {
         const id = video * n + g.video;
         tries.set(id, [...(tries.get(id) || []), g]);
       }
@@ -246,7 +274,7 @@ class Matcher {
     let done = 0;
     await inSteps(list.length, 1, cores, gate, async k => {
       const [id, places] = list[k], clip = videos[Math.floor(id / n)], long = videos[id % n];
-      const hit = await this._safely(pool.run('clip', { clip: clip.path, long: long.path, starts: places.map(p => p.start), seconds: clip.seconds }));
+      const hit = await steps.do(`${about} clip ${id}`, () => this._safely(pool.run('clip', { clip: clip.path, long: long.path, starts: places.map(p => p.start), seconds: clip.seconds })));
       this.looked.push({ clip: clip.path, long: long.path, places, hit: hit?.start ?? null });
       if (hit) clips.push([clip.path, long.path, ...hit.numbers, hit.start, Math.round(clip.seconds * 10) / 10, hit.movement]);
       progress(++done, list.length);
@@ -255,9 +283,9 @@ class Matcher {
     return { clips, seconds: this.store[1].seconds };
   }
 
-  async _compareItems(s, size, apart, progress) {
+  async _compareItems(s, size, about, apart, progress) {
     if (size < 2) return [];
-    const { pool, gate, cores } = this, n = size * s.frames, F = Float32Array.BYTES_PER_ELEMENT;
+    const { pool, gate, cores, steps } = this, n = size * s.frames, F = Float32Array.BYTES_PER_ELEMENT;
     const tables = Array.from({ length: TABLES }, () => ({
       starts: new Uint32Array(new SharedArrayBuffer((KEYS + 1) * 4)),
       items:  new Uint32Array(new SharedArrayBuffer(n * MAX_POINTS * 4)),
@@ -268,7 +296,7 @@ class Matcher {
 
     const detail = new Set(), alike = new Set();
     await inSteps(n, 32, cores, gate, async (from, to) => {
-      const found = await pool.run('look', { from, to, ...LOOK });
+      const found = await steps.do(`${about} look ${from}`, () => pool.run('look', { from, to, ...LOOK }));
       found.detail.forEach(p => { if (!apart(Math.floor(p / size), p % size)) detail.add(p); });
       found.alike.forEach(p => { if (!apart(Math.floor(p / size), p % size)) alike.add(p); });
       progress(0.3 * to / n);
@@ -276,17 +304,18 @@ class Matcher {
     detail.forEach(p => alike.delete(p));
     const pairs = [];
     let all = detail.size + alike.size, done = 0;
-    const run = (list, only) => inSteps(list.length, s.frames > 1 ? 4 : 200, cores, gate, async (from, to) => {
-      const rows = await pool.run('compare', { pairs: list.slice(from, to), size, alike: only });
+    // Sorted, so the same steps come back when a scan goes on after it broke off
+    const run = (list, name, only = false) => list.sort() && inSteps(list.length, s.frames > 1 ? 4 : 200, cores, gate, async (from, to) => {
+      const rows = await steps.do(`${about} ${name} ${from}`, () => pool.run('compare', { pairs: list.slice(from, to), size, alike: only }));
       for (let i = 0; i < rows.length; i += WIDTH) pairs.push([...rows.subarray(i, i + WIDTH)]);
       done += to - from;
       progress(0.3 + 0.7 * done / all);
     });
-    await run(Float64Array.from(detail), false);
-    await run(Float64Array.from(alike), true);
+    await run(Float64Array.from(detail), 'detail');
+    await run(Float64Array.from(alike), 'alike', true);
     const more = friends(pairs.filter(alikeEnough), (a, b) => detail.has(a * size + b) || alike.has(a * size + b) || apart(a, b));
     all += more.length;
-    await run(Float64Array.from(more, ([a, b]) => a * size + b), false);
+    await run(Float64Array.from(more, ([a, b]) => a * size + b), 'friends');
     this.compared = (this.compared || 0) + detail.size + alike.size + more.length;
     // Workers finish in any order; sort so the same files always give the same result
     return pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]);

@@ -6,12 +6,13 @@ const { v4: uuidv4 } = require('uuid');
 const { collectFiles }   = require('./collector');
 const { isVideoFile }    = require('./fileTypes');
 const { Matcher }        = require('./matcher');
-const { packResult }     = require('./results');
+const { packResult, markGone } = require('./results');
 const Grouping           = require('../../ui/js/grouping');
 const relations          = require('./relations');
 const hashCache          = require('./hashCache');
 const configMgr          = require('./config');
-const { saveCheckpoint, loadCheckpoint, deleteCheckpoint } = require('./checkpoint');
+const { writeJSON }      = require('./safeFile');
+const { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, Steps, Busy } = require('./checkpoint');
 
 const MAX_CONCURRENT_SCANS = 3;
 
@@ -37,8 +38,31 @@ class ScanManager extends EventEmitter {
       finishedAt:   s.finishedAt,
       groupCount:   s.groupCount,
       error:        s.error,
-      checkpointId: s.checkpointId || null
+      checkpointId: s.checkpointId || null,
+      // A scan that is not going on but can: it broke off, failed, or was stopped (also before the app was closed)
+      canContinue:  !!s.saved && ['interrupted', 'aborted', 'error'].includes(s.status),
+      stopped:      !!s.stopped,
+      savedAt:      s.savedAt || null,
+      folders:      (s.config?.folders || []).filter(f => f.active !== false).map(f => f.path)
     };
+  }
+
+  /** Bring back the scans that did not get to their end before the app closed. Called once, at the start. */
+  restore() {
+    for (const c of listCheckpoints(configMgr.getDataDir())) {
+      if (this.scans.has(c.scanId)) continue;
+      const progress = c.progress || { phase: c.phase || 'hash', percent: 0, current: 0, total: c.fileCount };
+      this.scans.set(c.scanId, {
+        id: c.scanId, status: 'interrupted', phase: progress.phase, progress, log: [], resultFile: null, interimFile: null,
+        startedAt: c.startedAt || Date.parse(c.savedAt) || Date.now(), finishedAt: Date.parse(c.savedAt) || Date.now(),
+        groupCount: 0, error: null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
+      });
+    }
+  }
+
+  /** The app is about to close on purpose. */
+  closing() {
+    for (const s of this.scans.values()) if (s.status === 'running' || s.status === 'paused') { this._remember(s, true); s.busy?.calm(); }
   }
 
   async start(config, resumeCheckpointId = null) {
@@ -83,9 +107,10 @@ class ScanManager extends EventEmitter {
       state.status    = 'error';
       state.error     = err.message;
       state.finishedAt = Date.now();
+      this._remember(state, true);
       this._log(state, `ERROR: ${err.message}`);
       this._emit(state, 'error');
-    });
+    }).finally(() => this._letGo(state));
 
     return id;
   }
@@ -108,19 +133,57 @@ class ScanManager extends EventEmitter {
   abort(id)   {
     const s = this.scans.get(id);
     if (s) {
-      s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now();
+      s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now(); s.stopped = true;
+      this._remember(s, true);
+      s.busy?.calm();
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
       s.matcher?.close();
+      this._letGo(s);
       this._emit(s, 'aborted');
     }
   }
-  dismiss(id) { this.scans.delete(id); }
+  /** Take a scan off the list. One that could still go on is given up with that. */
+  dismiss(id) {
+    const s = this.scans.get(id);
+    if (s && s.saved && s.status !== 'running' && s.status !== 'paused') this._forget(s);
+    this.scans.delete(id);
+    this.emit('scan:any', { id, event: 'dismissed', state: null });
+  }
+
+  // ── Being able to go on later ────────────────────────────────────────────────
+  // How far it is, every few seconds
+  _remember(s, now = false) {
+    if (!s.saved || (!now && Date.now() - s.rememberedAt < 3000)) return;
+    s.rememberedAt = Date.now(); s.rememberedPhase = s.progress.phase; s.savedAt = new Date().toISOString();
+    try {
+      saveCheckpoint(configMgr.getDataDir(), s.id, {
+        config: s.config, progress: s.progress, phase: s.phase, startedAt: s.startedAt, savedAt: s.savedAt,
+        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null
+      });
+    } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
+  }
+  _letGo(s) { s.steps?.close(); s.busy?.close(); }
+  _forget(s) { this._letGo(s); s.saved = false; deleteCheckpoint(configMgr.getDataDir(), s.id); }
 
   // ── Core scan logic ──────────────────────────────────────────────────────────
   async _runScan(state, resumeCheckpointId) {
     const { config } = state;
-    const dataDir  = configMgr.getDataDir();
-    const scansDir = configMgr.getScansDir(config);
+    const dataDir = configMgr.getDataDir(), before = resumeCheckpointId && loadCheckpoint(dataDir, resumeCheckpointId);
+
+    const folders = (config.folders || []).filter(f => f.active !== false);
+    if (folders.length === 0) throw new Error('No active folders configured');
+    if (before) {
+      // Without this, a drive that is not connected would look like everything on it was deleted
+      const away = folders.find(f => !fs.existsSync(f.path));
+      if (away) throw new Error(`${away.path} can't be found. Is its drive connected? You can continue the scan when it is back.`);
+      this._log(state, 'Going on where the scan was');
+    }
+    state.pictures = before?.pictures || null;
+    state.fileCount = before?.fileCount || 0;
+    state.steps = new Steps(dataDir, state.id);
+    state.busy  = new Busy(dataDir, state.id);
+    state.saved = true;
+    this._remember(state, true);
 
     // ── Route to file scanner if scanType = 'files' ───────────────────────────
     const scanType = (config.scan || {}).scanType || 'images';
@@ -129,10 +192,14 @@ class ScanManager extends EventEmitter {
     }
     if (scanType === 'both') {
       // Run image scan first, then file scan, merge results
-      await this._runImageScan(state, resumeCheckpointId, true);
+      if (state.pictures && fs.existsSync(state.pictures)) this._log(state, 'The pictures were already done');
+      else {
+        await this._runImageScan(state, resumeCheckpointId, true);
+        state.pictures = state.resultFile;
+        this._remember(state, true);
+      }
       if (!state.aborted && state.status !== 'error') {
-        const imageScanFile = state.resultFile;
-        await this._runFileScan(state, imageScanFile);
+        await this._runFileScan(state, state.pictures);
       }
       return;
     }
@@ -154,13 +221,13 @@ class ScanManager extends EventEmitter {
     this._log(state, `Folders: ${folders.map(f => f.path).join(' | ')}`);
 
     // ── Phase 1: Collect ──────────────────────────────────────────────────────
-    // A checkpoint only holds the file list: every file read so far is in the cache
-    let files = resumeCheckpointId && loadCheckpoint(dataDir, resumeCheckpointId)?.files;
+    // A scan that goes on keeps its list of files: what was compared so far belongs to that list
+    let files = resumeCheckpointId && loadFiles(dataDir, resumeCheckpointId), gone = new Set();
     if (files?.length) {
+      gone = await this._lookAgain(files);
       this._log(state, `Resuming with ${files.length} files; what was already read is reused`);
     } else {
       this._setPhase(state, 'collect', 'Collecting files...');
-      if (folders.length === 0) throw new Error('No active folders configured');
       files = await collectFiles(folders.map((f,i) => ({ ...f, index: i })), fi, msg => {
         this._log(state, `[collect] ${msg.message}`);
       });
@@ -168,15 +235,16 @@ class ScanManager extends EventEmitter {
       if (state.aborted) return;
       if (files.length === 0) {
         this._log(state, 'No files found matching filters');
-        if (!moreToCome) { state.status = 'done'; state.finishedAt = Date.now(); this._emit(state, 'done'); }
+        if (!moreToCome) { this._forget(state); state.status = 'done'; state.finishedAt = Date.now(); this._emit(state, 'done'); }
         return;
       }
-      saveCheckpoint(dataDir, state.id, { phase: 'hash', files, config, savedAt: new Date().toISOString() });
+      saveFiles(dataDir, state.id, files);
     }
+    state.fileCount = files.length;
     files.forEach(f => { f.video = isVideoFile(path.extname(f.path)); });
 
     const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
-    const matcher = state.matcher = new Matcher({ gate });
+    const matcher = state.matcher = new Matcher({ gate, steps: state.steps, busy: state.busy });
     let found;
     try {
       // ── Phase 2: Read ───────────────────────────────────────────────────────
@@ -190,9 +258,9 @@ class ScanManager extends EventEmitter {
         done++;
         if (fromCache) reused++;
         if (facts.error) {
-          const why = /EACCES|EPERM/.test(facts.code) ? 'no permission' : facts.code === 'ENOENT' ? 'missing' : 'unreadable';
+          const why = /EACCES|EPERM/.test(facts.code) ? 'no permission' : facts.code === 'ENOENT' ? 'missing' : facts.code === 'CRASHES' ? 'left out because it makes the app crash' : 'unreadable';
           unread[why] = (unread[why] || 0) + 1;
-          this._log(state, `[warn] Cannot read ${path.basename(file.path)}: ${facts.error}`);
+          this._log(state, facts.code === 'CRASHES' ? `⚠ Skipped ${file.path}: ${facts.error}` : `[warn] Cannot read ${path.basename(file.path)}: ${facts.error}`);
         } else if (facts.problem && (!file.video || matcher.ffmpeg)) {
           noPicture.push(file);
           this._log(state, `[warn] ${path.basename(file.path)} is only matched as an exact copy: ${facts.problem}`);
@@ -262,11 +330,12 @@ class ScanManager extends EventEmitter {
     this._setPhase(state, 'save', 'Saving results...');
     const result = packResult(files, { ...found, marked: relations.belonging(dataDir, files) });
     const resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);
-    fs.writeFileSync(resultFile, JSON.stringify({
+    writeJSON(resultFile, {
       version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: config, totalFiles: files.length, ...result
-    }));
+    });
+    if (gone.size) result.groupCount = markGone(resultFile, gone) ?? result.groupCount;
     this._log(state, `Found ${result.groupCount} duplicate groups. Results saved to ${path.basename(resultFile)}`);
-    deleteCheckpoint(dataDir, state.id);
+    if (!moreToCome) this._forget(state);
 
     state.resultFile  = resultFile;
     state.groupCount  = result.groupCount;
@@ -307,6 +376,7 @@ class ScanManager extends EventEmitter {
 
     const { scanFiles } = require('./fileScan');
     this._setPhase(state, 'collect', 'Collecting files…');
+    const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
 
     try {
       const result = await scanFiles({
@@ -323,11 +393,13 @@ class ScanManager extends EventEmitter {
         wildcardLogic:           fso.wildcardLogic || 'or',
         useVersionGroups:        fso.useVersionGroups || false,
         excludePatterns:         config.filters?.excludePatterns || [],
+        gate, steps:             state.steps,
         onProgress: (phase, done, total, msg) => {
           if (state.aborted) return;
-          if (phase === 'collect') this._setPhase(state, 'collect', msg);
+          if (phase === 'collect') { state.fileCount = total; this._setPhase(state, 'collect', msg); }
+          if (phase !== 'collect') state.phase = phase;
           if (phase === 'hash')    this._setProgress(state, 'hash', total ? Math.round(done/total*100) : 0, done, total);
-          if (phase === 'compare') this._setProgress(state, 'compare', 0, done, total);
+          if (phase === 'compare') this._setProgress(state, 'compare', total ? Math.round(done/total*100) : 0, done, total);
           // Skip duplicate consecutive identical messages
           const lastLog = state.log[state.log.length - 1];
           if (!lastLog || lastLog.message !== msg) this._log(state, msg);
@@ -343,14 +415,16 @@ class ScanManager extends EventEmitter {
         const pictures = JSON.parse(fs.readFileSync(existingResultFile, 'utf8'));
         groupCount += pictures.groupCount;
         merged = { ...pictures, scanType: 'both', fixed: result.groups };
-        fs.unlinkSync(existingResultFile);     // replaced by the combined result below
       }
       const { groups } = result;
       const fn = `duplicates_${stamp()}.json`;
-      fs.writeFileSync(path.join(scansDir, fn), JSON.stringify({
+      writeJSON(path.join(scansDir, fn), {
         version: '1.0.0', scannedAt: new Date().toISOString(), scanConfig: config, ...merged,
         totalFiles: result.totalFiles, groupCount
-      }));
+      });
+      // The pictures on their own are part of the combined result now
+      if (existingResultFile && path.basename(existingResultFile) !== fn) fs.rmSync(existingResultFile, { force: true });
+      this._forget(state);
 
       state.resultFile  = fn;
       state.groupCount  = groupCount;
@@ -362,12 +436,25 @@ class ScanManager extends EventEmitter {
 
       this._emit(state, 'done');
     } catch(e) {
+      if (state.aborted) return;
       state.status  = 'error';
       state.error   = e.message;
       state.finishedAt = Date.now();
+      this._remember(state, true);
       this._log(state, `ERROR: ${e.message}`);
       this._emit(state, 'error');
     }
+  }
+
+  // The files of a scan that goes on may have changed meanwhile. A changed one is read again.
+  // Returns those that are gone; they stay in the list, so what was compared stays good.
+  async _lookAgain(files) {
+    const gone = new Set();
+    for (let i = 0; i < files.length; i += 64) await Promise.all(files.slice(i, i + 64).map(async f => {
+      try { const now = await fs.promises.stat(f.path); f.size = now.size; f.mtime = Math.floor(now.mtimeMs); }
+      catch (e) { if (e.code === 'ENOENT') gone.add(f.path); }
+    }));
+    return gone;
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -385,13 +472,14 @@ class ScanManager extends EventEmitter {
 
   _setPhase(state, phase, message) {
     state.phase = phase;
-    state.progress.phase = phase;
+    this._setProgress(state, phase, 0, 0, 0);
     this._log(state, message);
     this._emit(state, 'progress');
   }
 
   _setProgress(state, phase, percent, current, total) {
     state.progress = { phase, percent, current, total };
+    this._remember(state, state.rememberedPhase !== phase);
   }
 
   _log(state, message) {

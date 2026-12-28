@@ -25,6 +25,7 @@ const Shell = (() => {
     if (!t) return;
     el(t.el).classList.remove('hidden');
     view = v;
+    Where.set(v);
 
     const mod = t.mod && t.mod();
     if (mod) {
@@ -80,6 +81,14 @@ const Shell = (() => {
            toggleDrawer, openDrawer, closeDrawer, current: () => view };
 })();
 
+// What was on screen last, so the app opens there again
+const Where = (() => {
+  const KEY = 'dnm-where';
+  const get = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  const set = (view, file = get().file) => { try { localStorage.setItem(KEY, JSON.stringify({ view, file, at: Date.now() })); } catch {} };
+  return { get, set };
+})();
+
 const Nav = {
   go(page) {
     switch (page) {
@@ -127,7 +136,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   // While a scan runs it reads "Scanning 42%" (or "Paused") and opens the Run page.
   // When a scan finishes with duplicates it turns into "Review N groups" and opens
   // that result, until it is opened or another scan starts. A failed scan shows
-  // "Scan failed" and opens the Run page, where its log is.
+  // "Scan failed" and opens the Run page, where its log is. One that broke off or was
+  // stopped reads "Continue scan" until it is continued or discarded there.
   const liveBtn = el('tb-live'), liveLabel = el('tb-live-label');
   const scans = new Map();
   const SEEN_KEY = 'dnm-seen-scans';
@@ -141,13 +151,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   const fileOf = s => s.resultFile ? s.resultFile.split(/[\\/]/).pop() : null;
   let pillTarget = null;   // { kind: 'run' } | { kind: 'review', scan }
 
+  let down = false;        // the app itself doesn't answer
+
   function refreshLive() {
     const all = [...scans.values()];
     const running = all.filter(isLive);
     const latest = all.filter(s => !isLive(s) && !seen.has(s.id))
                       .sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))[0];
-    liveBtn?.classList.remove('tb-scan-review', 'tb-scan-failed');
-    if (running.length) {
+    liveBtn?.classList.remove('tb-scan-review', 'tb-scan-failed', 'tb-scan-broke');
+    if (down) {
+      liveLabel.textContent = '⚠ App not running';
+      liveBtn?.classList.add('tb-scan-failed');
+      pillTarget = { kind: 'run' };
+    } else if (running.length) {
       const s = running[0];
       const pct = s.progress?.total ? Math.round((s.progress.current / s.progress.total) * 100) : null;
       const verb = s.status === 'paused' ? 'Paused' : 'Scanning';
@@ -161,6 +177,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       liveLabel.textContent = '⚠ Scan failed';
       liveBtn?.classList.add('tb-scan-failed');
       pillTarget = { kind: 'run', scan: latest };
+    } else if (all.some(s => s.canContinue)) {
+      liveLabel.textContent = 'Continue scan';
+      liveBtn?.classList.add('tb-scan-broke');
+      pillTarget = { kind: 'run' };
     } else {
       pillTarget = null;
     }
@@ -196,7 +216,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   ['scan:started','scan:progress','scan:log','scan:done','scan:error','scan:paused','scan:resumed','scan:aborted']
     .forEach(ev => WS.on(ev, m => onScanState(m?.state)));
-  WS.on('init', m => { (m?.scans || []).forEach(s => { if (!isLive(s) && s.status !== 'done' && s.status !== 'error') markSeen(s.id); onScanState(s); }); });
+  WS.on('down', () => { down = true; refreshLive(); });
+  WS.on('scan:dismissed', m => { scans.delete(m.id); refreshLive(); });
+  WS.on('init', m => { down = false; scans.clear(); refreshLive(); (m?.scans || []).forEach(s => { if (!isLive(s) && s.status !== 'done' && s.status !== 'error') markSeen(s.id); onScanState(s); }); });
 
   Page_run.setup();   // Run page listens from the start, not only once it is opened
   WS.connect();
@@ -207,8 +229,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   } catch {}
 
   History.init(el('mount-history'));
-  // Reopening or refreshing the app while a scan runs lands on that scan.
-  let live = [];
-  try { live = (await API.getScans()).filter(s => s.status === 'running' || s.status === 'paused'); } catch {}
-  if (live.length) Shell.openRun(); else Shell.openWelcome();
+  // Reopening or refreshing the app lands where the work is: the scan that runs, the result
+  // that was open, or the scan that broke off, whichever of those two was last.
+  let all = [], saved = [];
+  const last = Where.get();
+  try { [all, saved] = await Promise.all([API.getScans(), API.getResults()]); } catch {}
+  const broke = Math.max(0, ...all.filter(s => s.canContinue).map(s => Date.parse(s.savedAt) || 1));
+  if (all.some(isLive)) Shell.openRun();
+  else if (last.view === 'review' && last.at > broke && saved.some(r => r.filename === last.file)) Shell.openReview(last.file);
+  else if (broke) Shell.openRun();
+  else Shell.openWelcome();
 });

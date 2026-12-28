@@ -37,6 +37,7 @@ const Page_review = (() => {
   let collapsed = new Set();     // groups folded shut and the one the keyboard is on, by source: kept when the page is redrawn
   let focused   = null;
   let saveTimer = null;
+  let unsaved   = false;         // the last try to save the choices failed
   let container     = null;
   // Find row: name search, size and type filters. They only hide groups; marks and ticks stay.
   let find = ReviewFilters.emptyFilters();
@@ -65,8 +66,74 @@ const Page_review = (() => {
 
   async function refresh(c) {
     container = c || container;
+    if (currentFile) Where.set('review', currentFile);
+    const place = places()[currentFile];
     await populateDropdown();
-    if (groups.length > 0) applyFilters();
+    if (groups.length > 0) { applyFilters(); goTo(place); }
+  }
+
+  // ── Your place in a result ────────────────────────────────────────────────
+  // Per result: the sorting, the filters, the folded groups and the group at the top of the
+  // screen, so it opens again exactly there, also after a refresh or a crash.
+  let loading = false, placeTimer = null;
+  const PLACES = 'dnm-places', SCROLLER = () => el('content');
+  const places = () => { try { return JSON.parse(localStorage.getItem(PLACES)) || {}; } catch { return {}; } };
+  const FIELDS = ['sort-groups', 'sim-min', 'sim-max', 'hifi-thr', 'find-name', 'find-size-min', 'find-size-max', 'find-size-unit'];
+  const below = () => el('review-toolbar').getBoundingClientRect().bottom;       // where the groups come into sight
+
+  function savePlace() {
+    clearTimeout(placeTimer);
+    if (loading || !currentFile || Shell.current() !== 'review') return;
+    const line = below(), top = [...container.querySelectorAll('.review-group')].find(g => g.getBoundingClientRect().bottom > line + 20);
+    const all = places();
+    delete all[currentFile];                                                     // the latest one goes last
+    all[currentFile] = {
+      fields: Object.fromEntries(FIELDS.map(id => [id, el(id)?.value])),
+      conf: visConf, multiKeep: showMultiKeep, noSel: showNoSel, desel: showDeselOnly, hifi: _hifiOnly,
+      types: [...find.types], sizeMode: find.sizeMode, typeMode: find.typeMode,
+      collapsed: [...collapsed], group: top?.dataset.source || null, offset: top ? Math.round(top.getBoundingClientRect().top - line) : 0
+    };
+    for (const old of Object.keys(all).slice(0, -30)) delete all[old];
+    try { localStorage.setItem(PLACES, JSON.stringify(all)); } catch {}
+    Where.set('review', currentFile);
+  }
+  function savePlaceSoon() { clearTimeout(placeTimer); placeTimer = setTimeout(savePlace, 250); }
+
+  // Sorting and filters as they were; the page is drawn after this
+  function usePlace(place) {
+    if (!place) return;
+    for (const id of FIELDS) if (el(id) && place.fields?.[id] != null) el(id).value = place.fields[id];
+    visConf = { ...visConf, ...place.conf };
+    container.querySelectorAll('[data-conf].chip').forEach(c => c.classList.toggle('active', visConf[c.dataset.conf]));
+    showMultiKeep = !!place.multiKeep; showNoSel = !!place.noSel; showDeselOnly = !!place.desel; _hifiOnly = !!place.hifi;
+    el('chip-multi-keep').classList.toggle('active', showMultiKeep);
+    el('chip-no-sel').classList.toggle('active', showNoSel);
+    el('chip-desel-only').classList.toggle('active', showDeselOnly);
+    el('hifi-filter').checked = _hifiOnly;
+    _simMin = parseInt(el('sim-min').value) || 0;
+    _simMax = parseInt(el('sim-max').value); if (isNaN(_simMax)) _simMax = 100;
+    _hifiThr = window._bloatThreshold = parseFloat(el('hifi-thr').value) || 1.5;
+    const unit = el('find-size-unit').value;
+    find = { name: el('find-name').value, sizeMin: ReviewFilters.parseSize(el('find-size-min').value, unit), sizeMax: ReviewFilters.parseSize(el('find-size-max').value, unit),
+      sizeMode: place.sizeMode || 'any', typeMode: place.typeMode || 'any', types: new Set(place.types) };
+    container.querySelectorAll('.seg[data-mode-for]').forEach(seg => seg.querySelectorAll('.seg-btn').forEach(b =>
+      b.classList.toggle('active', b.dataset.mode === (seg.dataset.modeFor === 'size' ? find.sizeMode : find.typeMode))));
+    el('find-clear')?.classList.toggle('hidden', !ReviewFilters.isActive(find));
+    collapsed = new Set(place.collapsed);
+  }
+
+  // The group that was at the top, back at the top. Another level may keep that file in another group.
+  function goTo(place) {
+    if (!place?.group) return;
+    const visible = getVisible();
+    let k = visible.findIndex(g => g.source === place.group);
+    if (k < 0) k = visible.findIndex(g => allFiles(g).some(f => f.path === place.group));
+    if (k < 0) return;
+    const page = Math.floor(k / PAGE_SIZE);
+    if (page !== _page) { _page = page; renderPage(); }
+    const at = container.querySelectorAll('.review-group')[k - page * PAGE_SIZE];
+    // Twice, because the toolbar moves until it sticks to the top
+    if (at) for (let i = 0; i < 2; i++) SCROLLER().scrollTop += at.getBoundingClientRect().top - below() - (place.offset || 0);
   }
 
   // ── Shell ─────────────────────────────────────────────────────────────────
@@ -447,9 +514,15 @@ const Page_review = (() => {
       _sortEl.onchange = function() { regroup(); };
     }
 
+    SCROLLER().addEventListener('scroll', savePlaceSoon, { passive: true });
+    ['click', 'change', 'input'].forEach(e => container.addEventListener(e, savePlaceSoon));
+    // Choices the app could not take because it was down are saved when it is back
+    WS.on('init', () => { if (unsaved) saveNow(); });
+
     // Auto-save on page leave / browser close
     window.addEventListener('beforeunload', () => {
-      if (saveTimer && currentFile) {
+      savePlace();
+      if ((saveTimer || unsaved) && currentFile) {
         fetch('/api/results/' + encodeURIComponent(currentFile) + '/overrides', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -712,7 +785,10 @@ const Page_review = (() => {
 
   // ── Load ──────────────────────────────────────────────────────────────────
   async function loadFile(filename) {
-    if (saveTimer) await saveNow();                // marks made just now belong to the result that is still open
+    if (saveTimer || unsaved) await saveNow();     // marks made just now belong to the result that is still open
+    savePlace();
+    const place = places()[filename];
+    loading = true;
     if (filename !== currentFile) { collapsed = new Set(); focused = null; }
     currentFile = filename;
     // Show/hide interim banner
@@ -733,10 +809,15 @@ const Page_review = (() => {
       picked = new Set();
       ignoredFiles = new Set(); hiddenFiles = new Set();
       (await API.get('/ignore')).forEach(e => leaveAlone(e.paths));
+      usePlace(place);
       showAlike();
       regroup();
+      goTo(place);
+      loading = false;
+      savePlace();
       await populateDropdown();
     } catch(e) {
+      if (filename === currentFile) loading = false;
       if (wrap) wrap.innerHTML = '<div class="text-muted" style="padding:20px">Error: ' + escH(e.message) + '</div>';
     }
   }
@@ -827,7 +908,7 @@ const Page_review = (() => {
     regroup();
     slowCount = false;
     const file = currentFile;
-    API.saveOverrides(file, overrides, [...skippedFiles]).then(() => rememberView(file)).then(populateDropdown).catch(e => toast(e.message, 'error'));
+    saveNow().then(() => rememberView(file)).then(populateDropdown).catch(e => toast(e.message, 'error'));
   }
 
   // Name, place and counts of the current level; cheap enough to run while dragging
@@ -1076,6 +1157,7 @@ const Page_review = (() => {
   function buildGroupEl(group) {
     const div = document.createElement('div');
     const isDesel = deselectedGroups.has(group.source);
+    div.dataset.source = group.source;
     div.className = 'review-group' + (isDesel ? ' group-deselected' : '') + (focused === group.source ? ' focused' : '');
     div.dataset.groupId = group.id;
     const files = allFiles(group);
@@ -1780,8 +1862,8 @@ const Page_review = (() => {
     clearTimeout(saveTimer);
     saveTimer = null;
     if (!currentFile) return true;
-    try { await API.saveOverrides(currentFile, choices()); return true; }
-    catch (e) { toast(e.message, 'error'); return false; }
+    try { await API.saveOverrides(currentFile, choices()); unsaved = false; return true; }
+    catch { unsaved = true; toast('Your choices could not be saved yet. They are saved when the app is back.', 'error', 6000); return false; }
   }
 
   function updateCard(cardEl, path, conf) {

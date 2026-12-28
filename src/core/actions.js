@@ -4,6 +4,7 @@ const path = require('path');
 const configMgr = require('../core/config');
 const { loadResult, markGone } = require('./results');
 const relations = require('./relations');
+const { readJSON, writeJSON } = require('./safeFile');
 const Grouping = require('../../ui/js/grouping');
 const { pictures } = require('../../ui/js/autoselect');
 
@@ -14,13 +15,11 @@ const { pictures } = require('../../ui/js/autoselect');
 let undoLog = [];
 function undoLogPath() { return path.join(configMgr.getDataDir(), 'undo_log.json'); }
 function loadUndoLog() {
-  try { undoLog = JSON.parse(fs.readFileSync(undoLogPath(), 'utf8')); }
-  catch { undoLog = []; }
+  undoLog = readJSON(undoLogPath(), []);
 }
 function persistUndoLog() {
   try {
-    fs.mkdirSync(configMgr.getDataDir(), { recursive: true });
-    fs.writeFileSync(undoLogPath(), JSON.stringify(undoLog, null, 2));
+    writeJSON(undoLogPath(), undoLog, 2);
   } catch (e) { /* best effort — never block an action on log write */ }
 }
 function recordUndo(entry) { undoLog.push(entry); persistUndoLog(); }
