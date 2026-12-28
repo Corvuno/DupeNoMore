@@ -73,6 +73,8 @@ const Scans = {
   list: [],                          // { id, file, name, dirs, groups, sample, scan }
   now: null,
   get(id) { return this.list.find(s => s.id === id); },
+  /* What Review opens when no result is open: the one that was, else the newest, else what the running scan has found so far */
+  last() { return this.list.find(s => s.file && s.file === Where.get().file) || this.list.find(s => s.file && !s.scan) || (Scan.live()?.found ? {} : null); },
   async load() {
     const saved = (await API.getResults()).map(r => ({ id: r.filename, file: r.filename, name: r.scannedAt ? when(r.scannedAt) : r.filename, dirs: r.folders, groups: r.groupCount, sample: r.sample, at: Date.parse(r.scannedAt) || 0 }));
     const open = [...Scan.all.values()].filter(s => Scan.isLive(s) || s.canContinue).map(s => ({ id: s.id, file: s.interimFile, name: when(s.startedAt), dirs: s.folders, groups: s.found, sample: [], at: s.startedAt, scan: s }));
