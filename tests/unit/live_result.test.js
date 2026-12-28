@@ -5,13 +5,12 @@ const fs   = require('fs');
 const os   = require('os');
 const { pair } = require('../helpers/pairs');
 
-let dir, results, actions, cache;
+let dir, results, cache;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-live-'));
   jest.resetModules();
   jest.doMock('../../src/core/config', () => ({ ...jest.requireActual('../../src/core/config'), getDataDir: () => path.join(dir, 'data') }));
   results = require('../../src/core/results');
-  actions = require('../../src/core/actions');
   cache   = require('../../src/core/hashCache');
 });
 afterEach(() => { cache.close(); fs.rmSync(dir, { recursive: true, force: true }); jest.resetModules(); });
@@ -28,10 +27,6 @@ function scan() {
   fs.writeFileSync(saved, JSON.stringify({ version: '2.0.0', ...results.packResult(files, { same: [[a, b]], pairs: [pair(a, c, 0.93), pair(d, e, 0.7)] }) }));
   return { saved, a, b, c, d, e };
 }
-const there = p => fs.existsSync(p);
-const run = (saved, spec) => actions.executeActions(saved, {
-  actions: { certain: 'recycle_removed', probable: 'recycle_removed', uncertain: 'recycle_removed' }, ...spec });
-
 test('the level is remembered with the result', () => {
   const { saved } = scan();
   expect(results.loadResult(saved).groups).toHaveLength(1);
@@ -39,16 +34,6 @@ test('the level is remembered with the result', () => {
   expect(results.loadResult(saved).groups).toHaveLength(2);
   expect(results.getResultFiles(dir)[0].groupCount).toBe(2);
   expect(results.loadResult(saved, { level: 1 }).groups).toHaveLength(1);
-});
-
-test('clean-up acts on the groups as the checks were set on screen', async () => {
-  const { saved, a, b, c, d, e } = scan();
-  const selections = { [a]: 'keep', [b]: 'keep', [c]: 'remove', [d]: 'keep', [e]: 'keep' };
-  const checks = { on: [false, false, false, true], need: [90, 85, 50, 99], agree: 1 };       // a and c are 98 alike in color
-  await run(saved, { level: 0.9, checks, selections });
-  expect([a, b, c, d, e].map(there)).toEqual([true, true, true, true, true]);
-  await run(saved, { level: 0.9, selections });
-  expect(there(c)).toBe(false);
 });
 
 test('the settings are remembered with the result and go when it is deleted', () => {
@@ -59,78 +44,25 @@ test('the settings are remembered with the result and go when it is deleted', ()
   expect(JSON.parse(fs.readFileSync(path.join(dir, 'views.json'), 'utf8'))).toEqual({});
 });
 
-test('clean-up acts on the groups at the level that was on screen', async () => {
-  const { saved, a, b, c, d, e } = scan();
-  const selections = { [a]: 'keep', [b]: 'remove', [c]: 'remove', [d]: 'keep', [e]: 'remove' };
-  await run(saved, { level: 1, selections });
-  expect([a, b, c, d, e].map(there)).toEqual([true, false, true, true, true]);
-  await run(saved, { level: 0.6, selections });
-  expect([a, c, d, e].map(there)).toEqual([true, false, true, false]);
-});
-
-test('groups that were not on the page (ignored ones) are never touched', async () => {
-  const { saved, a, b, c, d, e } = scan();
-  await run(saved, { level: 0.6, groups: [d], selections: { [d]: 'keep', [e]: 'remove' } });
-  expect([a, b, c, d, e].map(there)).toEqual([true, true, true, true, false]);
-});
-
-test('a skipped group stays skipped at every level', async () => {
-  const { saved, a, b, c, d, e } = scan();
-  const selections = { [a]: 'keep', [b]: 'remove', [c]: 'remove', [d]: 'keep', [e]: 'remove' };
-  await run(saved, { level: 0.6, selections, deselectedGroups: [b] });     // unticked where b was in another group
-  expect([a, b, c, d, e].map(there)).toEqual([true, true, true, true, false]);
-});
-
-test('what clean-up took away does not come back in the result', async () => {
+test('files that are gone from the disk are out of the result at every level', async () => {
   const { saved, a, b, c } = scan();
-  await run(saved, { level: 1, selections: { [a]: 'remove', [b]: 'keep' } });
-  const groups = results.loadResult(saved, { level: 0.9 }).groups;
-  expect(groups.map(g => [g.source, ...g.matches.map(m => m.path)].sort())).toEqual([[b, c]]);
-  await run(saved, { level: 0.9, groups: [b], selections: { [b]: 'keep', [c]: 'remove' } });
-  expect(there(c)).toBe(false);
-});
-
-test('a copy that only looks refuses every change to files', async () => {
-  const { saved, a, b } = scan();
-  process.env.DNM_LOOK_ONLY = '1';
-  jest.resetModules();
-  const only = require('../../src/core/actions');
-  delete process.env.DNM_LOOK_ONLY;
-  await expect(only.executeActions(saved, { actions: { certain: 'recycle_removed' }, level: 1, selections: { [a]: 'keep', [b]: 'remove' } })).rejects.toThrow('only looks');
-  for (const change of [() => only.recycleFile(a), () => only.deleteFile(a), () => only.moveFile(a, dir), () => only.emptyTrash()]) expect(change).toThrow('only looks');
-  expect([a, b].map(there)).toEqual([true, true]);
-});
-
-test('without marks only byte-for-byte copies are removed', async () => {
-  const { saved, a, b, c, d, e } = scan();
-  await run(saved, { level: 0.6 });
-  expect([a, b, c, d, e].map(there)).toEqual([true, false, true, true, true]);
-});
-
-test('missing files are dropped and groups filtered out stay out at every level', () => {
-  const { saved, a, c } = scan();
   fs.unlinkSync(a);
-  expect(results.filterGroups(saved, 'missing')).toEqual({ removed: 0, remaining: 1, missingFiles: 1 });
-  expect(results.loadResult(saved).groups[0].source).not.toBe(a);
-  results.saveView(saved, { level: 0.6 });
-  expect(results.filterGroups(saved, 'match_pct_below', 80)).toMatchObject({ removed: 1, remaining: 1 });
-  expect(results.loadResult(saved, { level: 0.55 }).groups).toHaveLength(1);
-  expect(results.loadResult(saved, { level: 0.55 }).groups[0].matches.map(m => m.path)).toEqual([c]);
+  expect(await results.dropMissing(saved)).toEqual([a]);
+  for (const level of [0.55, 0.9]) expect(results.loadResult(saved, { level }).groups.map(g => [g.source, ...g.matches.map(m => m.path)].sort())).toContainEqual([b, c]);
 });
 
-test('taking out a folder needs a folder', () => {
-  const { saved } = scan();
-  expect(() => results.filterGroups(saved, 'folder', '')).toThrow('No folder');
-  expect(results.loadResult(saved).groups).toHaveLength(1);
-});
-
-test('locks and what the user marked are remembered per result', () => {
-  results.saveReviewed(dir, 'one.json', { locked: ['a'], decided: ['a', 'b'] });
-  results.saveReviewed(dir, 'two.json', { locked: [], decided: ['c'] });
-  expect(results.loadReviewed(dir, 'one.json')).toEqual({ locked: ['a'], decided: ['a', 'b'] });
-  results.saveReviewed(dir, 'one.json', { locked: [], decided: [] });
-  expect(results.loadReviewed(dir, 'one.json')).toEqual({ locked: [], decided: [] });
-  expect(results.loadReviewed(dir, 'two.json').decided).toEqual(['c']);
+test('what was cleaned up and chosen in the results so far holds in the later ones', () => {
+  const { saved, b, c } = scan(), later = path.join(dir, 'duplicates_2.json'), data = path.join(dir, 'data');
+  fs.copyFileSync(saved, later);
+  results.markGone(saved, new Set([b]));
+  results.saveView(saved, { level: 0.6, groupCount: 2 });
+  results.saveChoices(data, 'duplicates_1.json', { marks: { [c]: 'keep' } });
+  results.replaceResult(saved, later, data);
+  expect(fs.existsSync(saved)).toBe(false);
+  const now = results.loadResult(later);
+  expect(now.level).toBe(0.6);
+  expect(now.groups.flatMap(g => [g.source, ...g.matches.map(m => m.path)])).not.toContain(b);
+  expect(results.loadChoices(data, 'duplicates_2.json')).toEqual({ marks: { [c]: 'keep' } });
 });
 
 describe('scan memory', () => {

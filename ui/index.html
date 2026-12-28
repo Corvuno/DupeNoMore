@@ -1,107 +1,67 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-look="3">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DupeNoMore</title>
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/app.css">
+  <script>
+    // The chosen colours before anything is drawn
+    for (const k of ['look', 'theme']) try { const v = JSON.parse(localStorage.getItem('dnm-' + k)); if (v) document.documentElement.dataset[k] = v; } catch {}
+  </script>
 </head>
 <body>
-  <div id="error-bar" class="error-bar hidden">
+  <header id="bar">
+    <button class="brand" data-go="results">DupeNoMore</button>
+    <span id="only-looks" title="This copy finds and shows duplicates. It never moves, renames or deletes your files." hidden>Only looks</span>
+    <nav aria-label="Places">
+      <button id="review" data-go="results"></button>
+      <button data-go="new">New scan</button>
+      <button id="pill" data-go="run" hidden></button>
+    </nav>
+    <nav aria-label="More places">
+      <button data-go="remembered">Exceptions<b id="rem-count"></b></button>
+      <button data-go="search">Search</button>
+      <button data-go="settings">Settings</button>
+      <button id="theme" class="icon" aria-label="Light or dark" title="Light or dark"></button>
+    </nav>
+  </header>
+  <main id="results" hidden>
+    <aside id="panel" aria-label="Filters and selection">
+      <div id="filters"></div>
+      <div id="foot"></div>
+    </aside>
+    <section id="wall-wrap">
+      <div id="wall-head"></div>
+      <div id="grow" role="status" hidden></div>
+      <div id="wall" tabindex="-1"></div>
+      <div id="pickbar" hidden></div>
+    </section>
+  </main>
+  <main id="page" hidden></main>
+  <section id="compare" hidden aria-label="Compare"></section>
+  <div id="menu" hidden></div>
+  <dialog id="ask"></dialog>
+  <div id="toast" role="status"></div>
+  <div id="error-bar" hidden>
     <span id="error-msg"></span>
     <button id="copy-error-log">Copy error log</button>
-    <button id="dismiss-error">✕</button>
-  </div>
-
-  <div id="workspace">
-    <!-- ═══ TOP BAR ═══ -->
-    <header id="topbar">
-      <button class="tb-brand" id="tb-home" title="Home">
-        <span class="tb-logo">◈</span>
-        <span class="tb-title">DupeNoMore</span>
-        <span class="tb-look-only hidden" id="look-only" title="This copy finds and shows duplicates. It never moves, renames or deletes your files.">Only looks</span>
-        <span class="tb-version" id="app-version">v2.7.0710.0720</span>
-      </button>
-      <nav class="tb-nav">
-        <button class="tb-btn" id="tb-new" data-view="setup">＋ New scan</button>
-        <button class="tb-btn" id="tb-recent">🕑 Recent scans <span class="tb-badge" id="tb-recent-count"></span></button>
-        <button class="tb-btn tb-scan-live hidden" id="tb-live"><span id="tb-live-label">Scanning…</span></button>
-      </nav>
-      <div class="tb-actions">
-        <button class="tb-btn tb-btn-ghost" id="tb-search">⌕ Search</button>
-        <button class="tb-btn tb-btn-ghost" id="tb-settings">⚙ Settings</button>
-        <button class="tb-icon-btn" id="theme-toggle" title="Toggle light/dark">◐</button>
-      </div>
-    </header>
-
-    <!-- History drawer (slides down from top bar) -->
-    <div id="history-drawer" class="hidden">
-      <div class="hd-head">
-        <input type="text" class="hd-search" id="history-search" placeholder="Search previous scans…">
-        <button class="tb-btn tb-btn-ghost" id="hd-more">⋯ More</button>
-        <button class="hd-close" id="hd-close" title="Close">✕</button>
-      </div>
-      <div id="mount-history" class="hd-list"></div>
-    </div>
-    <div id="drawer-scrim" class="hidden"></div>
-
-    <!-- ═══ FULL-WIDTH CONTENT ═══ -->
-    <main id="content">
-      <div id="mount-welcome"  class="ws-panel"></div>
-      <div id="mount-setup"    class="ws-panel hidden">
-        <div class="setup-page">
-          <div class="setup-header">
-            <h1>Set up a scan</h1>
-            <p>Choose the folders to search and which files to look at.</p>
-          </div>
-          <div class="setup-grid">
-            <section class="setup-col">
-              <div id="mount-folders"></div>
-            </section>
-            <section class="setup-col">
-              <div id="mount-scan"></div>
-            </section>
-          </div>
-          <div class="setup-footer">
-            <button class="btn btn-primary btn-lg" id="setup-scan-btn">▶ Start scan</button>
-          </div>
-        </div>
-      </div>
-      <div id="mount-run"      class="ws-panel page hidden"></div>
-      <div id="mount-review"   class="ws-panel hidden"></div>
-      <div id="mount-settings" class="ws-panel page hidden"></div>
-      <div id="mount-search"   class="ws-panel page hidden"></div>
-      <div id="mount-files"    class="ws-panel page hidden"></div>
-    </main>
-  </div>
-
-  <div id="confirm-overlay" class="overlay hidden">
-    <div class="dialog">
-      <h3 id="confirm-title">Confirm</h3>
-      <p id="confirm-body"></p>
-      <div class="dialog-actions">
-        <button id="confirm-cancel" class="btn btn-ghost">Cancel</button>
-        <button id="confirm-ok" class="btn btn-danger">Confirm</button>
-      </div>
-    </div>
+    <button id="dismiss-error">Close</button>
   </div>
 
   <script src="js/api.js"></script>
-  <script src="js/utils.js"></script>
-  <script src="js/folders.js"></script>
-  <script src="js/scan.js"></script>
-  <script src="js/run.js"></script>
-  <script src="js/reviewFilters.js"></script>
   <script src="js/relations.js"></script>
   <script src="js/grouping.js"></script>
   <script src="js/autoselect.js"></script>
-  <script src="js/remembered.js"></script>
-  <script src="js/review.js"></script>
-  <script src="js/settings.js"></script>
-  <script src="js/filescan.js"></script>
-  <script src="js/search.js"></script>
-  <script src="js/welcome.js"></script>
-  <script src="js/history.js"></script>
-  <script src="js/shell.js"></script>
+  <script src="js/reviewFilters.js"></script>
+  <script src="js/names.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/scans.js"></script>
+  <script src="js/panel.js"></script>
+  <script src="js/wall.js"></script>
+  <script src="js/compare.js"></script>
+  <script src="js/pages.js"></script>
+  <script src="js/main.js"></script>
 </body>
 </html>

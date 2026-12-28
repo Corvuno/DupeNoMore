@@ -181,18 +181,6 @@ describe('Results API', () => {
     expect(res.status).toBe(404);
   });
 
-  test('POST /api/results/:filename/overrides saves and loadable', async () => {
-    const overrides = { 'C:\\folder\\a.jpg': 'keep', 'C:\\folder\\b.jpg': 'remove' };
-    const saveRes = await request(app)
-      .post(`/api/results/${testResultFile}/overrides`)
-      .send({ overrides })
-      .set('Content-Type', 'application/json');
-    expect(saveRes.status).toBe(200);
-
-    const loadRes = await request(app).get(`/api/results/${testResultFile}`);
-    expect(loadRes.body.overrides).toEqual(overrides);
-  });
-
   test('GET /api/results/:filename/export/csv returns CSV', async () => {
     const res = await request(app).get(`/api/results/${testResultFile}/export/csv`);
     expect(res.status).toBe(200);
@@ -218,15 +206,6 @@ describe('Results API', () => {
   });
 });
 
-// ── Cache ─────────────────────────────────────────────────────────────────────
-describe('Cache API', () => {
-  test('GET /api/cache/stats returns count', async () => {
-    const res = await request(app).get('/api/cache/stats');
-    expect(res.status).toBe(200);
-    expect(typeof res.body.count).toBe('number');
-  });
-});
-
 // ── All routes return JSON, never HTML ─────────────────────────────────────────
 describe('No route returns HTML unexpectedly', () => {
   const apiRoutes = [
@@ -234,8 +213,9 @@ describe('No route returns HTML unexpectedly', () => {
     ['GET',  '/api/config'],
     ['GET',  '/api/scans'],
     ['GET',  '/api/results'],
-    ['GET',  '/api/cache/stats'],
-    ['GET',  '/api/actions/undo-log'],
+    ['GET',  '/api/storage'],
+    ['GET',  '/api/runs'],
+    ['GET',  '/api/trash'],
   ];
 
   test.each(apiRoutes)('%s %s returns JSON not HTML', async (method, route) => {

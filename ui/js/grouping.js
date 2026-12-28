@@ -335,9 +335,20 @@ const Grouping = (() => {
     return matches.every(m => m.score >= 0.85) ? 'probable' : 'uncertain';
   }
 
-  /** The groups at a level, as the Review page and the exports use them. */
+  // A group that no level changes, without the files that were cleaned up. Null when that leaves less than two.
+  function withoutGone(group) {
+    const all = [{ ...group.source_info, path: group.source }, ...(group.matches || [])];
+    if (!all.some(f => f.out)) return group;
+    const [first, ...matches] = all.filter(f => !f.out);
+    if (!matches.length) return null;
+    const { path, distances, md5_match, score, ...source_info } = first;
+    return { ...group, source: path, source_info, matches };
+  }
+  const fixedOf = result => ((canRegroup(result) ? result.fixed : result.groups) || []).map(withoutGone).filter(Boolean);
+
+  /** The groups at a level, as the results page and the exports use them. */
   function groupsAt(result, level) {
-    if (!canRegroup(result)) return result.groups || [];
+    if (!canRegroup(result)) return fixedOf(result);
     const { groups: sets, notes, clips, partOf } = gather(result, clamp(level)), { copyOf, near, copies } = read(result);
     const nodeOf = i => copyOf.get(i) ?? i, home = new Map();
     const links = linksOf(result);
@@ -391,7 +402,7 @@ const Grouping = (() => {
     const rank = { certain: 0, probable: 1, uncertain: 2, clip: 3 };
     groups.sort((p, q) => rank[p.confidenceLabel] - rank[q.confidenceLabel] || q.matches.length - p.matches.length
       || (p.source < q.source ? -1 : 1));
-    return groups.concat(result.fixed || []);
+    return groups.concat(fixedOf(result));
   }
 
   /** How alike two files of a result are, or null when that was never found. */
@@ -403,7 +414,7 @@ const Grouping = (() => {
 
   /** Only the numbers, for while the slider is moving. */
   function countAt(result, level) {
-    const { groups, clips } = gather(result, clamp(level)), fixed = result.fixed || [];
+    const { groups, clips } = canRegroup(result) ? gather(result, clamp(level)) : { groups: [], clips: { groups: [] } }, fixed = fixedOf(result);
     return {
       groups: groups.length + clips.groups.length + fixed.length,
       files: groups.reduce((n, g) => n + g.length, 0) + clips.groups.reduce((n, c) => n + c.rows.length + (c.long === null ? 0 : 1), 0) + fixed.reduce((n, g) => n + (g.matches || []).length + 1, 0),

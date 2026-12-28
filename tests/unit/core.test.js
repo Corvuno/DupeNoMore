@@ -110,7 +110,7 @@ describe('collector — collectFiles', () => {
 
 // ─── Results ──────────────────────────────────────────────────────────────────
 describe('results', () => {
-  const { getResultFiles, loadResult, deleteResult, filterGroups, saveOverrides, loadOverrides } = require('../../src/core/results');
+  const { getResultFiles, loadResult, deleteResult } = require('../../src/core/results');
   let tmpDir;
 
   beforeEach(() => {
@@ -158,21 +158,4 @@ describe('results', () => {
     expect(fs.existsSync(p)).toBe(false);
   });
 
-  test('filterGroups removes singleton groups', async () => {
-    makeResult('duplicates_filter.json', [
-      { id: 'g1', source: '/a.jpg', confidenceLabel: 'certain', matches: [] },
-      { id: 'g2', source: '/b.jpg', confidenceLabel: 'certain', matches: [{ path: '/c.jpg' }] }
-    ]);
-    const { removed, remaining } = filterGroups(path.join(tmpDir, 'duplicates_filter.json'), 'singletons');
-    expect(removed).toBe(1);
-    expect(remaining).toBe(1);
-  });
-
-  test('saveOverrides and loadOverrides round-trip', async () => {
-    const dataDir = tmpDir;
-    const overrides = { '/a.jpg': 'keep', '/b.jpg': 'remove' };
-    saveOverrides(dataDir, 'test.json', overrides);
-    const loaded = loadOverrides(dataDir, 'test.json');
-    expect(loaded).toEqual(overrides);
-  });
 });

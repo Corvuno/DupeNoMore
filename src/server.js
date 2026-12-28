@@ -83,7 +83,9 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '10mb' }));
+// Marks and runs of a big scan are large, and set their own limit
+const readBody = express.json({ limit: '10mb' });
+app.use((req, res, next) => /\/(choices|run)$/.test(req.path) ? next() : readBody(req, res, next));
 
 // ── Session token check on state-changing API calls ──────────────────────────
 const DISABLE_TOKEN = process.env.NODE_ENV === 'test' || process.env.DNM_NO_TOKEN === '1';

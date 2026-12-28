@@ -40,7 +40,9 @@ const DEFAULT_FILTERS = {
   excludePatterns:    [],
   skipSystemFolders:  true,
   extensions:         [],
-  includeVideos:      false
+  includeImages:      true,
+  includeVideos:      false,
+  onlyNew:            false     // only groups with a file no earlier scan read
 };
 
 // How pictures are matched has no settings: strictness is chosen on the Review page.
@@ -50,6 +52,7 @@ const DEFAULT_SCAN = {
 
 const DEFAULT_APP = {
   scansDir:         null,   // null = derive from APP_DIR at runtime
+  cacheDir:         null,   // what was read of files; null = the data folder
   huggingfaceToken: '',
   clipTimeout:      30,
   theme:            'dark'
@@ -170,7 +173,14 @@ function getScansDir(cfg) {
   return path.join(APP_DIR, 'scans');
 }
 
+/** The folder the user chose for the scan cache, or null for the data folder. */
+function getCacheDir() {
+  const stored = readJSON(FILES.app, {}).cacheDir;
+  return stored && fs.existsSync(path.dirname(stored)) ? stored : null;
+}
+
 module.exports = {
+  getCacheDir,
   load, save, saveFolders, saveScan, saveFilters, saveApp,
   getDataDir, getScansDir,
   DEFAULT_CONFIG, DEFAULT_SCAN, DEFAULT_FILTERS, DEFAULT_APP,

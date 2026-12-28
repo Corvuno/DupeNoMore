@@ -43,6 +43,13 @@ function remove(dataDir, index) {
   return entries;
 }
 
+/** Take back what add() did: the entries with exactly these files. */
+function restore(dataDir, lists) {
+  const keys = new Set(lists.map(keyOf)), entries = load(dataDir).filter(e => !keys.has(keyOf(e.paths)));
+  save(dataDir, entries);
+  return entries;
+}
+
 function clear(dataDir) {
   save(dataDir, []);
 }
@@ -81,4 +88,4 @@ function current(dataDir, cache) {
   return entries;
 }
 
-module.exports = { load, add, remove, clear, current };
+module.exports = { load, add, remove, restore, clear, current };

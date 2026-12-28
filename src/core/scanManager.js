@@ -6,7 +6,7 @@ const { v4: uuidv4 } = require('uuid');
 const { collectFiles }   = require('./collector');
 const { isVideoFile }    = require('./fileTypes');
 const { Matcher }        = require('./matcher');
-const { packResult, markGone } = require('./results');
+const { packResult, markGone, replaceResult, deleteResult, deleteChoices } = require('./results');
 const Grouping           = require('../../ui/js/grouping');
 const relations          = require('./relations');
 const hashCache          = require('./hashCache');
@@ -15,6 +15,7 @@ const { writeJSON }      = require('./safeFile');
 const { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, Steps, Busy } = require('./checkpoint');
 
 const MAX_CONCURRENT_SCANS = 3;
+const inScans = name => path.join(configMgr.getScansDir(configMgr.load()), name);
 
 class ScanManager extends EventEmitter {
   constructor() {
@@ -37,6 +38,8 @@ class ScanManager extends EventEmitter {
       startedAt:    s.startedAt,
       finishedAt:   s.finishedAt,
       groupCount:   s.groupCount,
+      found:        s.found || 0,           // groups up to now, while it goes on
+      recent:       s.recent || [],         // the pictures read last
       error:        s.error,
       checkpointId: s.checkpointId || null,
       // A scan that is not going on but can: it broke off, failed, or was stopped (also before the app was closed)
@@ -53,7 +56,7 @@ class ScanManager extends EventEmitter {
       if (this.scans.has(c.scanId)) continue;
       const progress = c.progress || { phase: c.phase || 'hash', percent: 0, current: 0, total: c.fileCount };
       this.scans.set(c.scanId, {
-        id: c.scanId, status: 'interrupted', phase: progress.phase, progress, log: [], resultFile: null, interimFile: null,
+        id: c.scanId, status: 'interrupted', phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, found: c.found || 0,
         startedAt: c.startedAt || Date.parse(c.savedAt) || Date.now(), finishedAt: Date.parse(c.savedAt) || Date.now(),
         groupCount: 0, error: null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
       });
@@ -85,7 +88,8 @@ class ScanManager extends EventEmitter {
       progress:    { phase: 'collect', percent: 0, current: 0, total: 0 },
       log:         [],
       resultFile:  null,
-      interimFile: null,
+      interimFile: existing?.interimFile || null,
+      found:       0,
       startedAt:   Date.now(),
       finishedAt:  null,
       groupCount:  0,
@@ -145,9 +149,68 @@ class ScanManager extends EventEmitter {
   /** Take a scan off the list. One that could still go on is given up with that. */
   dismiss(id) {
     const s = this.scans.get(id);
-    if (s && s.saved && s.status !== 'running' && s.status !== 'paused') this._forget(s);
+    if (s && s.status !== 'running' && s.status !== 'paused' && s.status !== 'done') {
+      if (s.saved) this._forget(s);
+      if (s.interimFile) { fs.rmSync(inScans(s.interimFile), { force: true }); deleteChoices(configMgr.getDataDir(), s.interimFile); }
+    }
     this.scans.delete(id);
     this.emit('scan:any', { id, event: 'dismissed', state: null });
+  }
+
+  // ── Looking at a scan that is not done ───────────────────────────────────────
+  _packSoFar(s) {
+    const { found, files } = s.matcher ? { found: s.matcher.soFar(), files: s.files } : {};
+    if (!files) return null;
+    const known = files.filter(f => f.md5);
+    return { version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: s.config, totalFiles: files.length, readFiles: known.length, ...packResult(known, found) };
+  }
+  /** Save what is found up to now as a result of its own, and return its file name. Later ones take its place. */
+  soFar(id) {
+    const s = this.scans.get(id), name = `interim_${id}.json`, file = inScans(name);
+    if (!s) return null;
+    const result = this._packSoFar(s);
+    if (!result) return s.interimFile && fs.existsSync(file) ? name : null;
+    if (s.interimFile && fs.existsSync(file)) {
+      writeJSON(file + '.next', result);
+      replaceResult(file, file + '.next', configMgr.getDataDir(), file);
+    } else writeJSON(file, result);
+    s.interimFile = name;
+    this._remember(s, true);
+    return name;
+  }
+  /** Stop for good, with what is found up to now as the result. */
+  finish(id) {
+    const s = this.scans.get(id);
+    if (!s || (s.status !== 'running' && s.status !== 'paused')) return null;
+    const result = this._packSoFar(s);
+    if (!result) throw new Error('Nothing is read yet, so there is nothing to save');
+    this.abort(id);
+    this._forget(s);
+    this._publish(s, result);
+    s.stopped = true;
+    this._log(s, `Stopped. ${s.groupCount} groups found up to here are saved`);
+    this._emit(s, 'done');
+    return path.basename(s.resultFile);
+  }
+  /** Write the result of a scan. What was chosen meanwhile in the results so far goes along. */
+  _publish(s, result) {
+    const file = inScans(`duplicates_${stamp()}.json`);
+    writeJSON(file, result);
+    if (s.interimFile && fs.existsSync(inScans(s.interimFile))) replaceResult(inScans(s.interimFile), file, configMgr.getDataDir());
+    s.resultFile = file; s.groupCount = s.found = result.groupCount; s.status = 'done'; s.finishedAt = Date.now();
+  }
+  /** The file a result is in now: results so far move into the final ones when a scan is done. */
+  nameNow(name) {
+    const s = [...this.scans.values()].find(s => s.resultFile && s.interimFile === name);
+    return s ? path.basename(s.resultFile) : name;
+  }
+  // Counting groups takes longer the more there are, so it gets a small share of the time
+  _countSoFar(s) {
+    const now = Date.now();
+    if (now < (s.countAgain || 0)) return;
+    const { same, pairs } = s.matcher.soFar();
+    s.found = Grouping.countAt(packResult(s.files.filter(f => f.md5), { same, pairs }), Grouping.DEFAULT).groups;
+    s.countAgain = Date.now() + Math.max(2000, (Date.now() - now) * 30);
   }
 
   // ── Being able to go on later ────────────────────────────────────────────────
@@ -158,7 +221,7 @@ class ScanManager extends EventEmitter {
     try {
       saveCheckpoint(configMgr.getDataDir(), s.id, {
         config: s.config, progress: s.progress, phase: s.phase, startedAt: s.startedAt, savedAt: s.savedAt,
-        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null
+        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, interimFile: s.interimFile, found: s.found
       });
     } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
   }
@@ -210,14 +273,14 @@ class ScanManager extends EventEmitter {
   async _runImageScan(state, resumeCheckpointId, moreToCome = false) {
     const { config } = state;
     const dataDir  = configMgr.getDataDir();
-    const scansDir = configMgr.getScansDir(config);
+    const scansDir = configMgr.getScansDir(configMgr.load());
     if (!fs.existsSync(scansDir)) fs.mkdirSync(scansDir, { recursive: true });
     await hashCache.ensureInit();
     hashCache.compact();
 
     const fi = config.filters || {};
     const folders = (config.folders || []).filter(f => f.active !== false);
-    this._log(state, `Filters: minSize=${fi.minSizeKB || 0}KB maxSize=${fi.maxSizeMB || 0}MB extensions=${(fi.extensions||[]).join(',') || 'all images'}${fi.includeVideos ? ' + videos' : ''}`);
+    this._log(state, `Files: ${(fi.extensions || []).join(', ') || (fi.includeImages === false ? 'videos' : fi.includeVideos ? 'pictures and videos' : 'pictures')}, from ${fi.minSizeKB || 0} KB${fi.maxSizeMB ? ` to ${fi.maxSizeMB} MB` : ''}`);
     this._log(state, `Folders: ${folders.map(f => f.path).join(' | ')}`);
 
     // ── Phase 1: Collect ──────────────────────────────────────────────────────
@@ -231,8 +294,9 @@ class ScanManager extends EventEmitter {
       files = await collectFiles(folders.map((f,i) => ({ ...f, index: i })), fi, msg => {
         this._log(state, `[collect] ${msg.message}`);
       });
-      this._log(state, `Collected ${files.length} files`);
       if (state.aborted) return;
+      if (fi.onlyNew) files.forEach(f => { f.known = hashCache.has(f.path, f.mtime, f.size); });
+      this._log(state, `Collected ${files.length} files${fi.onlyNew ? `, ${files.filter(f => !f.known).length} of them new` : ''}`);
       if (files.length === 0) {
         this._log(state, 'No files found matching filters');
         if (!moreToCome) { this._forget(state); state.status = 'done'; state.finishedAt = Date.now(); this._emit(state, 'done'); }
@@ -241,6 +305,7 @@ class ScanManager extends EventEmitter {
       saveFiles(dataDir, state.id, files);
     }
     state.fileCount = files.length;
+    state.files = files;
     files.forEach(f => { f.video = isVideoFile(path.extname(f.path)); });
 
     const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
@@ -265,9 +330,11 @@ class ScanManager extends EventEmitter {
           noPicture.push(file);
           this._log(state, `[warn] ${path.basename(file.path)} is only matched as an exact copy: ${facts.problem}`);
         }
+        if (!facts.error && !facts.problem && !file.video && Date.now() - (state.shownAt || 0) > 150) { state.shownAt = Date.now(); state.recent = [file.path, ...(state.recent || [])].slice(0, 40); }
         Object.assign(file, { md5: facts.md5, width: facts.width, height: facts.height, exif_date: facts.exif_date });
         const percent = Math.round(done / files.length * 100);
         this._setProgress(state, 'hash', percent, done, files.length);
+        this._countSoFar(state);
         if (done % 100 === 0) {
           const rate = done / ((Date.now() - start) / 1000);
           this._log(state, `Hashing: ${done}/${files.length} (${percent}%), ${Math.round(rate)} files/s, about ${fmtDur((files.length - done) / rate * 1000)} left, ${reused} already known`);
@@ -282,7 +349,7 @@ class ScanManager extends EventEmitter {
       if (videos > 1 && matcher.ffmpeg) {
         this._setPhase(state, 'hash', `Looking through ${videos} videos over their whole length`);
         const began = Date.now();
-        await matcher.timelines(path.join(dataDir, 'timelines'), (current, total) => {
+        await matcher.timelines(hashCache.timelinesDir(), (current, total) => {
           this._setProgress(state, 'hash', Math.round(current / total * 100), current, total);
           this._emit(state, 'progress');
         });
@@ -294,6 +361,7 @@ class ScanManager extends EventEmitter {
       const from = Date.now();
       found = await matcher.compare((current, total) => {
         this._setProgress(state, 'compare', Math.round(current / total * 100), current, total);
+        this._countSoFar(state);
         this._emit(state, 'progress');
       });
       this._log(state, `Compared in ${fmtDur(Date.now() - from)} (${matcher.compared || 0} pairs looked at closely)`);
@@ -308,6 +376,8 @@ class ScanManager extends EventEmitter {
         }) };
         this._log(state, `Found ${found.clips.length} clip${found.clips.length === 1 ? '' : 's'} of longer videos in ${fmtDur(Date.now() - began)}`);
       }
+      found = this._wanted(state, files, found);
+
       // ── Phase 5: Quality ────────────────────────────────────────────────────
       // Of the pictures that can be in a group under the standard settings, for Auto-select best.
       // Looser settings may show others: those are measured when they are needed.
@@ -328,27 +398,42 @@ class ScanManager extends EventEmitter {
 
     // ── Phase 6: Save ─────────────────────────────────────────────────────────
     this._setPhase(state, 'save', 'Saving results...');
-    const result = packResult(files, { ...found, marked: relations.belonging(dataDir, files) });
-    const resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);
-    writeJSON(resultFile, {
-      version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: config, totalFiles: files.length, ...result
-    });
-    if (gone.size) result.groupCount = markGone(resultFile, gone) ?? result.groupCount;
-    this._log(state, `Found ${result.groupCount} duplicate groups. Results saved to ${path.basename(resultFile)}`);
-    if (!moreToCome) this._forget(state);
-
-    state.resultFile  = resultFile;
-    state.groupCount  = result.groupCount;
-    if (moreToCome) return;
-    state.status      = 'done';
-    state.finishedAt  = Date.now();
+    const result = { version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: config, totalFiles: files.length, ...packResult(files, { ...found, marked: relations.belonging(dataDir, files) }) };
+    if (moreToCome) {
+      state.resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);
+      state.groupCount = result.groupCount;
+      writeJSON(state.resultFile, result);
+      return;
+    }
+    this._publish(state, result);
+    if (gone.size) state.groupCount = markGone(state.resultFile, gone);
+    this._log(state, `Found ${state.groupCount} duplicate groups. Results saved to ${path.basename(state.resultFile)}`);
+    this._forget(state);
     this._setProgress(state, 'done', 100, files.length, files.length);
     this._emit(state, 'done');
   }
 
+  /** Leave out what the scan was not asked for and could only tell after reading: photo dates, and groups without a new file. */
+  _wanted(state, files, found) {
+    const { dateFrom, dateTo, dateType, onlyNew } = state.config.filters || {}, at = new Map(files.map(f => [f.path, f]));
+    if (dateType === 'exif' && (dateFrom || dateTo)) {
+      const fits = p => { const day = (at.get(p).exif_date || '').slice(0, 10).replace(/:/g, '-'); return !!day && (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo); };
+      // Copies hold the same date, so the pairs of the first of them stay good
+      const both = ([a, b]) => fits(a) && fits(b);
+      found = { ...found, same: found.same.filter(both), pairs: found.pairs.filter(both), clips: (found.clips || []).filter(both) };
+      this._log(state, `${files.filter(f => fits(f.path)).length} files were taken in the chosen period`);
+    }
+    if (onlyNew) {
+      const codes = new Set(files.filter(f => !f.known && f.md5).map(f => f.md5)), isNew = p => codes.has(at.get(p).md5), some = ([a, b]) => isNew(a) || isNew(b);
+      const pairs = found.pairs.filter(some), clips = (found.clips || []).filter(some), used = new Set([...pairs, ...clips].flatMap(([a, b]) => [at.get(a).md5, at.get(b).md5]));
+      found = { ...found, pairs, clips, same: found.same.filter(([a]) => isNew(a) || used.has(at.get(a).md5)) };
+    }
+    return found;
+  }
+
   async _runFileScan(state, existingResultFile = null) {
     const { config } = state;
-    const scansDir = configMgr.getScansDir(config);
+    const scansDir = configMgr.getScansDir(configMgr.load());
     if (!fs.existsSync(scansDir)) fs.mkdirSync(scansDir, { recursive: true });
 
     const sc  = config.scan || {};

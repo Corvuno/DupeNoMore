@@ -93,6 +93,7 @@ async function walkDir(dirPath, recursive, folder, extensions, filters, results,
   try { entries = fs.readdirSync(dirPath, { withFileTypes: true }); }
   catch (e) { onProgress?.({ type: 'warn', message: `Cannot read: ${dirPath}` }); return; }
 
+  await new Promise(setImmediate);              // a big folder must not hold up the rest of the app
   for (const entry of entries) {
     const fullPath = path.join(dirPath, entry.name);
 

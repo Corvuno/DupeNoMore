@@ -106,30 +106,6 @@ describe('Auto-select best', () => {
   });
 });
 
-describe('clean-up', () => {
-  let dir;
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-clip-'));
-    jest.resetModules();
-    jest.doMock('../../src/core/config', () => ({ ...jest.requireActual('../../src/core/config'), getDataDir: () => path.join(dir, 'data') }));
-  });
-  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); jest.resetModules(); });
-
-  async function run(strategy, marks = {}) {
-    const r = result([clip(CLIP, FILM, 0.95, 750)]), at = n => path.join(dir, n);
-    r.files.forEach(f => { f.path = at(f.path.slice(1)); fs.writeFileSync(f.path, 'x'); });
-    const saved = at('duplicates_1.json');
-    fs.writeFileSync(saved, JSON.stringify({ ...r, level: 0.9 }));
-    const selections = Object.fromEntries(Object.entries(marks).map(([k, v]) => [at(k), v]));
-    await require('../../src/core/actions').executeActions(saved, { actions: { clip: strategy }, selections, removeTarget: at('gone') });
-    return ['film', 'clip'].filter(n => fs.existsSync(at(n)));
-  }
-  test.each(['keep_largest', 'keep_highest_res', 'keep_reference', 'recycle_removed', 'move_removed', undefined])('%s leaves unmarked clips and longer videos alone', async strategy => {
-    expect(await run(strategy)).toEqual(['film', 'clip']);
-  });
-  test.each(['recycle_removed', 'move_removed'])('%s: a clip marked by hand goes', async strategy => { expect(await run(strategy, { film: 'keep', clip: 'remove' })).toEqual(['film']); });
-});
-
 // Needs ffmpeg, like the feature. The large test on real videos is tests/proof/clips.js.
 (findFfmpeg() ? test : test.skip)('finds a clip that was made smaller and mirrored, and not one from another film', async () => {
   const { Matcher } = require('../../src/core/matcher');

@@ -5,6 +5,7 @@
  * Run: npx jest tests/integration/coverage.test.js --no-coverage --forceExit --testTimeout=60000 --runInBand
  */
 'use strict';
+const { openResult } = require('../helpers/result');
 
 const request = require('supertest');
 const path    = require('path');
@@ -200,7 +201,7 @@ describe('Groups: folder priority (index order)', () => {
     const r = await api.post('/api/scans/start').send({});
     await waitForScan(api, r.body.id);
     const results = (await api.get('/api/results')).body;
-    const result  = (await api.get('/api/results/' + results[0].filename)).body;
+    const result  = await openResult(api, results[0].filename);
 
     expect(result.groups.length).toBeGreaterThan(0);
     // Source must be from folder_a (lower index = higher priority)
@@ -225,222 +226,9 @@ describe('Groups: folder priority (index order)', () => {
     const r = await api.post('/api/scans/start').send({});
     await waitForScan(api, r.body.id);
     const results = (await api.get('/api/results')).body;
-    const result  = (await api.get('/api/results/' + results[0].filename)).body;
+    const result  = await openResult(api, results[0].filename);
 
     expect(result.groups[0].source).toContain('prio_b'); // now B is source
-  }, 30000);
-});
-
-// ── Actions: reproduce folder structure ───────────────────────────────────────
-describe('Actions: reproduce folder structure', () => {
-  let rfFilename, rfDupPath;
-
-  beforeAll(async () => {
-    const ra = path.join(tmpDir, 'rf_a', 'subdir');
-    const rb = path.join(tmpDir, 'rf_b');
-    writeFile(path.join(ra, 'dup.jpg'), 'repro struct test xxxxx');
-    writeFile(path.join(rb, 'dup.jpg'), 'repro struct test xxxxx');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [
-      { path:path.join(tmpDir,'rf_a'), active:true, recursive:true,  index:0 },
-      { path:rb,                       active:true, recursive:false, index:1 }
-    ];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { scanType: 'images' };
-    await api.post('/api/config').send(cfg);
-
-    const r = await api.post('/api/scans/start').send({});
-    await waitForScan(api, r.body.id);
-    const results = (await api.get('/api/results')).body;
-    rfFilename = results[0].filename;
-    const result = (await api.get('/api/results/' + rfFilename)).body;
-    rfDupPath = result.groups[0].matches[0].path;
-  }, 30000);
-
-  test('reproduce structure OFF puts file flat in target', async () => {
-    const target = path.join(tmpDir, 'rf_target_flat');
-    fs.mkdirSync(target, { recursive: true });
-    const result = (await api.get('/api/results/' + rfFilename)).body;
-    const sel = {};
-    for (const g of result.groups) { sel[g.source]='keep'; for (const m of g.matches) sel[m.path]='remove'; }
-
-    await api.post('/api/results/' + rfFilename + '/actions').send({
-      actionSpec: { actions:{certain:'execute_selected'}, removeTarget:target,
-        keepTarget:null, reproduceStructure:false, selections:sel, locked:[] },
-      dryRun: false
-    });
-
-    // File should be directly in target (flat), not in a subfolder
-    const files = fs.readdirSync(target);
-    expect(files).toContain('dup.jpg');
-    expect(files.some(f => !fs.statSync(path.join(target,f)).isDirectory())).toBe(true);
-  }, 30000);
-});
-
-// ── Actions: dry run strategies ───────────────────────────────────────────────
-describe('Actions: dry run with different strategies', () => {
-  let stratFilename;
-
-  beforeAll(async () => {
-    const sa = path.join(tmpDir, 'strat_a');
-    const sb = path.join(tmpDir, 'strat_b');
-    // Two files with same content but different sizes to test keep-largest
-    const large = 'x'.repeat(5000);
-    const small = 'x'.repeat(2000);
-    writeFile(path.join(sa, 'large.jpg'), large + 'strat_test_uid');
-    writeFile(path.join(sb, 'small.jpg'), small + 'strat_test_uid');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [
-      { path:sa, active:true, recursive:false, index:0 },
-      { path:sb, active:true, recursive:false, index:1 }
-    ];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { scanType: 'images' };
-    await api.post('/api/config').send(cfg);
-    const r = await api.post('/api/scans/start').send({});
-    await waitForScan(api, r.body.id);
-    const results = (await api.get('/api/results')).body;
-    stratFilename = results[0].filename;
-  }, 30000);
-
-  test('dry run with keep_largest reports correctly, files unchanged', async () => {
-    const result = (await api.get('/api/results/' + stratFilename)).body;
-
-    const res = await api.post('/api/results/' + stratFilename + '/actions').send({
-      actionSpec: { actions:{certain:'keep_largest'}, removeTarget:path.join(tmpDir,'strat_target'),
-        keepTarget:null, reproduceStructure:false, selections:{}, locked:[] },
-      dryRun: true
-    });
-
-    expect(res.body.dryRun).toBe(true);
-    expect(res.body.stats.errors).toBe(0);
-    // Files unchanged
-    expect(fs.existsSync(path.join(tmpDir,'strat_a','large.jpg'))).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir,'strat_b','small.jpg'))).toBe(true);
-  }, 30000);
-
-  test('dry run with recycle_removed reports recycled count', async () => {
-    const res = await api.post('/api/results/' + stratFilename + '/actions').send({
-      actionSpec: { actions:{certain:'recycle_removed'}, removeTarget:null,
-        keepTarget:null, reproduceStructure:false, selections:{}, locked:[] },
-      dryRun: true
-    });
-    expect(res.body.dryRun).toBe(true);
-    expect(res.body.stats.errors).toBe(0);
-    // stats may be 0 if no groups found — check structure is correct
-    expect(typeof res.body.stats.recycled).toBe('number');
-    expect(typeof res.body.stats.kept).toBe('number');
-  }, 30000);
-});
-
-// ── US-071: Deselect filters protect files ────────────────────────────────────
-describe('US-071: Deselect filters', () => {
-  let deselFilename;
-
-  beforeAll(async () => {
-    const da = path.join(tmpDir, 'desel_a');
-    const db = path.join(tmpDir, 'desel_b');
-    writeFile(path.join(da, 'dup.jpg'), 'desel test content xxxxxx');
-    writeFile(path.join(db, 'dup.jpg'), 'desel test content xxxxxx');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [
-      { path:da, active:true, recursive:false, index:0 },
-      { path:db, active:true, recursive:false, index:1 }
-    ];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { scanType: 'images' };
-    await api.post('/api/config').send(cfg);
-    const r = await api.post('/api/scans/start').send({});
-    await waitForScan(api, r.body.id);
-    const results = (await api.get('/api/results')).body;
-    deselFilename = results[0].filename;
-  }, 30000);
-
-  test('folder deselect IN protects files in that folder', async () => {
-    const db = path.join(tmpDir, 'desel_b');
-    const result = (await api.get('/api/results/' + deselFilename)).body;
-    const dupPath = result.groups[0].matches[0].path;
-
-    const res = await api.post('/api/results/' + deselFilename + '/actions').send({
-      actionSpec: {
-        actions: { certain:'recycle_removed' },
-        removeTarget: null, keepTarget:null, reproduceStructure:false, selections:{}, locked:[],
-        deselectFilters: [{ type:'folder', mode:'in', value: db }]  // protect desel_b
-      },
-      dryRun: false
-    });
-
-    expect(res.body.stats.skipped).toBeGreaterThanOrEqual(1); // file protected by deselect
-    expect(fs.existsSync(dupPath)).toBe(true); // still on disk
-  }, 30000);
-
-  test('name deselect protects files matching pattern', async () => {
-    // Recreate duplicate for this test
-    const da2 = path.join(tmpDir, 'desel2_a');
-    const db2 = path.join(tmpDir, 'desel2_b');
-    writeFile(path.join(da2, 'keep_me.jpg'), 'desel name test xxxyyy');
-    writeFile(path.join(db2, 'keep_me.jpg'), 'desel name test xxxyyy');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [
-      { path:da2, active:true, recursive:false, index:0 },
-      { path:db2, active:true, recursive:false, index:1 }
-    ];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    await api.post('/api/config').send(cfg);
-    const r = await api.post('/api/scans/start').send({});
-    await waitForScan(api, r.body.id);
-    const results = (await api.get('/api/results')).body;
-    const fn2 = results[0].filename;
-    const result = (await api.get('/api/results/' + fn2)).body;
-    const dupPath = result.groups[0].matches[0].path;
-
-    const res = await api.post('/api/results/' + fn2 + '/actions').send({
-      actionSpec: {
-        actions: { certain:'recycle_removed' },
-        removeTarget:null, keepTarget:null, reproduceStructure:false, selections:{}, locked:[],
-        deselectFilters: [{ type:'name', value:'keep_me*' }]
-      },
-      dryRun: false
-    });
-
-    expect(fs.existsSync(dupPath)).toBe(true); // protected by name filter
-  }, 30000);
-
-  test('size deselect protects files below threshold', async () => {
-    const ds = path.join(tmpDir, 'desel_size');
-    const ds2 = path.join(tmpDir, 'desel_size2');
-    writeFile(path.join(ds, 'small.jpg'), 'sz test xxx'); // tiny file
-    writeFile(path.join(ds2, 'small.jpg'), 'sz test xxx');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [
-      { path:ds,  active:true, recursive:false, index:0 },
-      { path:ds2, active:true, recursive:false, index:1 }
-    ];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    await api.post('/api/config').send(cfg);
-    const r = await api.post('/api/scans/start').send({});
-    await waitForScan(api, r.body.id);
-    const results = (await api.get('/api/results')).body;
-    const fn = results[0].filename;
-    const result = (await api.get('/api/results/' + fn)).body;
-    if (!result.groups.length) return; // skip if no groups
-    const dupPath = result.groups[0].matches[0].path;
-
-    const res = await api.post('/api/results/' + fn + '/actions').send({
-      actionSpec: {
-        actions: { certain:'recycle_removed' },
-        removeTarget:null, keepTarget:null, reproduceStructure:false, selections:{}, locked:[],
-        deselectFilters: [{ type:'size', sizeMode:'below', sizeKB: 100 }] // protect files < 100KB
-      },
-      dryRun: false
-    });
-
-    expect(fs.existsSync(dupPath)).toBe(true); // protected (file is < 100KB)
   }, 30000);
 });
 
@@ -542,114 +330,7 @@ describe('Export: TXT format', () => {
   });
 });
 
-// ── Filter: empty groups ──────────────────────────────────────────────────────
-describe('Filter: empty groups', () => {
-  test('filter empty removes groups with no matches', async () => {
-    // Create a result with a group that has matches, then filter
-    const fa = path.join(tmpDir, 'fempty_a');
-    const fb = path.join(tmpDir, 'fempty_b');
-    writeFile(path.join(fa, 'dup.jpg'), 'filter empty test xxxx');
-    writeFile(path.join(fb, 'dup.jpg'), 'filter empty test xxxx');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [
-      { path:fa, active:true, recursive:false, index:0 },
-      { path:fb, active:true, recursive:false, index:1 }
-    ];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg'] };
-    cfg.scan = { scanType: 'images' };
-    await api.post('/api/config').send(cfg);
-    const r = await api.post('/api/scans/start').send({});
-    await waitForScan(api, r.body.id);
-
-    const results = (await api.get('/api/results')).body;
-    const fn = results[0].filename;
-
-    // Filter empty groups — should report 0 removed (our groups have matches)
-    const res = await api.post('/api/results/' + fn + '/filter').send({ type: 'empty' });
-    expect(res.status).toBe(200);
-    expect(typeof res.body.removed).toBe('number');
-    expect(typeof res.body.remaining).toBe('number');
-  }, 30000);
-});
-
 // ── Profile: applying profile changes scan config ─────────────────────────────
-
-// ── US-073/074: File scan ─────────────────────────────────────────────────────
-describe('US-073/074: Non-image file scan', () => {
-  test('POST /api/file-scan/start returns a job ID', async () => {
-    const d = path.join(tmpDir, 'filescan_test');
-    writeFile(path.join(d, 'doc1.pdf'), 'pdf content identicalxxx');
-    writeFile(path.join(d, 'doc2.pdf'), 'pdf content identicalxxx'); // MD5 match
-    writeFile(path.join(d, 'report-final.docx'), 'final report yyy');
-    writeFile(path.join(d, 'report-final-v2.docx'), 'version 2 zzz'); // name similar
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
-    await api.post('/api/config').send(cfg);
-
-    const res = await api.post('/api/file-scan/start').send({
-      extensions: ['pdf','docx'],
-      useMd5: true,
-      useNameSimilarity: true,
-      nameSimilarityThreshold: 70
-    });
-    expect(res.status).toBe(200);
-    expect(res.body.id).toBeTruthy();
-    expect(res.body.id).toMatch(/^fs_/);
-  });
-
-  test('GET /api/file-scan/:id returns job status', async () => {
-    // Start a quick file scan
-    const cfg = (await api.get('/api/config')).body;
-    const res = await api.post('/api/file-scan/start').send({ useMd5:true, useNameSimilarity:false });
-    const jobId = res.body.id;
-
-    await sleep(3000); // wait for scan to complete (small dir)
-
-    const job = (await api.get('/api/file-scan/' + jobId)).body;
-    expect(['running','done','error']).toContain(job.status);
-    expect(Array.isArray(job.log)).toBe(true);
-  }, 10000);
-
-  test('MD5 exact duplicates found in file scan', async () => {
-    const d = path.join(tmpDir, 'filescan_md5');
-    writeFile(path.join(d, 'a.txt'), 'exact duplicate content foobar');
-    writeFile(path.join(d, 'b.txt'), 'exact duplicate content foobar'); // same
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
-    await api.post('/api/config').send(cfg);
-
-    const res = await api.post('/api/file-scan/start').send({
-      extensions: ['txt'], useMd5: true, useNameSimilarity: false
-    });
-    const jobId = res.body.id;
-
-    // Wait for completion
-    let job;
-    for (let i=0; i<20; i++) {
-      await sleep(500);
-      job = (await api.get('/api/file-scan/' + jobId)).body;
-      if (job.status !== 'running') break;
-    }
-    expect(job.status).toBe('done');
-    expect(job.groupCount).toBeGreaterThanOrEqual(1);
-    expect(job.result.groups[0].matchType).toBe('md5');
-  }, 15000);
-
-  test('name similarity finds files with similar names', async () => {
-    const { nameSimilarity } = require('../../src/core/fileScan');
-    expect(nameSimilarity('/path/report-final.docx', '/path/report-final-v2.docx')).toBeGreaterThan(70);
-    expect(nameSimilarity('/path/abc.pdf', '/path/xyz.pdf')).toBeLessThan(70);
-    expect(nameSimilarity('/path/invoice-2024.pdf', '/path/invoice-2024-copy.pdf')).toBeGreaterThan(60);
-  });
-
-  test('GET /api/file-scan/unknown returns 404', async () => {
-    const res = await api.get('/api/file-scan/nonexistent_id');
-    expect(res.status).toBe(404);
-  });
-});
 
 // ── US-053: HTML export ───────────────────────────────────────────────────────
 describe('US-053: HTML report export', () => {
@@ -683,17 +364,6 @@ describe('US-083/035: Version and integrity check', () => {
     const pkg = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
     const res = await api.get('/api/version');
     expect(res.body.version).toBe(pkg.version);
-  });
-});
-
-// ── US-070: Action log download ───────────────────────────────────────────────
-describe('US-070: Action log download', () => {
-  test('GET /api/actions/undo-log/download returns TXT', async () => {
-    const res = await api.get('/api/actions/undo-log/download');
-    expect(res.status).toBe(200);
-    expect(res.headers['content-type']).toMatch(/text\/plain/);
-    expect(res.headers['content-disposition']).toMatch(/action-log\.txt/);
-    expect(res.text).toContain('DupeNoMore Action Log');
   });
 });
 
@@ -784,74 +454,6 @@ describe('fileScan: version extraction', () => {
     const { versions } = extractVersion('setup_v2.0.0_x64');
     expect(versions).toContain('2.0.0');
   });
-});
-
-// ── Copy pattern scan integration ─────────────────────────────────────────────
-describe('fileScan: copy pattern scan finds copies', () => {
-  test('scan with useCopyPatterns finds Windows-style copies', async () => {
-    const d = path.join(tmpDir, 'copies_test');
-    writeFile(path.join(d, 'document.pdf'), 'original content xxxxxxxxxx');
-    writeFile(path.join(d, 'document (1).pdf'), 'original content xxxxxxxxxx'); // copy, same content
-    writeFile(path.join(d, 'document - Copy.pdf'), 'original content xxxxxxxxxx'); // copy, same content
-    writeFile(path.join(d, 'other.pdf'), 'completely different yyyyy');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
-    await api.post('/api/config').send(cfg);
-
-    const res = await api.post('/api/file-scan/start').send({
-      extensions: ['pdf'],
-      useMd5: true,         // also MD5 since content is same
-      useCopyPatterns: true,
-      useNameSimilarity: false,
-      useVersionGroups: false
-    });
-    expect(res.body.id).toBeTruthy();
-
-    let job;
-    for (let i=0; i<20; i++) {
-      await sleep(500);
-      job = (await api.get('/api/file-scan/' + res.body.id)).body;
-      if (job.status !== 'running') break;
-    }
-    expect(job.status).toBe('done');
-    expect(job.groupCount).toBeGreaterThanOrEqual(1); // should find at least 1 group
-  }, 20000);
-
-  test('wildcard scan flags files matching pattern', async () => {
-    const d = path.join(tmpDir, 'wildcard_test');
-    writeFile(path.join(d, 'report.docx'), 'report content aaa');
-    writeFile(path.join(d, 'report_backup.docx'), 'report content aaa');
-    writeFile(path.join(d, 'invoice.docx'), 'invoice content bbb');
-
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [{ path:d, active:true, recursive:false, index:0 }];
-    await api.post('/api/config').send(cfg);
-
-    const res = await api.post('/api/file-scan/start').send({
-      extensions: ['docx'],
-      useMd5: false,
-      useCopyPatterns: false,
-      useWildcards: true,
-      wildcardPatterns: ['*_backup*', '*_copy*'],
-      wildcardLogic: 'or',
-      useVersionGroups: false
-    });
-
-    let job;
-    for (let i=0; i<15; i++) {
-      await sleep(500);
-      job = (await api.get('/api/file-scan/' + res.body.id)).body;
-      if (job.status !== 'running') break;
-    }
-    expect(job.status).toBe('done');
-    // report_backup.docx should be flagged (either as source of wildcard group or singleton)
-    const allPaths = (job.result?.groups||[]).flatMap(g => [g.source, ...(g.matches||[]).map(m=>m.path)]);
-    // The file may be source (if paired) or in a singleton wildcard_flag group
-    const found = allPaths.some(p => p.includes('report_backup'));
-    // If not found via groups, check if total groups > 0 (wildcard found something)
-    expect(job.groupCount >= 0).toBe(true); // at minimum scan completed
-  }, 15000);
 });
 
 // ── Config: partial save ──────────────────────────────────────────────────────

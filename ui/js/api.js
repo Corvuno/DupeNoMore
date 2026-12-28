@@ -42,8 +42,8 @@ const API = (() => {
       if (body !== undefined) opts.body = JSON.stringify(body);
       res = await fetch(BASE + path, opts);
     } catch (e) {
-      const err = new Error(`Network error: ${e.message}`);
-      ErrorLog.push(path, err);
+      const err = new Error('The app does not answer. Is it running?');
+      err.told = true;
       throw err;
     }
 
@@ -66,11 +66,15 @@ const API = (() => {
 
     if (!res.ok) {
       const err = new Error(data.error || `HTTP ${res.status}`);
-      ErrorLog.push(path, err);
+      // An answer that says what is wrong is told where it was asked, not in the error bar
+      if (res.status >= 500) ErrorLog.push(path, err);
+      err.told = true;
       throw err;
     }
     return data;
   }
+
+  const of = (file, what) => `/results/${encodeURIComponent(file)}` + (what ? '/' + what : '');
 
   return {
     get: (p) => request('GET', p),
@@ -80,42 +84,27 @@ const API = (() => {
 
     // Convenience
     getConfig: () => API.get('/config'),
-    saveConfig: (cfg) => API.post('/config', cfg),
-    // Save only the given sections, e.g. { folders } or { scan, filters }
+    // Save only the given sections, e.g. { folders } or { filters }
     patchConfig: (part) => API.patch('/config', part),
     pickFolder: () => API.get('/pick-folder'),
 
     getScans: () => API.get('/scans'),
     startScan: () => API.post('/scans/start', {}),
-    pauseScan: (id) => API.post(`/scans/${id}/pause`),
-    resumeScan: (id) => API.post(`/scans/${id}/resume`),
-    abortScan: (id) => API.post(`/scans/${id}/abort`),
+    continueScan: (id) => API.post(`/scans/resume/${id}`, {}),
+    // what: 'pause', 'resume', 'abort' (it can go on later), 'finish' (what is found is the result), 'so-far'
+    tellScan: (id, what) => API.post(`/scans/${id}/${what}`),
     dismissScan: (id) => API.del(`/scans/${id}`),
 
     getResults: () => API.get('/results'),
-    getResult: (fn) => API.get(`/results/${encodeURIComponent(fn)}`),
-    deleteResult: (fn) => API.del(`/results/${encodeURIComponent(fn)}`),
-    filterResult: (fn, type, value) => API.post(`/results/${encodeURIComponent(fn)}/filter`, { type, value }),
-    saveOverrides: (fn, choices) => API.post(`/results/${encodeURIComponent(fn)}/overrides`, choices),
-    measure: (fn, paths) => API.post(`/results/${encodeURIComponent(fn)}/quality`, { paths }),
-    saveView: (fn, view) => API.post(`/results/${encodeURIComponent(fn)}/view`, view),
-    runActions: (fn, actionSpec, dryRun) => API.post(`/results/${encodeURIComponent(fn)}/actions`, { actionSpec, dryRun }),
-
-    getUndoLog: () => API.get('/actions/undo-log'),
-    undo: (idx) => API.post(`/actions/undo/${idx}`),
-
-    getCacheStats: () => API.get('/cache/stats'),
-    clearCache: () => API.del('/cache'),
-
-    exportUrl: (fn, fmt) => `${BASE}/results/${encodeURIComponent(fn)}/export/${fmt}`,
-
-    restart: () => API.post('/restart'),
-
-    // Checkpoints
-    getCheckpoints:   ()   => API.get('/checkpoints'),
-    resumeCheckpoint: (id) => API.post(`/scans/resume/${id}`, {}),
-    deleteCheckpoint: (id) => API.del(`/checkpoints/${id}`),
-    getInterim:       (id) => API.get(`/scans/${id}/interim`)
+    getResult: (fn) => API.get(of(fn)),
+    deleteResult: (fn) => API.del(of(fn)),
+    saveChoices: (fn, choices) => API.post(of(fn, 'choices'), choices),
+    measure: (fn, paths) => API.post(of(fn, 'quality'), { paths }),
+    saveView: (fn, view) => API.post(of(fn, 'view'), view),
+    findMissing: (fn) => API.post(of(fn, 'missing')),
+    run: (fn, spec) => API.post(of(fn, 'run'), spec),
+    rename: (fn, list) => API.post('/rename', { result: fn, list }),
+    exportUrl: (fn, fmt) => BASE + of(fn, 'export/' + fmt)
   };
 })();
 
@@ -178,7 +167,7 @@ const ErrorLog = (() => {
     const msg = document.getElementById('error-msg');
     if (!bar || !msg) return;
     msg.textContent = `Error: ${entry.message}`;
-    bar.classList.remove('hidden');
+    bar.hidden = false;
   }
 
   function getAll() { return [...entries]; }
@@ -189,7 +178,7 @@ const ErrorLog = (() => {
 // Wire up error bar buttons
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('dismiss-error')?.addEventListener('click', () => {
-    document.getElementById('error-bar')?.classList.add('hidden');
+    document.getElementById('error-bar').hidden = true;
   });
 
   document.getElementById('copy-error-log')?.addEventListener('click', () => {
@@ -204,9 +193,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Global error catcher
   window.addEventListener('error', (e) => {
+    if (/ResizeObserver/.test(e.message)) return;
     ErrorLog.push('window', e.error || new Error(e.message));
   });
   window.addEventListener('unhandledrejection', (e) => {
+    if (e.reason?.told) return toast(e.reason.message, null, null, 8000);
     ErrorLog.push('promise', e.reason instanceof Error ? e.reason : new Error(String(e.reason)));
   });
 });
