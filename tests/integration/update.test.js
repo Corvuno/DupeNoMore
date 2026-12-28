@@ -106,6 +106,32 @@ test('a swap that lost its power halfway is undone', async () => {
   expect(fs.existsSync(at('ui', 'index.html'))).toBe(true); expect(fs.existsSync(at('docs'))).toBe(false);
 });
 
+test('an undo that lost its power halfway goes on, and mixes no versions', async () => {
+  waiting('2', 'setInterval(() => {}, 1000)'); const p = start({ DNM_TRIAL_MS: '60000' });
+  const state = () => { try { return JSON.parse(fs.readFileSync(at('update', 'state.json'), 'utf8')); } catch { return {}; } };
+  await until(() => state().step === 'trial'); const was = state(); await stop(p);
+  // As undo() leaves it after its first part: src is back, package.json is still of the new one
+  fs.writeFileSync(at('update', 'state.json'), JSON.stringify({ ...was, step: 'undo' }));
+  fs.rmSync(at('src'), { recursive: true }); fs.renameSync(at('update', 'previous', 'src'), at('src'));
+  fs.rmSync(at('update', 'DupeNoMore.update'));
+  start(); await answers('1'); expect(fs.readFileSync(at('ui', 'index.html'), 'utf8')).toBe('1');
+});
+
+test('a version that never answers is given up after two starts', async () => {
+  waiting('2', 'setInterval(() => {}, 1000)');
+  for (let i = 0; i < 2; i++) { const p = start({ DNM_TRIAL_MS: '60000' }); await until(() => { try { const s = JSON.parse(fs.readFileSync(at('update', 'state.json'), 'utf8')); return s.step === 'trial' && !!s.again === !!i; } catch { return false; } }); await wait(500); await stop(p); }
+  start({ DNM_TRIAL_MS: '60000' }); await answers('1');
+});
+
+test('nothing is swapped while another window runs from the same folder', async () => {
+  const main = start(); await answers('1');
+  const other = port + 1000, beside = start({ PORT: other }), there = () => fetch(`http://127.0.0.1:${other}/api/version`).then(r => r.json()).then(r => r.version, () => null);
+  await until(async () => await there() === '1');
+  waiting('2'); await ask('restart'); await until(() => /Restarting/.test(main.said)); await wait(1500); await answers('1');
+  await stop(main); await wait(1000); const again = start(); await answers('1');
+  await stop(beside); await wait(1000); await ask('restart'); await until(() => /Restarting/.test(again.said)); await answers('2');
+});
+
 test('a second start changes nothing under the app that runs', async () => {
   start(); await answers('1');
   waiting('2'); const second = start(); expect(await second.over).toBe(0);

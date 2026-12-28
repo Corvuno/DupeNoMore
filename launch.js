@@ -84,7 +84,9 @@ function npm(dir, what) {
 // ── Swapping ─────────────────────────────────────────────────────────────────
 
 /** Puts everything of update/previous back. Can break off anywhere and be done again. */
-function undo({ parts, had }) {
+function undo(state) {
+  const { parts, had } = state;
+  write(STATE, JSON.stringify({ ...state, step: 'undo' }));      // half undone is no trial any more
   for (const part of parts) {
     const now = path.join(APP, part), old = path.join(OLD, part);
     if (!had.includes(part)) remove(now);
@@ -148,11 +150,12 @@ function refuse(version, why) {
   say(`Version ${version} was not put in: ${why}. The old version stays.`);
 }
 
-/** A swap that broke off is undone; a new version that never got to answer is tried again. */
+/** A swap or an undo that broke off is undone; a new version that never got to answer is tried once more. */
 function lookBack() {
   let state;
   try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { return null; }
-  if (state.step === 'trial') return state;
+  if (state.step === 'trial' && !state.again) { state.again = true; write(STATE, JSON.stringify(state)); return state; }
+  if (state.step === 'trial') { undo(state); refuse(state.version, 'it did not start twice'); return null; }
   say('An update broke off halfway. The old version is put back.');
   undo(state);
   return null;
@@ -195,18 +198,29 @@ async function serve(trial) {
   return { started, code: await ended };
 }
 
-/** One starter per folder may swap files. Others hear at which address the first one runs. */
+/**
+ * Several starters can run in one folder, each at its own address (start-beside.bat). The first one
+ * holds the claim and the others stay connected to it, so it knows when it is alone: only then are
+ * files swapped. When it ends, one of the others takes over. Gives the address of the first one, or
+ * null when that is this one.
+ */
+let holds = false;
+const guests = new Set();
+const alone = () => holds && !guests.size;
 function claim() {
   const id = 'dupenomore-' + crypto.createHash('md5').update(APP.toLowerCase()).digest('hex');
   const name = process.platform === 'win32' ? '\\\\.\\pipe\\' + id : '\0' + id;
   return new Promise(resolve => {
-    const mine = net.createServer(s => { s.on('error', () => {}); s.end(String(PORT)); });
-    mine.on('error', () => {
-      let port = '';
-      const ask = net.connect(name);
-      ask.on('data', d => port += d).on('error', () => resolve('unknown')).on('end', () => resolve(port));
+    const mine = net.createServer(s => {
+      guests.add(s); s.unref();
+      s.on('error', () => {}).on('close', () => guests.delete(s)).resume();
+      s.write(String(PORT));
     });
-    mine.listen(name, () => { mine.unref(); resolve(null); });
+    mine.on('error', () => {
+      const first = net.connect(name);
+      first.on('error', () => {}).on('data', d => { first.unref(); resolve(String(d)); }).on('close', () => { resolve('unknown'); setTimeout(claim, 200).unref(); });
+    });
+    mine.listen(name, () => { holds = true; mine.unref(); resolve(null); });
   });
 }
 
@@ -222,7 +236,7 @@ async function main() {
   }
 
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { closing = true; if (signal === 'SIGTERM') app?.kill(); });   // the others reach the app by themselves
-  let trial = other ? null : lookBack() || takeUpdate();
+  let trial = alone() ? lookBack() || takeUpdate() : null;
   if (!fs.existsSync(path.join(APP, 'node_modules', 'heic-decode', 'package.json'))) {
     console.log('  Installing packages (first start, about 30 seconds)...');
     if (!npm(APP, 'install')) { console.log('  The packages could not be fetched. Check your internet connection and try again.'); return 1; }
@@ -238,7 +252,7 @@ async function main() {
       continue;
     }
     trial = null;
-    if (code === 0) { console.log('\n  Restarting...'); if (!other) trial = takeUpdate(); }
+    if (code === 0) { console.log('\n  Restarting...'); if (alone()) trial = takeUpdate(); }
     else { console.log('\n  The app stopped. It starts again in 3 seconds.\n  Close this window to stop it for good.'); await wait(3000); }
     if (closing) return 0;
   }
