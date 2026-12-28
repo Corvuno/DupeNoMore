@@ -64,9 +64,9 @@ const span = s => s < 60 ? Math.round(s) + ' s' : s < 3600 ? Math.floor(s / 60) 
 
 const PAGES = {
   new() {
-    const F = NEW.folders, on = F.filter(f => f.active), f = NEW.file, part = [...Scan.all.values()].filter(s => s.canContinue).sort((a, b) => b.startedAt - a.startedAt)[0], earlier = Scans.list.filter(s => !s.scan && s.dirs.length);
+    const F = NEW.folders, on = F.filter(f => f.active), f = NEW.file, part = [...Scan.all.values()].filter(s => s.canContinue).sort((a, b) => b.startedAt - a.startedAt)[0], earlier = Scan.all.size > 0 || Scans.list.some(s => s.dirs.length);
     const first = !F.length && !Scans.list.length;
-    return { html: `<div class="newp"><header class="f-head"><h1>Folders</h1><span>${F.length ? on.length + ' of ' + F.length + ' active' : first ? 'Choose where to look for duplicates. A scan never changes your files.' : ''}</span>${F.length > 1 ? `<button data-every="1"${on.length === F.length ? ' disabled' : ''}>All on</button><button data-every=""${on.length ? '' : ' disabled'}>All off</button>` : ''}${earlier.length ? `<button data-earlier aria-haspopup="menu">Use folders from an earlier scan${icon('down')}</button>` : ''}</header>
+    return { html: `<div class="newp"><header class="f-head"><h1>Folders</h1><span>${F.length ? on.length + ' of ' + F.length + ' active' : first ? 'Choose where to look for duplicates. A scan never changes your files.' : ''}</span>${F.length > 1 ? `<button data-every="1"${on.length === F.length ? ' disabled' : ''}>All on</button><button data-every=""${on.length ? '' : ' disabled'}>All off</button>` : ''}${earlier ? `<button data-earlier aria-haspopup="menu">Use folders from an earlier scan${icon('down')}</button>` : ''}</header>
       <ol class="folders">${F.map((x, i) => `<li draggable="true" data-i="${i}" class="${x.active ? '' : 'off'}"><span class="grip" title="Drag to change the order">${icon('grip')}</span><div class="f-t"><b title="${esc(x.path)}">${esc(x.path)}</b><em>${NEW.words(x)}</em></div><div class="strip">${NEW.pics(x)}</div><button class="icon eye" data-eye aria-pressed="${HID.set.has(x.path)}" title="${HID.set.has(x.path) ? 'Show previews' : 'Hide previews'}" aria-label="${HID.set.has(x.path) ? 'Show previews' : 'Hide previews'}">${icon(HID.set.has(x.path) ? 'hide' : 'eye')}</button><button class="sw" role="switch" data-sub aria-checked="${x.recursive}"><i></i>Subfolders</button><button class="sw" role="switch" data-use aria-checked="${x.active}"><i></i>${x.active ? 'Active' : 'Inactive'}</button><button class="icon" data-cut aria-label="Remove from list" title="Remove from list">${icon('cross')}</button></li>`).join('')}
         <li class="add-f"><form>${icon('plus')}<input id="add-folder" placeholder="Add a folder, or several separated by ;" spellcheck="false" aria-label="Add a folder"><button>Add</button>${ON_WINDOWS ? '<button type="button" data-browse>Browse…</button>' : ''}</form></li></ol>
       ${F.length > 1 ? '<p class="hint">Of identical files, the one from the folder highest in this list is kept. Drag to reorder.</p>' : ''}
@@ -82,7 +82,11 @@ const PAGES = {
       let from = null; const again = () => { NEW.soon(); rebuild('.newp'); };
       NEW.look();
       $$('[data-every]', r).forEach(b => b.onclick = () => { F.forEach(x => { x.active = !!b.dataset.every; }); again(); });
-      const e_ = $('[data-earlier]', r); if (e_) e_.onclick = () => menu(e_, ['Switches these folders on, the others off', ...earlier.slice(0, 12).map(s => [s.dirs.map(lastPart).join(', '), () => { const was = F.map(x => ({ ...x })); NEW.use(s.dirs); again(); toast(n(s.dirs.length, 'folder') + ' on, from ' + s.name + '.', 'Undo', () => { NEW.folders = was; again(); }); }, { note: s.name.split(',')[0] }])], { right: true, wide: true });
+      const e_ = $('[data-earlier]', r); if (e_) e_.onclick = async () => {
+        await attempt(() => Scans.load()); if (!e_.isConnected) return; // the scan that was just started is in it too
+        const state = s => !s.scan ? '' : Scan.isLive(s.scan) ? ', running' : ', unfinished';
+        menu(e_, ['Switches these folders on, the others off', ...Earlier.sets(Scans.list).map(({ scan: s, label }) => [label, () => { const was = F.map(x => ({ ...x })); NEW.use(s.dirs); again(); toast(n(s.dirs.length, 'folder') + ' on, from ' + s.name + '.', 'Undo', () => { NEW.folders = was; again(); }); }, { note: s.name.split(',')[0] + state(s) }])], { right: true, wide: true });
+      };
       $$('.folders li[data-i]', r).forEach(li => { const i = Number(li.dataset.i), x = F[i];
         $('[data-sub]', li).onclick = () => { x.recursive = !x.recursive; again(); }; $('[data-eye]', li).onclick = () => { HID.flip(x.path); again(); }; $('[data-use]', li).onclick = () => { x.active = !x.active; again(); };
         $('[data-cut]', li).onclick = () => { F.splice(i, 1); again(); toast('Removed from the list: ' + x.path, 'Undo', () => { NEW.folders.splice(i, 0, x); again(); }); };
