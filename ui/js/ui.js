@@ -24,12 +24,13 @@ const longName = (p, tail = 13) => { const b = base(p), k = Math.max(0, b.length
 
 /* Menu: rows of [label, do, { note, on, off, danger }], a string is a heading, null a line */
 let _menuFrom = null;
+const rowsHtml = rows => rows.filter(r => r !== false).map((r, i) => r === null ? '<hr>' : typeof r === 'string' ? '<h4>' + esc(r) + '</h4>'
+  : '<button data-i="' + i + '" class="' + (r[2]?.on ? 'on ' : '') + (r[2]?.danger ? 'danger' : '') + '"' + (r[2]?.off ? ' disabled' : '') + '><span>' + esc(r[0]) + '</span>' + (r[2]?.note ? '<em>' + esc(r[2].note) + '</em>' : r[2]?.on ? icon('tick') : '') + '</button>').join('');
 function menu(from, rows, opt = {}) {
   const m = $('#menu');
   if (_menuFrom === from && !m.hidden) return closeMenu();
   closeMenu(); _menuFrom = from; from.setAttribute('aria-expanded', 'true');
-  m.innerHTML = rows.filter(r => r !== false).map((r, i) => r === null ? '<hr>' : typeof r === 'string' ? '<h4>' + esc(r) + '</h4>'
-    : '<button data-i="' + i + '" class="' + (r[2]?.on ? 'on ' : '') + (r[2]?.danger ? 'danger' : '') + '"' + (r[2]?.off ? ' disabled' : '') + '><span>' + esc(r[0]) + '</span>' + (r[2]?.note ? '<em>' + esc(r[2].note) + '</em>' : r[2]?.on ? icon('tick') : '') + '</button>').join('');
+  m.innerHTML = rowsHtml(rows);
   m.className = opt.wide ? 'wide' : ''; m.hidden = false;
   const list = rows.filter(r => r !== false);
   m.onclick = e => { const b = e.target.closest('button'); if (!b) return; closeMenu(); list[b.dataset.i][1](); };
@@ -38,6 +39,14 @@ function menu(from, rows, opt = {}) {
   const below = a.bottom + 4 + h < innerHeight - 8;
   m.style.top = (below ? a.bottom + 4 : Math.max(8, a.top - 4 - h)) + 'px';
   m.style.transformOrigin = below ? 'top left' : 'bottom left';
+  $('button:not(:disabled)', m)?.focus({ preventScroll: true });
+}
+/* A menu of one line in an open box: next to its button, while the box stays */
+function subMenu(from, rows) {
+  const box = $('#menu'), was = $('.sub', box); was?.remove(); if (was?._from === from) return;
+  const m = document.createElement('div'), list = rows.filter(r => r !== false), a = from.getBoundingClientRect(); m.className = 'sub'; m._from = from; m.innerHTML = rowsHtml(rows); box.append(m);
+  m.onclick = e => { e.stopPropagation(); const b = e.target.closest('button'); if (!b) return; closeMenu(); list[b.dataset.i][1](); };
+  m.style.left = Math.max(8, a.right - m.offsetWidth) + 'px'; m.style.top = Math.max(8, Math.min(a.bottom + 4, innerHeight - m.offsetHeight - 8)) + 'px';
   $('button:not(:disabled)', m)?.focus({ preventScroll: true });
 }
 function closeMenu(back) { const m = $('#menu'); if (m.hidden) return; m.hidden = true; _menuFrom?.setAttribute('aria-expanded', 'false'); if (back) _menuFrom?.focus(); _menuFrom = null; }
