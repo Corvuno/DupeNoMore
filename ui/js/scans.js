@@ -188,8 +188,8 @@ async function scanPicker(b) {
   pop(b, '<input class="find" type="search" placeholder="Search scans by folder, file or date" aria-label="Search scans" spellcheck="false"><ol class="picker">' + rows + '</ol><button class="wide-b" data-n>' + icon('plus') + 'New scan</button>', m => {
     const say = s => [s.name, ...s.dirs, ...s.sample.map(f => f.path)].join('\n').toLowerCase(), lines = $$('li', m);
     $('.find', m).oninput = e => { const w = e.target.value.trim().toLowerCase(); lines.forEach((li, i) => { li.hidden = !say(Scans.list[i]).includes(w); }); };
-    m.onclick = e => { const x = e.target.closest('button'); if (!x) return; const d = x.dataset;
-      if (d.m) { const s = Scans.get(d.m), save = fmt => () => { location.href = API.exportUrl(s.file, fmt); }; closeMenu(); return menu(b, [s.name, ...['HTML', 'CSV', 'JSON', 'TXT', 'ZIP'].map(w => ['Export as ' + w, save(w.toLowerCase())]), null, ['Check files on disk', async () => { if (s !== Scans.now) await attempt(() => Scans.open(s.file)); checkDisk(); }], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]]); }
+    m.onclick = e => { const x = e.target.closest('button'); if (!x) return $('.sub', m)?.remove(); const d = x.dataset;
+      if (d.m) { const s = Scans.get(d.m), save = fmt => () => { location.href = API.exportUrl(s.file, fmt); }; return subMenu(x, [s.name, ...['HTML', 'CSV', 'JSON', 'TXT', 'ZIP'].map(w => ['Export as ' + w, save(w.toLowerCase())]), null, ['Check files on disk', async () => { if (s !== Scans.now) await attempt(() => Scans.open(s.file)); checkDisk(); }], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]]); }
       closeMenu(); if (d.n !== undefined) go('new'); else if (d.d) Scans.drop(d.d); else if (d.c) Scan.resume(d.c);
       else if (d.o) { const s = Scans.get(d.o); if (s.scan) { Scan.shown = s.scan.id; go('run'); } else if (s !== Scans.now) attempt(() => Scans.open(s.file)); else go('results'); } }; }, { wide: true });
 }
