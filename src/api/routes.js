@@ -192,9 +192,9 @@ router.get('/pick-folder', (req, res) => {
 router.post('/scans/start', async (req, res) => {
   try {
     const config = configMgr.load(); // always fresh from disk
-    const id = await scanManager.start(config);
+    const started = await scanManager.add(config);     // waits its turn while another scan is going on
     if (config.filters.readAgain) configMgr.saveFilters({ ...config.filters, readAgain: false });
-    res.json({ id });
+    res.json(started);
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -203,6 +203,16 @@ router.post('/scans/start', async (req, res) => {
 router.get('/scans', (req, res) => {
   res.json(scanManager.getAll());
 });
+
+// The scans that wait for their turn
+router.get('/queue', (req, res) => { res.json(scanManager.queue()); });
+router.post('/queue/start', (req, res) => { scanManager.startQueue(); res.json({ ok: true }); });
+router.post('/queue/order', (req, res) => {
+  const { ids } = req.body || {};
+  if (!Array.isArray(ids)) return res.status(400).json({ error: 'ids required' });
+  scanManager.order(ids); res.json({ ok: true });
+});
+router.delete('/queue/:id', (req, res) => { scanManager.unqueue(req.params.id); res.json({ ok: true }); });
 
 router.get('/scans/:id', (req, res) => {
   const s = scanManager.get(req.params.id);
@@ -471,8 +481,7 @@ router.post('/scans/resume/:checkpointId', async (req, res) => {
     const cp = loadCheckpoint(configMgr.getDataDir(), req.params.checkpointId);
     if (!cp) return res.status(404).json({ error: 'Checkpoint not found' });
     const config = cp.config || configMgr.load();
-    const id = await scanManager.start(config, req.params.checkpointId);
-    res.json({ id });
+    res.json(await scanManager.add(config, req.params.checkpointId));
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -663,7 +672,7 @@ router.post('/scans/incremental', async (req, res) => {
     }
 
     // Files that were read before come from the cache, so only the new ones take time
-    const id = await scanManager.start(cfg);
+    const { id } = await scanManager.add(cfg);
     res.json({ ok: true, id, message: 'Incremental scan started — existing hashes will be reused' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
