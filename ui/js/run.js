@@ -13,6 +13,7 @@ const Page_run = (() => {
   const _dirty = new Set();
   let _frame = null;
   let _setUp = false;
+  let _down = false;       // the app itself doesn't answer, so nothing here is going on
 
   function _handleState(scan) {
     if (!scan || !scan.id) return;
@@ -28,7 +29,9 @@ const Page_run = (() => {
     _setUp = true;
     ['scan:started','scan:progress','scan:log','scan:done','scan:error','scan:paused','scan:resumed','scan:aborted']
       .forEach(ev => WS.on(ev, m => _handleState(m?.state)));
-    WS.on('init', m => (m?.scans || []).forEach(_handleState));
+    WS.on('init', m => { _down = false; _scans.clear(); (m?.scans || []).forEach(_handleState); if (!m?.scans?.length) draw(); });
+    WS.on('down', () => { _down = true; draw(); });
+    WS.on('scan:dismissed', m => { _scans.delete(m.id); draw(); });
     setInterval(tickElapsed, 1000);
   }
 
@@ -37,7 +40,8 @@ const Page_run = (() => {
     if (!container.querySelector('#scan-cards-wrap')) {
       container.innerHTML = `
         <div class="page-title">Run</div>
-        <div class="page-subtitle">The scan in progress, or the last one that finished. Earlier scans are under Recent scans. You can close the browser; scans keep running.</div>
+        <div class="page-subtitle">The scan in progress, or the last one that finished. Earlier scans are under Recent scans. You can close the browser; scans keep running. A scan that is interrupted can be continued later.</div>
+        <div id="run-down" class="run-down hidden">The app is not running. Progress is saved. This page updates when the app is back.</div>
         <div id="scan-cards-wrap"></div>
         <div id="run-empty" class="empty-state">
           <div style="font-size:32px">◎</div>
@@ -67,20 +71,22 @@ const Page_run = (() => {
 
   // The Run page is about the scan of the moment: every running or paused scan,
   // newest first. With none going, it shows the most recent finished one so its
-  // result and log stay one click away; older scans live under Recent scans.
+  // result and log stay one click away, below any scan that can be continued; older scans live under Recent scans.
   function sorted() {
     const byNew = (a, b) => (b.startedAt || 0) - (a.startedAt || 0);
     const all = [..._scans.values()];
     const live = all.filter(s => s.status === 'running' || s.status === 'paused').sort(byNew);
     if (live.length) return live;
-    const last = all.sort((a, b) => (b.finishedAt || b.startedAt || 0) - (a.finishedAt || a.startedAt || 0))[0];
-    return last ? [last] : [];
+    const byEnd = (a, b) => (b.finishedAt || b.startedAt || 0) - (a.finishedAt || a.startedAt || 0);
+    return [...all.filter(s => s.canContinue).sort(byEnd), ...all.filter(s => !s.canContinue).sort(byEnd).slice(0, 1)];
   }
 
   function draw() {
     const wrap  = document.getElementById('scan-cards-wrap');
     const empty = document.getElementById('run-empty');
     if (!wrap) { _dirty.clear(); return; }
+    document.getElementById('run-down')?.classList.toggle('hidden', !_down);
+    wrap.classList.toggle('scan-cards-down', _down);
     const list = sorted();
     empty?.classList.toggle('hidden', list.length > 0);
 
@@ -123,24 +129,27 @@ const Page_run = (() => {
 
     card.innerHTML = `
       <div class="scan-card-header">
-        <span class="status-badge status-${scan.status}">${statusIcon(scan.status)} ${scan.status}</span>
+        <span class="status-badge status-${scan.status}">${statusIcon(scan.status)} ${scan.stopped ? 'stopped' : scan.status}</span>
         <span class="text-muted text-sm mono">${scan.id.slice(0, 8)}</span>
         ${scan.groupCount > 0 ? `<span class="tag">${scan.groupCount} groups found</span>` : ''}
         <span class="text-muted text-sm" style="margin-left:8px">
           Started: ${fmtTime(startedAt)}
           &nbsp;·&nbsp;
-          Elapsed: <span class="elapsed-timer" data-started="${startedAt}" data-finished="${scan.finishedAt || ''}">${elapsed}</span>
+          ${scan.status === 'interrupted' ? 'Last saved: ' + fmtTime(scan.finishedAt) + '<span hidden>' : '<span>'}Elapsed: <span class="elapsed-timer" data-started="${startedAt}" data-finished="${scan.finishedAt || ''}">${elapsed}</span></span>
           ${rate ? `&nbsp;·&nbsp; ${rate}` : ''}
         </span>
         <div class="scan-card-controls">
           ${isRunning ? `<button class="btn btn-ghost btn-sm" data-action="pause">⏸ Pause</button>` : ''}
           ${scan.status === 'paused' ? `<button class="btn btn-ghost btn-sm" data-action="resume">▶ Resume</button>` : ''}
-          ${['running','paused'].includes(scan.status) ? `<button class="btn btn-danger btn-sm" data-action="abort">⏹ Kill</button>` : ''}
+          ${['running','paused'].includes(scan.status) ? `<button class="btn btn-danger btn-sm" data-action="abort">⏹ Stop</button>` : ''}
+          ${scan.canContinue ? `<button class="btn btn-primary btn-sm" data-action="continue">▶ Continue</button>` : ''}
           ${isDone && scan.resultFile ? `<button class="btn btn-primary btn-sm" data-action="review">→ Review</button>` : ''}
           ${scan.interimFile ? `<button class="btn btn-ghost btn-sm" data-action="interim">◎ Load interim</button>` : ''}
-          ${['done','error','aborted'].includes(scan.status) ? `<button class="btn btn-ghost btn-sm" data-action="dismiss">✕ Dismiss</button>` : ''}
+          ${['done','error','aborted','interrupted'].includes(scan.status) ? `<button class="btn btn-ghost btn-sm" data-action="dismiss">✕ ${scan.canContinue ? 'Discard' : 'Dismiss'}</button>` : ''}
         </div>
       </div>
+
+      ${scan.canContinue ? `<div class="scan-broke">${brokeOff(scan)}</div>` : ''}
 
       <div class="phase-track">
         ${PHASES.map((ph, i) => `
@@ -160,7 +169,7 @@ const Page_run = (() => {
         </div>
       ` : ''}
 
-      <div class="log-wrap" id="log-${scan.id}">
+      <div class="log-wrap${scan.log?.length ? '' : ' hidden'}" id="log-${scan.id}">
         ${(()=>{
           const raw = (scan.log || []).slice(-500);
           // Filter PIL Palette warnings and collapse repeated state/checkpoint lines
@@ -185,7 +194,7 @@ const Page_run = (() => {
           return deduped.slice(-150).map(l => `<div class="log-line${cls(l.message)}"><span class="log-ts">${fmtTime(l.ts)}</span>${esc(l.message)}</div>`).join('');
         })()}
       </div>
-      <div style="display:flex;justify-content:flex-end;margin-top:4px">
+      <div class="${scan.log?.length ? '' : 'hidden'}" style="display:flex;justify-content:flex-end;margin-top:4px">
         <button class="btn btn-ghost btn-xs" data-action="copy-log">Copy log</button>
       </div>
     `;
@@ -196,7 +205,7 @@ const Page_run = (() => {
           case 'pause':   await API.pauseScan(scan.id).catch(()=>{}); break;
           case 'resume':  await API.resumeScan(scan.id).catch(()=>{}); break;
           case 'abort':
-            if (await confirm('Stop scan', 'Kill this scan? Progress will be lost.'))
+            if (await confirm('Stop scan', 'Progress is saved. You can continue this scan later, also after the computer was off.', 'Stop'))
               await API.abortScan(scan.id).catch(()=>{});
             break;
           case 'interim':
@@ -213,7 +222,11 @@ const Page_run = (() => {
               } else toast('No interim results yet — scan is still in hash phase','info');
             } catch(e) { toast('Could not load interim: ' + e.message,'error'); }
             break;
+          case 'continue':
+            try { await API.resumeCheckpoint(scan.id); } catch (e) { toast(e.message, 'error', 6000); }
+            break;
           case 'dismiss':
+            if (scan.canContinue && !await confirm('Discard scan', 'The progress of this scan is deleted. Your files are not touched.', 'Discard')) break;
             await API.dismissScan(scan.id).catch(()=>{});
             _scans.delete(scan.id);
             draw();
@@ -242,6 +255,7 @@ const Page_run = (() => {
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
   function tickElapsed() {
+    if (_down) return;
     // data-finished is always present; it is empty while the scan is still going.
     document.querySelectorAll('.elapsed-timer[data-finished=""]').forEach(s => {
       const started = parseInt(s.dataset.started);
@@ -263,8 +277,17 @@ const Page_run = (() => {
     return `${Math.floor(m/60)}h ${m%60}m`;
   }
 
+  // "Interrupted while reading, at 901 of 1,500 files. Progress is saved."
+  function brokeOff(scan) {
+    const p = scan.progress || {}, n = x => Number(x).toLocaleString('en-GB');
+    const doing = { collect: 'collecting files', hash: 'reading files', compare: 'comparing', save: 'saving' }[p.phase] || 'scanning';
+    const how = scan.status === 'error' ? 'Failed' : scan.stopped ? 'Stopped' : 'Interrupted';
+    const at = p.phase === 'hash' && p.total ? `, at ${n(p.current)} of ${n(p.total)}` : p.phase === 'compare' && p.percent ? `, at ${p.percent}%` : '';
+    return `${how} while ${doing}${at}. Progress is saved.<br><span class="text-muted">${(scan.folders || []).map(esc).join(' · ')}</span>`;
+  }
+
   function statusIcon(s) {
-    return {running:'⟳', done:'✓', paused:'⏸', error:'✗', aborted:'⏹'}[s] || '○';
+    return {running:'⟳', done:'✓', paused:'⏸', error:'✗', aborted:'⏹', interrupted:'⚠'}[s] || '○';
   }
 
   function cls(msg) {

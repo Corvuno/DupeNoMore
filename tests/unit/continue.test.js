@@ -1,0 +1,151 @@
+'use strict';
+/** A scan that broke off goes on where it was, and choices survive a crash. */
+const fs = require('fs'), os = require('os'), path = require('path');
+const { Steps, Busy, saveCheckpoint, saveFiles, loadFiles, listCheckpoints, deleteCheckpoint, getCheckpointDir } = require('../../src/core/checkpoint');
+const { writeJSON, readJSON } = require('../../src/core/safeFile');
+
+let dir;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-cont-')); jest.resetModules(); });
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); jest.resetModules(); });
+
+describe('Steps', () => {
+  test('a finished step is not done again, and one cut off halfway is', async () => {
+    const first = new Steps(dir, 'a');
+    await first.do('one', async () => Int32Array.from([1, 2, 3]));
+    await first.do('two', async () => null);
+    await first.do('three', async () => 'x'.repeat(500));
+    first.close();
+    const file = path.join(getCheckpointDir(dir), 'a.steps');
+    fs.truncateSync(file, fs.statSync(file).size - 100);
+
+    const again = new Steps(dir, 'a'), never = () => { throw new Error('done twice'); };
+    expect([...await again.do('one', never)]).toEqual([1, 2, 3]);
+    expect(await again.do('two', never)).toBeNull();
+    expect(await again.do('three', async () => 'new')).toBe('new');
+    again.close();
+    const last = new Steps(dir, 'a');
+    expect(await last.do('three', never)).toBe('new');
+    last.close();
+  });
+});
+
+describe('Busy', () => {
+  test('a file is blamed only when the app goes down on it twice', () => {
+    let b = new Busy(dir, 'a');
+    b.start('good'); b.start('bad'); b.start('done'); b.done('done'); b.close();
+    b = new Busy(dir, 'a');
+    expect([...b.suspects]).toEqual(['good', 'bad']);
+    expect(b.blamed.size).toBe(0);
+    b.start('good'); b.done('good'); b.start('bad'); b.close();
+    b = new Busy(dir, 'a');
+    expect([...b.blamed]).toEqual(['bad']);
+    expect(b.suspects.size).toBe(0);
+    b.close();
+    b = new Busy(dir, 'a');
+    expect([...b.blamed]).toEqual(['bad']);
+    b.close();
+  });
+  test('closing on purpose blames nothing', () => {
+    let b = new Busy(dir, 'a');
+    b.start('one'); b.calm(); b.close();
+    b = new Busy(dir, 'a');
+    expect(b.suspects.size + b.blamed.size).toBe(0);
+    b.close();
+  });
+});
+
+test('the list of unfinished scans leaves out the files, and throwing one away leaves nothing', () => {
+  saveCheckpoint(dir, 'a', { config: {}, fileCount: 2, savedAt: '2026-01-01' });
+  saveFiles(dir, 'a', [{ path: 'x' }, { path: 'y' }]);
+  new Steps(dir, 'a').close(); new Busy(dir, 'a').close();
+  saveCheckpoint(dir, 'old', { config: {}, files: [{ path: 'z' }], savedAt: '2025-01-01' });    // as older versions wrote it
+  expect(listCheckpoints(dir).map(c => [c.scanId, c.fileCount, c.files])).toEqual([['a', 2, undefined], ['old', 1, undefined]]);
+  expect(loadFiles(dir, 'old')).toEqual([{ path: 'z' }]);
+  deleteCheckpoint(dir, 'a'); deleteCheckpoint(dir, 'old');
+  expect(fs.readdirSync(getCheckpointDir(dir))).toEqual([]);
+});
+
+describe('Choices', () => {
+  test('a damaged file is put aside, not overwritten', () => {
+    const file = path.join(dir, 'overrides.json');
+    fs.writeFileSync(file, '{"scan1.json":{"/a.jpg":"ke');
+    expect(readJSON(file, {})).toEqual({});
+    writeJSON(file, { b: 1 });
+    expect(fs.readFileSync(file + '.damaged', 'utf8')).toContain('/a.jpg');
+    expect(readJSON(file, {})).toEqual({ b: 1 });
+  });
+  test('a save without choices never wipes the ones that are there', () => {
+    const { saveOverrides, loadOverrides } = require('../../src/core/results');
+    saveOverrides(dir, 'r.json', { '/a': 'remove' });
+    expect(() => saveOverrides(dir, 'r.json', undefined)).toThrow();
+    expect(loadOverrides(dir, 'r.json')).toEqual({ '/a': 'remove' });
+  });
+});
+
+describe('Scans', () => {
+  const fresh = () => {
+    jest.resetModules();
+    jest.doMock('../../src/core/config', () => ({ ...jest.requireActual('../../src/core/config'), getScansDir: () => path.join(dir, 'scans'), getDataDir: () => dir }));
+    return require('../../src/core/scanManager');
+  };
+  const until = async (m, id, ok) => {
+    for (let t = Date.now(); Date.now() - t < 20000;) {
+      const s = m.get(id);
+      if (ok(s) || ['done', 'error'].includes(s.status)) return s;
+      await new Promise(r => setTimeout(r, 1));
+    }
+    throw new Error('took too long: ' + JSON.stringify(m.get(id)));
+  };
+  const saved = file => { const r = JSON.parse(fs.readFileSync(path.join(dir, 'scans', path.basename(file)), 'utf8')); return { pairs: r.pairs, same: r.same, files: r.files?.map(f => [f.path, f.md5]), fixed: (r.fixed || r.groups)?.map(g => [g.source, g.matches.map(x => x.path)]) }; };
+
+  async function pictures(n) {
+    const sharp = require('sharp'), at = path.join(dir, 'pics');
+    fs.mkdirSync(at);
+    for (let i = 0; i < n; i++) {
+      const base = Buffer.from(Array.from({ length: 48 }, (_, k) => (k * 37 * (Math.floor(i / 2) + 1) + k * k * 11) & 255));
+      await sharp(await sharp(base, { raw: { width: 4, height: 4, channels: 3 } }).resize(300, 300).png().toBuffer()).jpeg({ quality: 60 + (i % 2) * 30 }).toFile(path.join(at, `p${i}.jpg`));
+    }
+    return at;
+  }
+
+  test.each([['images', 'hash'], ['images', 'compare'], ['both', 'compare'], ['files', 'collect']])('%s stopped at %s, app closed, continued: the same result', async (scanType, phase) => {
+    const at = await pictures(24);
+    fs.copyFileSync(path.join(at, 'p0.jpg'), path.join(at, 'z-copy.jpg'));
+    const config = { folders: [{ path: at, active: true, recursive: true }], filters: { minSizeKB: 0, extensions: [] }, settings: {},
+      scan: { scanType, fileScanOptions: { useMd5: true, useNameSimilarity: true, nameSimilarityThreshold: 90 } } };
+    let m = fresh();
+    const whole = saved((await until(m, await m.start(config), s => s.status === 'done')).resultFile);
+    require('../../src/core/hashCache').close();
+    for (const f of ['hash_cache.db', 'fingerprints.bin']) fs.rmSync(path.join(dir, f), { force: true });
+    fs.rmSync(path.join(dir, 'scans'), { recursive: true });
+
+    m = fresh();
+    const id = await m.start(config);
+    await until(m, id, s => s.phase === phase);
+    m.abort(id);
+    expect(m.get(id).canContinue).toBe(true);
+    require('../../src/core/hashCache').close();
+
+    m = fresh();
+    m.restore();
+    expect(m.get(id)).toMatchObject({ status: 'interrupted', canContinue: true, stopped: true });
+    await m.start(config, id);
+    const s = await until(m, id, x => x.status === 'done');
+    expect(s.error).toBeNull();
+    expect(s.canContinue).toBe(false);
+    expect(saved(s.resultFile)).toEqual(whole);
+    expect(fs.readdirSync(getCheckpointDir(dir))).toEqual([]);
+    expect(fs.readdirSync(path.join(dir, 'scans')).filter(f => f.startsWith('duplicates_'))).toHaveLength(1);
+    require('../../src/core/hashCache').close();
+  }, 60000);
+
+  test('a folder that is away does not look like deleted pictures', async () => {
+    const m = fresh();
+    saveCheckpoint(dir, 'a', { config: { folders: [{ path: path.join(dir, 'usb') }], scan: { scanType: 'images' } }, savedAt: '2026-01-01' });
+    m.restore();
+    await m.start({ folders: [{ path: path.join(dir, 'usb') }], scan: { scanType: 'images' } }, 'a');
+    const s = await until(m, 'a', x => x.status === 'error');
+    expect(s.error).toMatch(/can't be found/);
+    expect(listCheckpoints(dir)).toHaveLength(1);
+  });
+});

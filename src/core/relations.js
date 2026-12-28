@@ -7,6 +7,7 @@ const fs   = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const Relations = require('../../ui/js/relations');
+const { writeJSON } = require('./safeFile');
 
 const fileOf = dataDir => path.join(dataDir, 'relations.json');
 
@@ -40,10 +41,7 @@ function save(dataDir, known) {
   const stands = new Set([...used].map(c => Relations.follow(known.same, c)));
   known.same = Object.fromEntries(Object.entries(known.same).filter(([c]) => stands.has(Relations.follow(known.same, c))));
   known.paths = Object.fromEntries(Object.entries(known.paths).filter(([c]) => stands.has(Relations.follow(known.same, c))));
-  fs.mkdirSync(dataDir, { recursive: true });
-  // Write next to it and swap, so a crash halfway leaves the old one whole
-  fs.writeFileSync(fileOf(dataDir) + '.new', JSON.stringify(known));
-  fs.renameSync(fileOf(dataDir) + '.new', fileOf(dataDir));
+  writeJSON(fileOf(dataDir), known);
   return known;
 }
 

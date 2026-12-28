@@ -14,6 +14,7 @@
 
 const fs   = require('fs');
 const path = require('path');
+const { writeJSON: writeSafeJSON } = require('./safeFile');
 
 const APP_DIR  = path.resolve(__dirname, '../../');
 const DATA_DIR = path.join(APP_DIR, 'data');
@@ -78,7 +79,7 @@ function readJSON(file, fallback) {
 
 function writeJSON(file, data) {
   ensureDataDir();
-  fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+  writeSafeJSON(file, data, 2);
 }
 
 function mergeDeep(target, source) {

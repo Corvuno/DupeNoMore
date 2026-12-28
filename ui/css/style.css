@@ -104,6 +104,9 @@ body {
 .tb-scan-live.tb-scan-review:hover { background: var(--accent-glow) !important; }
 .tb-scan-live.tb-scan-failed { color: var(--red) !important; }
 .tb-scan-live.tb-scan-failed:hover { background: var(--red-bg) !important; }
+.tb-scan-live.tb-scan-broke { color: var(--orange) !important; }
+.tb-scan-live.tb-scan-broke:hover { background: var(--orange-bg) !important; }
+.tb-scan-live.tb-scan-broke::before { content: none; }
 .tb-scan-live.tb-scan-review::before, .tb-scan-live.tb-scan-failed::before { content: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tb-nav { display: flex; gap: 4px; margin-left: 12px; }
@@ -448,6 +451,10 @@ input[type="checkbox"].toggle:checked::after { transform: translateX(16px); }
 .status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 4px; }
 .status-running { background: var(--blue-bg); color: var(--blue); }
 .status-done { background: var(--green-bg); color: var(--green); }
+.status-interrupted { background: var(--orange-bg); color: var(--orange); }
+.scan-broke { font-size: 14px; line-height: 1.6; margin-bottom: 14px; }
+.run-down { padding: 12px 16px; margin-bottom: 14px; background: var(--red-bg); color: var(--red); border-radius: var(--radius-lg); font-size: 14px; }
+.scan-cards-down { opacity: 0.45; pointer-events: none; }
 .status-paused { background: var(--yellow-bg); color: var(--yellow); }
 .status-error, .status-aborted { background: var(--red-bg); color: var(--red); }
 

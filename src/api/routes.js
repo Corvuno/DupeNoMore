@@ -422,8 +422,7 @@ router.post('/scans/resume/:checkpointId', async (req, res) => {
 });
 
 router.delete('/checkpoints/:checkpointId', (req, res) => {
-  const { deleteCheckpoint } = require('../core/checkpoint');
-  deleteCheckpoint(configMgr.getDataDir(), req.params.checkpointId);
+  scanManager.dismiss(req.params.checkpointId);
   res.json({ ok: true });
 });
 
