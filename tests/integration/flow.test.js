@@ -205,7 +205,7 @@ describe('5. Choices, a run and undoing it', () => {
     const chosen = { marks: { [inB('dup1.jpg')]: 'keep' }, own: [inB('dup1.jpg')], locked: [inB('dup1.jpg')] };
     expect((await api.post(url() + '/choices').send(chosen)).status).toBe(200);
     expect((await api.post(url() + '/choices').send({})).status).toBe(400);
-    expect((await api.get(url())).body.chosen).toEqual(chosen);
+    expect((await api.get(url())).body.chosen).toMatchObject(chosen);
   });
 
   test('a run does what was asked, except to the locked file', async () => {

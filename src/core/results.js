@@ -174,12 +174,15 @@ function renameIn(filePath, names) {
 // locked, out, done, left }, see ui/js/state.js.
 const choicesPath = (dataDir, resultFile) => path.join(dataDir, 'choices', path.basename(resultFile));
 
+// Never take a save without choices for "none"
+const mustHold = chosen => { if (!chosen?.marks || typeof chosen.marks !== 'object') throw new Error('No choices given'); };
 function saveChoices(dataDir, resultFile, chosen) {
-  if (!chosen?.marks || typeof chosen.marks !== 'object') throw new Error('No choices given');       // never take that for "none"
+  mustHold(chosen);
   writeJSON(choicesPath(dataDir, resultFile), chosen);
 }
 /** The same for a page (by) that knows version rev. When another one saved since, null; else the new version. */
 function saveChoicesOf(dataDir, resultFile, { rev = 0, by, ...chosen }) {
+  mustHold(chosen);
   const now = loadChoices(dataDir, resultFile), at = now.rev || 0;
   if (at !== rev && (!by || now.by !== by)) return null;
   saveChoices(dataDir, resultFile, { ...chosen, rev: at + 1, by });
