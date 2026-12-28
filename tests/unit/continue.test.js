@@ -1,7 +1,7 @@
 'use strict';
 /** A scan that broke off goes on where it was, and choices survive a crash. */
 const fs = require('fs'), os = require('os'), path = require('path');
-const { Steps, Busy, saveCheckpoint, saveFiles, loadFiles, listCheckpoints, deleteCheckpoint, getCheckpointDir } = require('../../src/core/checkpoint');
+const { Steps, saveCheckpoint, saveFiles, loadFiles, listCheckpoints, deleteCheckpoint, getCheckpointDir } = require('../../src/core/checkpoint');
 const { writeJSON, readJSON } = require('../../src/core/safeFile');
 
 let dir;
@@ -29,35 +29,10 @@ describe('Steps', () => {
   });
 });
 
-describe('Busy', () => {
-  test('a file is blamed only when the app goes down on it twice', () => {
-    let b = new Busy(dir, 'a');
-    b.start('good'); b.start('bad'); b.start('done'); b.done('done'); b.close();
-    b = new Busy(dir, 'a');
-    expect([...b.suspects]).toEqual(['good', 'bad']);
-    expect(b.blamed.size).toBe(0);
-    b.start('good'); b.done('good'); b.start('bad'); b.close();
-    b = new Busy(dir, 'a');
-    expect([...b.blamed]).toEqual(['bad']);
-    expect(b.suspects.size).toBe(0);
-    b.close();
-    b = new Busy(dir, 'a');
-    expect([...b.blamed]).toEqual(['bad']);
-    b.close();
-  });
-  test('closing on purpose blames nothing', () => {
-    let b = new Busy(dir, 'a');
-    b.start('one'); b.calm(); b.close();
-    b = new Busy(dir, 'a');
-    expect(b.suspects.size + b.blamed.size).toBe(0);
-    b.close();
-  });
-});
-
 test('the list of unfinished scans leaves out the files, and throwing one away leaves nothing', () => {
   saveCheckpoint(dir, 'a', { config: {}, fileCount: 2, savedAt: '2026-01-01' });
   saveFiles(dir, 'a', [{ path: 'x' }, { path: 'y' }]);
-  new Steps(dir, 'a').close(); new Busy(dir, 'a').close();
+  new Steps(dir, 'a').close(); fs.writeFileSync(path.join(getCheckpointDir(dir), 'a.busy'), '');
   saveCheckpoint(dir, 'old', { config: {}, files: [{ path: 'z' }], savedAt: '2025-01-01' });    // as older versions wrote it
   expect(listCheckpoints(dir).map(c => [c.scanId, c.fileCount, c.files])).toEqual([['a', 2, undefined], ['old', 1, undefined]]);
   expect(loadFiles(dir, 'old')).toEqual([{ path: 'z' }]);

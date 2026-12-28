@@ -181,7 +181,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Acceptance Criteria:**
 - Every finished step is kept. The scan stays in sight with Continue and Discard, and its outcome is the same as without the break
-- A file that is open when the app goes down twice is left out and named in the log
+- Files are opened outside the app itself, so one that can't be handled never stops the scan; it is named in the log and only matched as an exact copy
 - An open page says that the app is not running, and goes on when it is back
 
 ---

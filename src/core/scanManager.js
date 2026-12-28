@@ -12,7 +12,7 @@ const relations          = require('./relations');
 const hashCache          = require('./hashCache');
 const configMgr          = require('./config');
 const { writeJSON, readJSON } = require('./safeFile');
-const { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, Steps, Busy } = require('./checkpoint');
+const { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, Steps } = require('./checkpoint');
 
 const MAX_CONCURRENT_SCANS = 3;
 const inScans = name => path.join(configMgr.getScansDir(configMgr.load()), name);
@@ -67,7 +67,7 @@ class ScanManager extends EventEmitter {
 
   /** The app is about to close on purpose. */
   closing() {
-    for (const s of this.scans.values()) if (s.status === 'running' || s.status === 'paused') { this._remember(s, true); s.busy?.calm(); }
+    for (const s of this.scans.values()) if (s.status === 'running' || s.status === 'paused') this._remember(s, true);
   }
 
   async start(config, resumeCheckpointId = null) {
@@ -141,7 +141,6 @@ class ScanManager extends EventEmitter {
     if (s) {
       s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now(); s.stopped = true;
       this._remember(s, true);
-      s.busy?.calm();
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
       s.matcher?.close();
       this._letGo(s);
@@ -227,7 +226,7 @@ class ScanManager extends EventEmitter {
       });
     } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
   }
-  _letGo(s) { s.steps?.close(); s.busy?.close(); }
+  _letGo(s) { s.steps?.close(); }
   _forget(s) { this._letGo(s); s.saved = false; deleteCheckpoint(configMgr.getDataDir(), s.id); }
 
   // ── Core scan logic ──────────────────────────────────────────────────────────
@@ -240,7 +239,6 @@ class ScanManager extends EventEmitter {
     state.pictures = before?.pictures || null;
     state.fileCount = before?.fileCount || 0;
     state.steps = new Steps(dataDir, state.id);
-    state.busy  = new Busy(dataDir, state.id);
     state.saved = true;
     if (before) {
       if (before.progress) { state.progress = before.progress; state.phase = before.phase || before.progress.phase; }
@@ -316,7 +314,7 @@ class ScanManager extends EventEmitter {
     files.forEach(f => { f.video = isVideoFile(path.extname(f.path)); });
 
     const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
-    const matcher = state.matcher = new Matcher({ gate, steps: state.steps, busy: state.busy });
+    const matcher = state.matcher = new Matcher({ gate, steps: state.steps });
     let found;
     try {
       // ── Phase 2: Read ───────────────────────────────────────────────────────
@@ -330,9 +328,9 @@ class ScanManager extends EventEmitter {
         done++;
         if (fromCache) reused++;
         if (facts.error) {
-          const why = /EACCES|EPERM/.test(facts.code) ? 'no permission' : facts.code === 'ENOENT' ? 'missing' : facts.code === 'CRASHES' ? 'left out because it makes the app crash' : 'unreadable';
+          const why = /EACCES|EPERM/.test(facts.code) ? 'no permission' : facts.code === 'ENOENT' ? 'missing' : 'unreadable';
           unread[why] = (unread[why] || 0) + 1;
-          this._log(state, facts.code === 'CRASHES' ? `⚠ Skipped ${file.path}: ${facts.error}` : `[warn] Cannot read ${path.basename(file.path)}: ${facts.error}`);
+          this._log(state, `[warn] Cannot read ${path.basename(file.path)}: ${facts.error}`);
         } else if (facts.problem && (!file.video || matcher.ffmpeg)) {
           noPicture.push(file);
           this._log(state, `[warn] ${path.basename(file.path)} is only matched as an exact copy: ${facts.problem}`);

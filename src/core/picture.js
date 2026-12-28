@@ -38,11 +38,33 @@ function bitmap(buf) {
   return sharp(out, { raw: { width, height, channels: 3 }, limitInputPixels: false });
 }
 
-// The biggest JPEG inside a camera RAW file that can really be opened
+/**
+ * Size of the JPEG that starts at `at`, 0 when none does. The three bytes a JPEG starts with
+ * turn up by chance too, over a thousand times in some Photoshop files, and sharp can crash on
+ * what follows. So the headers are checked here, and sharp only gets what really is a JPEG.
+ */
+function jpegAt(buf, at) {
+  for (let p = at + 2; p + 10 < buf.length;) {
+    if (buf[p] !== 0xff) return 0;
+    const kind = buf[p + 1], long = buf.readUInt16BE(p + 2);
+    if (kind === 0xff) { p++; continue; }                        // padding
+    if (kind >= 0xc0 && kind <= 0xc2) {                          // the kinds of JPEG that sharp opens
+      const parts = buf[p + 9];
+      return [1, 3, 4].includes(parts) && long === 8 + 3 * parts ? buf.readUInt16BE(p + 5) * buf.readUInt16BE(p + 7) : 0;
+    }
+    // Before the size only tables, settings and notes can come
+    if (!(kind === 0xc4 || kind === 0xdb || kind === 0xdd || kind === 0xfe || (kind >= 0xe0 && kind <= 0xef)) || long < 2) return 0;
+    p += 2 + long;
+  }
+  return 0;
+}
+
+// The biggest JPEG inside a camera RAW or Photoshop file that can really be opened
 async function preview(buf) {
   const inside = [];
   for (let at = buf.indexOf('ffd8ff', 0, 'hex'); at >= 0 && inside.length < 50; at = buf.indexOf('ffd8ff', at + 3, 'hex')) {
-    try { const m = await plain(buf.subarray(at)).metadata(); inside.push({ at, size: m.width * m.height }); } catch {}
+    const size = jpegAt(buf, at);
+    if (size) inside.push({ at, size });
   }
   inside.sort((a, b) => b.size - a.size);
   for (const { at } of inside) {

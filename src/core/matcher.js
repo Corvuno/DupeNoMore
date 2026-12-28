@@ -16,10 +16,12 @@ const { VIEW_BYTES } = require('./fingerprint');
 const { TABLES, KEYS, REC, MAX_POINTS, friends } = require('./candidates');
 const { alikeEnough } = require('./pairs');
 const { findFfmpeg } = require('./ffmpeg');
+const { Readers } = require('./readers');
 const { buildIndex, isShorter, TABLES: CLIP_TABLES } = require('./clips');
 const { WIDTH } = require('../../ui/js/grouping');
 
 const VIDEO_FRAMES = 12;
+const PATIENCE = 3 * 60000;      // for opening one picture
 // Saved steps are only good for the code that made them
 const CODE = crypto.createHash('md5');
 for (const f of ['fingerprint', 'candidates', 'similarity', 'pairs', 'clips', 'matcher', 'matchWorker']) CODE.update(fs.readFileSync(path.join(__dirname, f + '.js')));
@@ -108,15 +110,17 @@ const keyOf = what => crypto.createHash('md5').update(MADE_BY + JSON.stringify(w
 class Matcher {
   /**
    * gate: awaited between pieces of work; it waits while paused and throws when stopped.
-   * steps, busy: what an earlier try at this scan left behind, see checkpoint.js.
+   * steps: what an earlier try at this scan finished, see checkpoint.js.
    */
-  constructor({ gate = async () => {}, cores = os.cpus().length, steps = { do: (name, work) => work() }, busy = null } = {}) {
-    this.gate = gate; this.steps = steps; this.busy = busy;
+  constructor({ gate = async () => {}, cores = os.cpus().length, steps = { do: (name, work) => work() } } = {}) {
+    this.gate = gate; this.steps = steps;
     this.cores = Math.max(1, Math.min(32, cores));
     this.ffmpeg = findFfmpeg();
     this.pool = new Pool(this.cores, { ffmpeg: this.ffmpeg });
+    this.readers = new Readers(this.cores);
+    this.bad = new Set();            // files that can't be opened without crashing or hanging
   }
-  close() { this.pool.close(); }
+  close() { this.pool.close(); this.readers.close(); }
 
   /** What is found up to now: exact copies while reading, everything after that. */
   soFar() {
@@ -128,19 +132,10 @@ class Matcher {
     return { same, pairs: [] };
   }
 
-  /** Run a job that opens a file. If that file brings the app down, busy will know. */
-  async _open(job, args) {
-    if (this.busy?.blamed.has(args.file)) throw Object.assign(new Error('it made the app crash twice, so it is left out'), { code: 'CRASHES' });
-    this.busy?.start(args.file);
-    try { return await this.pool.run(job, args); }
-    finally { if (!this.pool.closed) this.busy?.done(args.file); }
-  }
-  /** Files that were open when the app went down go first, one by one, and then the others side by side. */
-  async _each(files, width, fn) {
-    const alone = new Set();
-    if (this.busy?.suspects.size) files.forEach((f, i) => { if (this.busy.suspects.has(f)) alone.add(i); });
-    for (const i of alone) { await this.gate(); await fn(i); }
-    await inSteps(files.length, 1, width, this.gate, async i => { if (!alone.has(i)) await fn(i); });
+  /** Run a job that opens a file. */
+  async _open(job, { video, ...args }) {
+    try { return await this.readers.run(job, { ...args, video, ffmpeg: this.ffmpeg }, video ? 0 : PATIENCE); }
+    catch (e) { if (['CRASHED', 'TOO_LONG'].includes(e.code)) this.bad.add(args.file); throw e; }
   }
 
   /**
@@ -155,7 +150,7 @@ class Matcher {
     });
     for (const s of this.store) {
       const bytes = s.frames * VIEW_BYTES;
-      await this._each(s.list.map(f => f.path), this.cores * 2, async i => {
+      await inSteps(s.list.length, 1, this.cores * 2, this.gate, async i => {
         const f = s.list[i], place = Buffer.from(s.views, i * bytes, bytes);
         let facts = cache?.get(f.path, f.mtime, f.size, place), known = !!facts;
         // Files that showed no picture are worth another try once ffmpeg is there
@@ -168,8 +163,11 @@ class Matcher {
             if (prints) place.set(prints);
             cache?.set(f.path, f.mtime, f.size, facts.problem && !this.ffmpeg ? { ...facts, views: -1 } : facts, place);
           } catch (e) {
-            if (this.pool.closed) throw e;
+            if (this.readers.closed) throw e;
             facts = { error: e.message, code: e.code };
+            // Exact copies of it can still be found. Not kept in the cache, so a next scan tries it again
+            if (this.bad.has(f.path)) try { facts = { md5: await this.readers.run('code', { file: f.path }), views: 0, problem: e.message }; } catch {}
+            if (this.readers.closed) throw e;
           }
         }
         s.facts[i] = facts;
@@ -184,13 +182,13 @@ class Matcher {
    */
   async measure(files, cache, progress = () => {}) {
     const found = new Map(), todo = new Map();
-    for (const f of files) if (f.md5 && !found.has(f.md5) && !todo.has(f.md5)) {
+    for (const f of files) if (f.md5 && !this.bad.has(f.path) && !found.has(f.md5) && !todo.has(f.md5)) {
       const known = cache?.getQuality(f.md5);
       if (known) found.set(f.md5, known); else todo.set(f.md5, f.path);
     }
     const list = [...todo];
     let done = 0;
-    await this._each(list.map(([, file]) => file), this.cores, async i => {
+    await inSteps(list.length, 1, this.cores, this.gate, async i => {
       const [md5, file] = list[i], quality = await this._safely(this._open('measure', { file }));
       if (quality) { found.set(md5, quality); cache?.setQuality(md5, quality); }
       progress(++done, list.length);
