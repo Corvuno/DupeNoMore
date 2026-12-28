@@ -252,7 +252,7 @@ class Matcher {
       const v = videos[i];
       v.timeline = await this._safely(pool.run('timeline', { file: v.path, md5: v.md5, dir }));
       if (v.timeline) v.seconds = v.timeline[1] / 1000;
-      progress(++done, videos.length);
+      progress(++done, videos.length, v.path);
     });
     s.seconds = new Map(videos.map(v => [v.path, v.seconds]));
   }

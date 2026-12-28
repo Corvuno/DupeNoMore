@@ -121,6 +121,9 @@ function unpack(u32) {
   return { u32, seconds: ms / 1000, whole, close };
 }
 
+/** The exact-copy codes of the videos whose timeline is kept in dir. */
+const keptIn = dir => { try { return new Set(fs.readdirSync(dir).filter(f => f.endsWith('.bin')).map(f => f.slice(0, -4))); } catch { return new Set(); } };
+
 /** The timeline of a video, from the folder of earlier ones when it is there. Null when it can't be played. */
 async function timelineOf(bin, file, md5, dir) {
   const kept = dir && path.join(dir, md5 + '.bin');
@@ -391,4 +394,4 @@ async function verify(bin, clip, long, start, length, again = true) {
     c: { look: mean('look'), detail: mean('detail'), spots: mean('spots'), colours: mean('colours'), partI: mean('partI'), partJ: mean('partJ'), turn, mirrored } };
 }
 
-module.exports = { isShorter, timelineOf, buildIndex, fillTable, guesses, verify, moment, TABLES };
+module.exports = { isShorter, keptIn, timelineOf, buildIndex, fillTable, guesses, verify, moment, TABLES };
