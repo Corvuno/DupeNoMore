@@ -178,6 +178,35 @@ function saveChoices(dataDir, resultFile, chosen) {
   if (!chosen?.marks || typeof chosen.marks !== 'object') throw new Error('No choices given');       // never take that for "none"
   writeJSON(choicesPath(dataDir, resultFile), chosen);
 }
+/** The same for a page (by) that knows version rev. When another one saved since, null; else the new version. */
+function saveChoicesOf(dataDir, resultFile, { rev = 0, by, ...chosen }) {
+  const now = loadChoices(dataDir, resultFile), at = now.rev || 0;
+  if (at !== rev && (!by || now.by !== by)) return null;
+  saveChoices(dataDir, resultFile, { ...chosen, rev: at + 1, by });
+  return at + 1;
+}
+/**
+ * After a run is undone. before: what was chosen when it started. That holds again for its files,
+ * where nothing else was chosen since. names: Map of paths that changed. Returns the choices.
+ */
+function restoreChoices(dataDir, resultFile, before, names) {
+  const c = loadChoices(dataDir, resultFile), own = new Set(c.own), done = new Set((before?.groups || []).map(keyOf));
+  c.ruled ||= {};
+  for (const p of (before?.groups || []).flat()) if (!c.marks[p] && !own.has(p)) {
+    if (before.marks[p]) c.marks[p] = before.marks[p];
+    if (before.own?.includes(p)) own.add(p);
+    if (before.ruled?.[p]) c.ruled[p] = before.ruled[p];
+  }
+  c.own = [...own]; c.done = (c.done || []).filter(g => !done.has(keyOf(g)));
+  const now = { ...renameChoices(c, names), rev: (c.rev || 0) + 1, by: null };
+  saveChoices(dataDir, resultFile, now);
+  return now;
+}
+const keyOf = paths => [...paths].sort().join('|');
+function renameChoices(c, names) {
+  const of = p => names.get(p) || p, keys = o => Object.fromEntries(Object.entries(o || {}).map(([p, v]) => [of(p), v])), lists = a => (a || []).map(g => g.map(of));
+  return names.size ? { ...c, marks: keys(c.marks), ruled: keys(c.ruled), own: (c.own || []).map(of), locked: (c.locked || []).map(of), out: lists(c.out), done: lists(c.done), left: (c.left || []).map(p => p && of(p)) } : c;
+}
 function loadChoices(dataDir, resultFile) {
   const now = readJSON(choicesPath(dataDir, resultFile), null);
   if (now) return now;
@@ -203,4 +232,4 @@ function replaceResult(from, to, dataDir, name = to) {
   deleteResult(from); deleteChoices(dataDir, from);
 }
 
-module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, bringBack, dropMissing, renameIn, replaceResult, deleteResult, saveChoices, loadChoices, deleteChoices };
+module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, bringBack, dropMissing, renameIn, replaceResult, deleteResult, saveChoices, saveChoicesOf, restoreChoices, loadChoices, deleteChoices };

@@ -28,7 +28,7 @@ function isPathAllowed(filePath) {
   });
 }
 const scanManager= require('../core/scanManager');
-const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, dropMissing, saveChoices, loadChoices, deleteChoices } = require('../core/results');
+const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, dropMissing, saveChoicesOf, loadChoices, deleteChoices } = require('../core/results');
 const { LOOK_ONLY, run, undoRun, listRuns, runsAsText, rename, listTrash, emptyTrash, trashDir } = require('../core/actions');
 const { look } = require('../core/folderLook');
 const hashCache  = require('../core/hashCache');
@@ -298,7 +298,7 @@ router.get('/results/:filename', (req, res) => {
 
 router.delete('/results/:filename', (req, res) => {
   const cfg = configMgr.load();
-  try { deleteResult(resultPath(req.params.filename, cfg)); deleteChoices(configMgr.getDataDir(), req.params.filename); res.json({ ok: true }); }
+  try { deleteResult(resultPath(req.params.filename, cfg)); deleteChoices(configMgr.getDataDir(), nameNow(req.params.filename)); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -332,7 +332,11 @@ router.post('/results/:filename/view', (req, res) => {
 });
 
 router.post('/results/:filename/choices', express.json({ limit: '200mb' }), (req, res) => {
-  try { saveChoices(configMgr.getDataDir(), nameNow(req.params.filename), req.body); res.json({ ok: true }); }
+  try {
+    const rev = saveChoicesOf(configMgr.getDataDir(), nameNow(req.params.filename), req.body);
+    if (rev === null) return res.status(409).json({ error: 'This scan was changed in another window' });
+    res.json({ rev });
+  }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -418,14 +422,18 @@ router.post('/results/:filename/run', express.json({ limit: '200mb' }), async (r
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-router.get('/runs', (req, res) => res.json(listRuns()));
+const isOpen = open => name => !!open && nameNow(name) === nameNow(open);
+router.get('/runs', (req, res) => res.json(listRuns(isOpen(req.query.open))));
 router.get('/runs/text', (req, res) => {
   res.setHeader('Content-Disposition', 'attachment; filename="dupenomore-runs.txt"');
   res.type('text/plain').send(runsAsText());
 });
 router.post('/runs/:id/undo', async (req, res) => {
   const cfg = configMgr.load();
-  try { res.json(await undoRun(req.params.id, name => { const file = resultPath(name, cfg); return fs.existsSync(file) ? file : null; })); }
+  try { 
+    const r = await undoRun(req.params.id, name => { const file = resultPath(name, cfg); return fs.existsSync(file) ? file : null; });
+    res.json({ ...r, open: !!r.result && isOpen(req.body?.open)(r.result) });
+  }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 

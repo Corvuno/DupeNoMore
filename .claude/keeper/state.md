@@ -44,7 +44,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - Before a screen is replaced, the old one is gone through control by control; each is kept, moved or dropped on purpose. In 2.8 Home, Recent scans, Skip, "Check for updates" and the search timeout were dropped; the last two did nothing.
 
-- A run is undone as a whole, and takes exactly the files the page showed: the page sends them, the server decides nothing.
+- A run is undone as a whole, and takes exactly the files the page showed: the page sends them. The server only refuses: a locked file, or the last copy when the file to keep is gone from the disk.
 
 - A scan is easy to get back to: the top bar shows it on every page, and the app opens on the running scan, or else on the result that was open or the scan that broke off, whichever was last.
 

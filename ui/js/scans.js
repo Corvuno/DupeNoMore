@@ -12,10 +12,11 @@ const Saver = (() => {
     Places.save();
     const text = JSON.stringify(choices()), file = SCAN.file, look = SCAN.live ? JSON.stringify(view()) : '';
     try {
-      if (text !== saved) { await API.saveChoices(file, JSON.parse(text)); if (file === SCAN.file) saved = text; }
+      if (text !== saved) { const { rev } = await API.saveChoices(file, JSON.parse(text), SCAN.rev || 0); if (file === SCAN.file) { saved = text; SCAN.rev = rev; } }
       if (look !== viewSaved) { await API.saveView(file, JSON.parse(look)); if (file === SCAN.file) viewSaved = look; }
       unsaved = false;
     } catch (e) {
+      if (e.status === 409 && file === SCAN.file) { saved = text; unsaved = false; attempt(() => Scans.open(file, { quiet: true })).then(() => toast('Changed in another window. The selection was loaded again.', null, null, 9000)); throw e; }
       if (!unsaved) toast('Your selection could not be saved yet. It is saved when the app is back.', null, null, 6000);
       unsaved = true; throw e;
     }
@@ -24,7 +25,7 @@ const Saver = (() => {
   addEventListener('beforeunload', () => {
     Places.save(); if (!SCAN.file || (!timer && !unsaved)) return;
     const text = JSON.stringify(choices()); if (text === saved) return;
-    fetch('/api/results/' + encodeURIComponent(SCAN.file) + '/choices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text, keepalive: text.length < 60000 }).catch(() => {});
+    fetch('/api/results/' + encodeURIComponent(SCAN.file) + '/choices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...JSON.parse(text), rev: SCAN.rev || 0, by: PAGE }), keepalive: text.length < 60000 }).catch(() => {});
   });
   return { opened, soon: () => { clearTimeout(timer); timer = setTimeout(quietly, 800); }, now, quietly, get unsaved() { return unsaved; } };
 })();
@@ -86,7 +87,7 @@ const Scans = {
     if (SCAN.file) Places.save();
     for (const k of Object.keys(SCAN)) delete SCAN[k];
     const { known, chosen, level, checks, filename, ...rest } = r, was = S.f;
-    Object.assign(SCAN, { files: [], pairs: [], same: [], clips: [] }, rest, { file: filename, checks: Grouping.isStandard(checks) ? null : checks, live: Grouping.canRegroup(r) });
+    Object.assign(SCAN, { files: [], pairs: [], same: [], clips: [] }, rest, { file: filename, rev: chosen.rev || 0, checks: Grouping.isStandard(checks) ? null : checks, live: Grouping.canRegroup(r) });
     if (!SCAN.live) { delete SCAN.pairs; delete SCAN.files; SCAN.files = []; }
     Object.assign(S, takeChoices(chosen), { level: level ?? Grouping.DEFAULT, known: known || null, f: emptyFilter(), page: 0, batch: null, where: '', next: null, picked: new Set(), dest: { ...S.dest, keep: 'stay' } });
     tiles.clear(); _key = ''; _pool = null; indexFiles(); takeAside(aside); firstMarks();
@@ -184,7 +185,9 @@ async function scanPicker(b) {
     const words = run ? 'Scanning, ' + Math.round(Scan.part(s.scan) * 100) + '%' : s.scan ? 'Unfinished, ' + Math.round(Scan.part(s.scan) * 100) + '% done' : n(c, 'group') + (mine && c < groups().length ? ' left' : '');
     return '<li class="' + (mine ? 'on' : '') + '"><button class="s-open" data-o="' + esc(s.id) + '"><span><b>' + esc(s.name) + '</b><em>' + words + '</em><em title="' + esc(s.dirs.join(', ')) + '">' + esc(s.dirs.map(lastPart).join(', ')) + '</em></span><span class="strip">' + strip(s) + '</span></button>'
       + (s.scan && !run ? '<button class="go" data-c="' + s.id + '">Continue</button>' : '') + (s.scan ? '' : '<button class="icon" data-m="' + esc(s.id) + '" aria-label="Export and more" title="Export and more">' + icon('dots') + '</button>') + (run ? '' : '<button class="icon" data-d="' + esc(s.id) + '" aria-label="Delete this scan" title="Delete this scan">' + icon('trash') + '</button>') + '</li>'; }).join('');
-  pop(b, '<ol class="picker">' + rows + '</ol><button class="wide-b" data-n>' + icon('plus') + 'New scan</button>', m => {
+  pop(b, '<input class="find" type="search" placeholder="Search scans by folder, file or date" aria-label="Search scans" spellcheck="false"><ol class="picker">' + rows + '</ol><button class="wide-b" data-n>' + icon('plus') + 'New scan</button>', m => {
+    const say = s => [s.name, ...s.dirs, ...s.sample.map(f => f.path)].join('\n').toLowerCase(), lines = $$('li', m);
+    $('.find', m).oninput = e => { const w = e.target.value.trim().toLowerCase(); lines.forEach((li, i) => { li.hidden = !say(Scans.list[i]).includes(w); }); };
     m.onclick = e => { const x = e.target.closest('button'); if (!x) return; const d = x.dataset;
       if (d.m) { const s = Scans.get(d.m), save = fmt => () => { location.href = API.exportUrl(s.file, fmt); }; closeMenu(); return menu(b, [s.name, ...['HTML', 'CSV', 'JSON', 'TXT', 'ZIP'].map(w => ['Export as ' + w, save(w.toLowerCase())]), null, ['Check files on disk', async () => { if (s !== Scans.now) await attempt(() => Scans.open(s.file)); checkDisk(); }], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]]); }
       closeMenu(); if (d.n !== undefined) go('new'); else if (d.d) Scans.drop(d.d); else if (d.c) Scan.resume(d.c);

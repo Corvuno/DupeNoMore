@@ -11,11 +11,13 @@ const Grouping           = require('../../ui/js/grouping');
 const relations          = require('./relations');
 const hashCache          = require('./hashCache');
 const configMgr          = require('./config');
-const { writeJSON }      = require('./safeFile');
+const { writeJSON, readJSON } = require('./safeFile');
 const { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, Steps, Busy } = require('./checkpoint');
 
 const MAX_CONCURRENT_SCANS = 3;
 const inScans = name => path.join(configMgr.getScansDir(configMgr.load()), name);
+// Where results so far went, for a page or a run that still knows them by their first name
+const movedFile = () => path.join(configMgr.getDataDir(), 'moved-results.json');
 
 class ScanManager extends EventEmitter {
   constructor() {
@@ -196,14 +198,14 @@ class ScanManager extends EventEmitter {
   _publish(s, result) {
     const file = inScans(`duplicates_${stamp()}.json`);
     writeJSON(file, result);
-    if (s.interimFile && fs.existsSync(inScans(s.interimFile))) replaceResult(inScans(s.interimFile), file, configMgr.getDataDir());
+    if (s.interimFile && fs.existsSync(inScans(s.interimFile))) {
+      replaceResult(inScans(s.interimFile), file, configMgr.getDataDir());
+      writeJSON(movedFile(), Object.fromEntries([...Object.entries(readJSON(movedFile(), {})).slice(-99), [s.interimFile, path.basename(file)]]));
+    }
     s.resultFile = file; s.groupCount = s.found = result.groupCount; s.status = 'done'; s.finishedAt = Date.now();
   }
   /** The file a result is in now: results so far move into the final ones when a scan is done. */
-  nameNow(name) {
-    const s = [...this.scans.values()].find(s => s.resultFile && s.interimFile === name);
-    return s ? path.basename(s.resultFile) : name;
-  }
+  nameNow(name) { return (name.startsWith('interim_') && readJSON(movedFile(), {})[name]) || name; }
   // Counting groups takes longer the more there are, so it gets a small share of the time
   _countSoFar(s) {
     const now = Date.now();

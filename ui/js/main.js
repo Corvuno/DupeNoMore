@@ -45,7 +45,7 @@ document.addEventListener('keydown', e => {
   if (onButton) return;
   if (k === 'z') { did(); return stepBack() ? (paint(), drawPanel(), Saver.soon()) : toast('Nothing to undo.'); }
   if (k === 'b') { did(); return keepByRule('Best'); }
-  if (k === 'r') { did(); return tryRun(shown()); }
+  if (k === 'r') { did(); return tryRun(shown(), { sure: true }); }
   if (k === '.') { did(); return takeNext(); }
   if (k === 'f') { did(); S.panel = !S.panel; saveLook(); return draw(); }
   if (k === '[' || k === ']') { did(); return S.batch || toPage(S.page + (k === ']' ? 1 : -1)); }

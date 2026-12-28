@@ -173,30 +173,38 @@ function shown() {
 const marksNow = () => ({ marks: { ...S.marks }, own: { ...S.own }, ruled: { ...S.ruled }, rule: S.rule });
 function remember() { S.history.push(JSON.stringify([marksNow(), [...S.locked]])); if (S.history.length > 200) S.history.shift(); }
 function stepBack() { const was = S.history.pop(); if (!was) return false; const [m, l] = JSON.parse(was); Object.assign(S, m); S.locked = new Set(l); return true; }
-/* Your own mark: a rule never changes it. A locked file is kept, whatever is tried around it */
+/* Your own mark, or no mark: a rule that was used before never changes it. A locked file is kept, whatever is tried around it */
 function setMark(p, m) {
   if (S.locked.has(p)) return;
-  if (!m) { delete S.marks[p]; delete S.own[p]; delete S.ruled[p]; return; }
-  S.marks[p] = m; S.own[p] = 1; const g = S.batch ? shown()[0] : homeOf(p); if (g) settle(g);
+  S.own[p] = 1; if (!m) { delete S.marks[p]; return; }
+  S.marks[p] = m; const g = S.batch ? shown()[0] : homeOf(p); if (g) settle(g);
 }
 function lock(p) { setMark(p, 'keep'); S.locked.add(p); }
 const byRule = (p, m) => { if (!S.locked.has(p) && !S.own[p]) S.marks[p] = m; };
-/* The rule again, with your own marks as they are now: so it makes no difference which came first */
+/* The rule again, with your own marks as they are now: so it makes no difference which came first. It goes over the
+   files it was used on together. Groups that meet at a looser setting each hold on to the file they kept */
 function settle(g) {
   if (isClip(g)) return;
   for (const set of AutoSelect.pictures(filesOf(g))) {
-    const on = set.filter(f => S.ruled[f.path]); if (!on.length) continue;
-    const pick = PICK[S.ruled[on[0].path]], gone = f => S.own[f.path] && S.marks[f.path] === 'remove', mine = f => S.own[f.path] && S.marks[f.path] === 'keep';
-    let stay = pick(set); if (!S.ruled[stay.path] && !S.own[stay.path]) stay = null;       // unselected by you: nothing takes its place
-    else if (gone(stay)) { const free = set.filter(f => !gone(f)); stay = free.some(mine) || !free.length ? null : pick(free); }
-    on.forEach(f => byRule(f.path, f === stay ? 'keep' : 'remove'));
+    const gone = f => S.own[f.path] && S.marks[f.path] === 'remove', mine = f => S.own[f.path] && S.marks[f.path] === 'keep', parts = new Map();
+    for (const f of set) { const r = S.ruled[f.path], key = r === 'same' ? r + f.md5 : r; if (r) parts.set(key, [...(parts.get(key) || []), f]); }
+    for (const on of parts.values()) {
+      const pick = PICK[S.ruled[on[0].path].split(':')[0]], free = on.filter(f => !gone(f));
+      let stay = pick(on); if (gone(stay)) stay = set.some(mine) || !free.length ? null : pick(free);
+      on.forEach(f => byRule(f.path, f === stay ? 'keep' : 'remove'));
+    }
   }
 }
+let _turn = Date.now();
 function markRule(list, id) {
   S.rule = id;
-  for (const g of list) if (!isClip(g) && !g.isOne) { filesOf(g).forEach(f => { S.ruled[f.path] = id; }); settle(g); }
+  for (const g of list) if (!isClip(g) && !g.isOne) {
+    const turn = id + ':' + (++_turn).toString(36);
+    paths(g).forEach(p => { S.ruled[p] = turn; if (!S.marks[p]) delete S.own[p]; }); settle(g);
+  }
 }
 function markBest(list) {
+  list.flatMap(paths).forEach(p => { if (!S.marks[p]) delete S.own[p]; });
   const out = AutoSelect.marks(list, groups().concat(list.filter(g => g.isBatch)), S.marks, filesOf); markRule(list, 'best');
   // Clips, and copies of a clip whose longer video stays, go by the app's own rule
   for (const g of list) if (!g.isOne) for (const set of isClip(g) ? [filesOf(g)] : AutoSelect.pictures(filesOf(g)))
@@ -211,11 +219,11 @@ const RULES = [
   ['From the folder highest in the list', top1(f => -(f.folderIndex ?? 99))], ['Shortest name', top1(f => -base(f.path).length)],
 ];
 const PICK = { best: set => AutoSelect.best(set), same: set => set[0], ...Object.fromEntries(RULES.map(([, f], i) => ['r' + i, f])) };
-/* Byte for byte copies are settled from the start. After regrouping every rule goes again over the groups as they are
-   now, or a group could be left without a file to keep */
+/* Byte for byte copies are settled from the start. After regrouping every rule goes again over what it was used on: a
+   group that fell apart could be left without a file to keep */
 function firstMarks() {
   for (const g of groups()) {
-    if (isSame(g) && !g.isFixed && paths(g).some(p => !S.marks[p])) paths(g).forEach(p => { S.ruled[p] ??= 'same'; });
+    if (isSame(g) && !g.isFixed && paths(g).some(p => !S.marks[p] && !S.own[p])) paths(g).forEach(p => { S.ruled[p] ??= 'same'; });
     if (paths(g).some(p => S.ruled[p])) settle(g);
   }
 }
@@ -256,26 +264,27 @@ function runWords(count, dest = {}) {
   if (count.move) bits.push(n(count.move, 'file') + ' to ' + (dest.removeTo || 'a folder'));
   if (count.delete) bits.push(n(count.delete, 'file') + ' deleted permanently');
   if (count.sort) bits.push(n(count.sort, 'kept file') + ' to ' + (dest.keepTo || 'a folder'));
+  if (count.rename) bits.push(n(count.rename, 'file') + ' renamed');
   return bits.join(', ') || 'no files moved';
 }
-const lastRun = () => { S.lastRun = S.runs.find(r => r.result === SCAN.file) || null; };
+const lastRun = () => { S.lastRun = S.runs.find(r => r.open) || null; };
 
 /* The groups as they stand, sent to the app, which moves exactly those files */
 async function run(list) {
   const moves = S.dest.keep === 'move', all = list.filter(g => moves || touched(g));
   const howOf = (g, f) => markOf(f.path) === 'remove' && !isProtected(f) ? howFor(g).replace('nothing', 'stay') : moves && !staysPut(f) ? 'sort' : 'stay';
   const sent = all.map(g => filesOf(g).map(f => ({ path: f.path, how: howOf(g, f) }))), waiting = new Set(all.filter(g => howFor(g) === 'nothing' && filesOf(g).some(f => markOf(f.path) === 'remove')));
-  return sendRun(sent, { ...S.dest }, new Set(all.filter(g => !waiting.has(g)).map(g => keyOf(paths(g)))));
+  return sendRun(sent, { ...S.dest }, new Set(all.filter(g => !waiting.has(g)).map(g => keyOf(paths(g)))), new Set([...waiting].flatMap(paths)));
 }
-/* settled: the groups (by key) that are done with after this */
-async function sendRun(sent, dest, settled) {
+/* settled: the groups (by key) that are done with after this. waiting: the files whose marks wait for a later run */
+async function sendRun(sent, dest, settled, waiting = new Set()) {
   await Saver.now();
   const r = await API.run(SCAN.file, { groups: sent, removeTo: dest.removeTo, keepTo: dest.keepTo, tree: dest.tree, before: { ...choices(), groups: sent.map(g => g.map(f => f.path)) } });
   const wrong = new Set(r.errors.map(e => e.path)), gone = [...r.done.map(f => f.from), ...r.missing];
   setOut(gone, true);
   for (const g of sent) { const list = g.map(f => f.path); if (settled.has(keyOf(list)) && !list.some(p => wrong.has(p))) S.done.push(list); }
   // What stays starts clean: at a looser setting it can meet other files, as a new question
-  if (r.done.length) sent.flat().forEach(({ path: p }) => { if (!S.locked.has(p) && !wrong.has(p)) { delete S.marks[p]; delete S.own[p]; delete S.ruled[p]; } });
+  if (r.done.length) sent.flat().forEach(({ path: p }) => { if (!S.locked.has(p) && !wrong.has(p) && !waiting.has(p)) { delete S.marks[p]; delete S.own[p]; delete S.ruled[p]; } });
   S.rule = ''; S.batch = null; S.dest.keep = 'stay';      // moving what stays is for one run, never by accident for the next
   S.picked.clear(); S.history = [];
   await loadRuns();
@@ -283,18 +292,14 @@ async function sendRun(sent, dest, settled) {
   const count = { trash: 0, move: 0, sort: 0, delete: 0 }; r.done.forEach(f => { count[f.how]++; });
   return { ...r, text: runWords(count, dest), fixed: !r.done.some(f => f.to) };
 }
-async function loadRuns() { [S.runs, S.trash] = await Promise.all([API.get('/runs'), API.get('/storage').then(s => s.trash)]); lastRun(); }
+async function loadRuns() { [S.runs, S.trash] = await Promise.all([API.runs(SCAN.file), API.get('/storage').then(s => s.trash)]); lastRun(); }
 async function undoRun(id) {
   await Saver.now();
-  const r = await API.post('/runs/' + id + '/undo'); await loadRuns();
-  if (r.result !== SCAN.file) return r;
+  const r = await API.undoRun(id, SCAN.file); await loadRuns();
+  if (!r.open) return r;
   setOut(r.back.filter(p => !S.ignored.includes(p)), false);
-  // The marks as they were, where nothing else was chosen since
-  if (r.before) {
-    const was = takeChoices(r.before), theirs = new Set((r.before.groups || []).map(keyOf));
-    for (const p of (r.before.groups || []).flat()) if (was.marks[p] && !S.marks[p]) { S.marks[p] = was.marks[p]; if (was.own[p]) S.own[p] = 1; if (was.ruled[p]) S.ruled[p] = was.ruled[p]; }
-    S.done = S.done.filter(d => !theirs.has(keyOf(d)));
-  }
+  if (r.names.length) renamed(r.names);
+  Object.assign(S, takeChoices(r.chosen)); SCAN.rev = r.chosen.rev;      // as they were, where nothing else was chosen since
   S.next = null; refilter(); Saver.soon();
   return r;
 }

@@ -97,6 +97,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - Files I marked keep their mark when the groups change
 - Under the slider are the four checks behind it. Each can be on or off, has its own number that moves along with the slider, and can be shown by itself; how many must agree is set there too. A card shows what every check found
 - Moving any of these never marks a file for removal that is not a byte-identical copy, and never leaves a group with everything marked for removal
+- A file that a rule set to Keep stays kept when its group joins another one; a group that falls apart keeps a file in every part
 
 **Solution:**
 - Four stops: Identical files, Sure (where a new result opens), Less sure, Slightly sure
@@ -261,6 +262,8 @@ The way of working: filter to a portion of the groups, decide what to do with th
 - Best, Largest file, Most pixels, Newest, Oldest, Shortest name, Priority folder, Taken first and Taken last keep one file per group shown and set the others to Remove. They leave alone what I set myself, so the order doesn't matter: when I remove the best one, the next best is kept
 - Keep, Remove, Unselect, Invert, Lock and Unlock work on all files shown, or on those in a folder or with a name
 - Lock sets a file to Keep and holds it there: no rule, button or run touches it
+- Identical copies are selected from the start. What I unselect stays unselected until I use a rule on it
+- The same scan open in two windows can't overwrite each other's selection: the older one loads it again and says so
 - The same per group and per file, with the mouse or the keyboard. Picked files can come from several groups
 - The last selections can be undone, 200 steps back
 - Identical files are selected from the start: one stays. Everything else waits for me
@@ -277,7 +280,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 **Acceptance Criteria:**
 - A file can be renamed, also with the name of another file in its group
 - Auto-rename lists kept files for which a removed file has a better name. I choose which to do and which name. A name that is a date, such as 20261201_224519, is good as it is
-- A rename never takes the name of another file, and can be undone
+- A rename never takes the name of another file. It is in the run history and can be undone there. A locked file is only in Auto-rename when I tick it
 
 ### US-045: Taking groups out of a scan
 
@@ -337,6 +340,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 
 **Acceptance Criteria:**
 - A run is undone as a whole: files, groups and selections come back, also after a restart. An undo never overwrites a file and says what it couldn't bring back
+- When the file that has to stay is no longer on the disk, the others of its group are not removed, and the app says so
 - The history lists earlier runs and can be saved as text. Files that were deleted permanently can't come back
 
 ### US-104: Trash

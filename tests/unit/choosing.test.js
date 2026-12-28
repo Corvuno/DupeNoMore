@@ -98,3 +98,35 @@ test('removing a clip is no reason to warn while a copy of its longer video stay
   ['/film.mp4', '/film2.mp4'].forEach(p => ui.setMark(p, 'remove'));
   expect(ui.plan(all).none).toHaveLength(2);
 });
+
+describe('after regrouping', () => {
+  // a and b are alike, c and d are, and at a looser setting all four
+  const at = level => { ui.S.level = level; ui.S.rev++; ui.refilter(); ui.firstMarks(); return ui.pool(); };
+  beforeEach(() => {
+    ui.SCAN.live = true;
+    ui.SCAN.pairs = [pair(0, 1, 0.98), pair(2, 3, 0.98), pair(0, 2, 0.8), pair(0, 3, 0.8), pair(1, 2, 0.8), pair(1, 3, 0.8)];
+    ui.indexFiles();
+  });
+
+  test('a file that a rule kept is still kept when two groups become one', () => {
+    ui.markRule(at(0.95), LARGEST); expect(marks()).toBe('KRKR');
+    expect(at(0.7)).toHaveLength(1); expect(marks()).toBe('KRKR');
+    ui.setMark(D, 'keep'); expect(marks()).toBe('KRKK');
+  });
+
+  test('a group that falls apart keeps a file in every part, and one again when it is back together', () => {
+    ui.markRule(at(0.7), LARGEST); expect(marks()).toBe('KRRR');
+    expect(at(0.95)).toHaveLength(2); expect(marks()).toBe('KRKR');
+    at(0.7); expect(marks()).toBe('KRRR');
+  });
+});
+
+test('identical copies that you unselect stay that way, until you use a rule', () => {
+  ui.SCAN.files.forEach(f => { f.md5 = 'x'; }); ui.SCAN.pairs = []; ui.SCAN.same = [[0, 1], [0, 2], [0, 3]];
+  ui.indexFiles(); ui.S.rev++; ui.refilter(); [g] = ui.pool();
+  ui.firstMarks(); expect(marks()).toBe('KRRR');
+  [A, B, C, D].forEach(p => ui.setMark(p, null));
+  Object.assign(ui.S, ui.takeChoices(JSON.parse(JSON.stringify(ui.choices()))));
+  ui.firstMarks(); expect(marks()).toBe('----');
+  ui.markRule([g], NEWEST); expect(marks()).toBe('RRRK');
+});

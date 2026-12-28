@@ -84,7 +84,7 @@ test('files taken out stay out at every level; the next file takes over as the o
 test('results from before the slider and file scans keep their own groups', () => {
   const old = { groups: [{ source: '/a', matches: [{ path: '/b', distances: { dhash: 8 } }] }] };
   expect(G.canRegroup(old)).toBe(false);
-  expect(G.groupsAt(old, 0.6)).toBe(old.groups);
+  expect(G.groupsAt(old, 0.6)).toEqual(old.groups);
   expect(G.percent(old.groups[0].matches[0])).toBe(88);
   expect(G.groupsAt({ ...basic(), fixed: old.groups }, 1)).toHaveLength(2);
 });

@@ -26,6 +26,7 @@
   };
 })();
 
+const PAGE = Math.random().toString(36).slice(2) + Date.now().toString(36);
 const API = (() => {
   const BASE = '/api';
 
@@ -68,6 +69,7 @@ const API = (() => {
       const err = new Error(data.error || `HTTP ${res.status}`);
       // An answer that says what is wrong is told where it was asked, not in the error bar
       if (res.status >= 500) ErrorLog.push(path, err);
+      err.status = res.status;
       err.told = true;
       throw err;
     }
@@ -98,12 +100,16 @@ const API = (() => {
     getResults: () => API.get('/results'),
     getResult: (fn) => API.get(of(fn)),
     deleteResult: (fn) => API.del(of(fn)),
-    saveChoices: (fn, choices) => API.post(of(fn, 'choices'), choices),
+    // rev: the version of the choices this page knows. by: this page. Another window can't be overwritten unseen
+    saveChoices: (fn, choices, rev) => API.post(of(fn, 'choices'), { ...choices, rev, by: PAGE }),
     measure: (fn, paths) => API.post(of(fn, 'quality'), { paths }),
     saveView: (fn, view) => API.post(of(fn, 'view'), view),
     findMissing: (fn) => API.post(of(fn, 'missing')),
     run: (fn, spec) => API.post(of(fn, 'run'), spec),
     rename: (fn, list) => API.post('/rename', { result: fn, list }),
+    // open: the result on screen, which can be under an older name
+    runs: (open) => API.get('/runs?open=' + encodeURIComponent(open || '')),
+    undoRun: (id, open) => API.post(`/runs/${id}/undo`, { open }),
     exportUrl: (fn, fmt) => BASE + of(fn, 'export/' + fmt)
   };
 })();

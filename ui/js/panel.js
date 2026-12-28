@@ -91,7 +91,7 @@ function buildPanel() {
 async function keepByRule(name, i) {
   const list = shown(); if (!list.length) return;
   if (i === undefined && !await measured(list)) return;
-  const mine = list.flatMap(paths).filter(p => S.own[p]).length;
+  const mine = list.flatMap(paths).filter(p => S.own[p] && S.marks[p]).length;
   doMarks(() => i === undefined ? markBest(list) : markRule(list, 'r' + i), (i === undefined ? 'Best' : name) + ' kept' + (mine ? '. ' + n(mine, 'file') + ' you set yourself not changed' : ''));
 }
 /* A scan measures the pictures that are alike under the standard settings. Looser ones can bring in others, which are measured once */
@@ -217,7 +217,7 @@ function drawFoot() {
   </div>
   <div class="note">${note}</div>
   <div class="run-row"><button id="run" class="${S.dest.remove === 'delete' && !S.dest.by ? 'danger' : p.acts ? 'go' : ''}${ripe ? '' : ' part'}"${p.acts ? '' : ' disabled'}>${p.acts ? 'Run on ' + (ripe ? thePortion(k) + onPages(k) : 'the ' + (set === 1 ? '' : L(set) + ' ') + 'selected ' + (set === 1 ? 'group' : 'groups') + onPages(set)) : 'Nothing to run'}</button><button class="icon" data-do="scope" aria-haspopup="menu" aria-label="More run options" title="More run options">${icon('down')}</button></div>
-  <div class="after">${S.lastRun ? '<button data-do="undo"' + (S.lastRun.can ? '' : ' disabled') + ' title="' + esc('Undo the last run: ' + runText(S.lastRun)) + '">' + icon('undo') + 'Undo run</button>' + trashButton + (S.next && !S.batch ? '<button data-do="next" class="next' + (k ? '' : ' go') + '"><span>Next: ' + esc(S.next.name.replace(' per group', '')) + '</span>' + icon('right') + '</button>' : '')
+  <div class="after">${S.lastRun ? '<button data-do="undo"' + (S.lastRun.can ? '' : ' disabled') + ' title="' + esc('Undo the last run: ' + runText(S.lastRun)) + '">' + icon('undo') + (S.lastRun.count.rename ? 'Undo rename' : 'Undo run') + '</button>' + trashButton + (S.next && !S.batch ? '<button data-do="next" class="next' + (k ? '' : ' go') + '"><span>Next: ' + esc(S.next.name.replace(' per group', '')) + '</span>' + icon('right') + '</button>' : '')
     : spareSame && !S.batch ? '<span>' + n(spareSame, 'identical copy', 'identical copies') + ' </span><button data-do="same">Move to trash</button>' + (S.trash.count ? trashButton : '') : trashButton}</div>`;
   foot.onclick = e => {
     const off = e.target.closest('[data-off]'); if (off) { on[off.dataset.off][1](); S.page = 0; refilter(); return draw(true); }
@@ -226,7 +226,7 @@ function drawFoot() {
     ({ all: () => { S.f = emptyFilter(); S.next = null; S.page = 0; refilter(); draw(true); },
       back: () => { S.batch = null; draw(); }, groups: () => groupsMenu(b, list), remove: () => removeMenu(b), keep: () => keepMenu(b), runs: () => runsMenu(b),
       none: () => { S.f.state = 'none'; S.page = 0; refilter(); draw(true); }, scope: () => scopeMenu(b, list, all, hidden), undo: undoLast, next: takeNext,
-      same: () => { const was = S.dest; S.dest = { ...was, remove: 'trash', keep: 'stay', by: null }; const go_ = startRun(same); S.dest = was; return go_; } })[b.dataset.do]?.();
+      same: () => tryRun(same, { dest: { remove: 'trash', keep: 'stay', by: null } }) })[b.dataset.do]?.();
   };
 }
 function doMarks(fn, words) { remember(); fn(); paint(); drawPanel(); Saver.soon(); if (words) toast(words + '.', 'Undo', () => { stepBack(); paint(); drawPanel(); Saver.soon(); }); }
@@ -235,9 +235,9 @@ const runText = r => runWords(r.count, r);
 const undoLast = () => S.lastRun && undoThis(S.lastRun);
 function undoThis(run) {
   return attempt(async () => {
-    const r = await undoRun(run.id), wrong = r.failed; draw();
+    const r = await undoRun(run.id), wrong = r.failed; tiles.clear(); draw();
     if (HERE !== 'results') go(HERE, true);
-    toast((r.back.length ? 'Undone: ' + n(r.back.length, 'file') + ' back in place.' : 'Nothing could be moved back.') + (wrong.length ? ' ' + n(wrong.length, 'file') + ' not: ' + wrong[0].reason + '.' : ''), null, null, wrong.length ? 9000 : 0);
+    toast((r.back.length ? 'Undone: ' + n(r.back.length, 'file') + (r.names.length === r.back.length ? ' renamed back.' : ' back in place.') : 'Nothing could be moved back.') + (wrong.length ? ' ' + n(wrong.length, 'file') + ' not: ' + wrong[0].reason + '.' : ''), null, null, wrong.length ? 9000 : 0);
   });
 }
 /* While files are moved nothing else can be started */
@@ -252,14 +252,16 @@ function startRun(list, work = () => run(list)) {
       + (rest.length ? ' ' + n(rest.length, 'file') + ' failed: ' + base(rest[0].path) + ', ' + rest[0].reason : ''), r.fixed || !r.done.length ? null : 'Undo', undoLast, rest.length ? 15000 : 0);
   }).finally(() => busy(false));
 }
-function tryRun(list) {
-  const p = plan(list); if (!p.acts || running) return;
-  const act = () => startRun(list), wipe = p.remove.filter(f => f.how === 'delete').length, none = p.none.length;
-  if (!wipe && !none) return act();
+/* dest: where files go for this run only. sure: ask first, whatever it does */
+function tryRun(list, { dest = {}, sure = false } = {}) {
+  const here = fn => { const was = S.dest; S.dest = { ...was, ...dest }; try { return fn(); } finally { S.dest = was; } };
+  const p = here(() => plan(list)); if (running) return; if (!p.acts) return sure ? toast('Nothing to run on in these groups.') : undefined;
+  const act = () => here(() => startRun(list)), wipe = p.remove.filter(f => f.how === 'delete').length, none = p.none.length;
+  if (!wipe && !none && !sure) return act();
   const pics = (none ? p.none.flatMap(filesOf) : p.remove).slice(0, 8);
-  ask({ title: none ? 'All files removed in ' + n(none, 'group') : 'Delete ' + n(wipe, 'file') + ' permanently?',
-    body: '<p>' + (none ? 'No file is kept in ' + (none === 1 ? 'this group' : 'these groups') + '. ' : '') + (wipe ? 'Files are deleted without the trash. This cannot be undone.' : 'You can undo this.') + '</p><div class="strip">' + pics.map(f => '<img src="' + imgOf(f.path) + '" alt="' + esc(base(f.path)) + '">').join('') + '</div>',
-    yes: wipe ? 'Delete ' + n(wipe, 'file') + ' permanently' : 'Run anyway', danger: true, then: act });
+  ask({ title: none ? 'All files removed in ' + n(none, 'group') : wipe ? 'Delete ' + n(wipe, 'file') + ' permanently?' : 'Run on ' + n(list.length - p.untouched, 'group') + '?',
+    body: '<p>' + (none ? 'No file is kept in ' + (none === 1 ? 'this group' : 'these groups') + '. ' : '') + (wipe ? 'Files are deleted without the trash. This cannot be undone.' : n(p.remove.length, 'file') + ' will be removed. You can undo this.') + '</p><div class="strip">' + pics.map(f => '<img src="' + imgOf(f.path) + '" alt="' + esc(base(f.path)) + '">').join('') + '</div>',
+    yes: wipe ? 'Delete ' + n(wipe, 'file') + ' permanently' : none ? 'Run anyway' : 'Run', danger: !!(wipe || none), then: act });
 }
 function runsMenu(b) {
   const t = S.trash;
@@ -291,8 +293,8 @@ function setAside(list) {
 function takeOut(list) { letGo(list); S.out.unshift(...list.map(g => ({ paths: paths(g) }))); S.next = nextPortion(); refilter(); draw(); Saver.soon(); toast(n(list.length, 'group') + ' removed from this scan.', 'Undo', () => { S.out.splice(0, list.length); refilter(); draw(); Saver.soon(); }); }
 /* Sorting: straight to a folder, whatever the marks say */
 function moveFiles(list) {
-  const free = list.filter(p => !S.locked.has(p)), held = list.length - free.length; if (!free.length) return toast('Locked files are not moved.');
-  askFolder('Move ' + n(free.length, 'file') + ' to a folder', 'Move ' + n(free.length, 'file'), S.dest.keepTo, to => { S.dest.keepTo = to; saveDest(); startRun([], () => sendRun([free.map(path => ({ path, how: 'sort' }))], { ...S.dest }, new Set())); }, held ? '<p>' + n(held, 'locked file') + ' not moved.</p>' : '');
+  const free = list.filter(p => !staysPut(fileOf(p))), held = list.length - free.length; if (!free.length) return toast('Locked and protected files are not moved.');
+  askFolder('Move ' + n(free.length, 'file') + ' to a folder', 'Move ' + n(free.length, 'file'), S.dest.keepTo, to => { S.dest.keepTo = to; saveDest(); startRun([], () => sendRun([free.map(path => ({ path, how: 'sort' }))], { ...S.dest }, new Set())); }, held ? '<p>' + n(held, 'locked or protected file') + ' not moved.</p>' : '');
 }
 /* Where files go is the same for every scan. Deleting permanently has to be chosen each time */
 const saveDest = () => kept.set('dnm-dest', { ...S.dest, keep: 'stay', remove: S.dest.remove === 'delete' ? 'trash' : S.dest.remove, by: null });
@@ -322,11 +324,11 @@ function checkDisk() {
 
 /* ── better names ── */
 const extOf = b => b.includes('.') ? b.slice(b.lastIndexOf('.')) : '', stemOf = b => b.includes('.') ? b.slice(0, b.lastIndexOf('.')) : b;
-/* list: [path, new name]. Undo gives the old names back */
+/* list: [path, new name] */
 function renameFiles(list, words) {
   return attempt(async () => {
-    await Saver.now(); const { done, errors } = await API.rename(SCAN.file, list.map(([path, name]) => ({ path, name }))); renamed(done); tiles.clear(); draw();
-    toast((done.length ? words(done) : 'No files renamed.') + (errors.length ? ' ' + n(errors.length, 'file') + ' not: ' + errors[0].reason + '.' : ''), done.length ? 'Undo' : null, () => renameFiles(done.map(f => [f.to, base(f.from)]), d => n(d.length, 'file') + ' renamed back.'), errors.length ? 9000 : 0);
+    await Saver.now(); const { id, done, errors } = await API.rename(SCAN.file, list.map(([path, name]) => ({ path, name }))); renamed(done); await loadRuns(); tiles.clear(); draw();
+    toast((done.length ? words(done) : 'No files renamed.') + (errors.length ? ' ' + n(errors.length, 'file') + ' not: ' + errors[0].reason + '.' : ''), done.length ? 'Undo' : null, () => undoThis({ id }), errors.length ? 9000 : 0);
   });
 }
 function renameList() {
@@ -334,11 +336,11 @@ function renameList() {
   for (const g of shown()) if (!isClip(g) && !g.isOne && touched(g)) for (const set of AutoSelect.pictures(filesOf(g))) {
     const stays = set.find(f => S.marks[f.path] === 'keep'); if (!stays) continue;
     const own = stemOf(base(stays.path)), names = [...new Set(set.filter(f => f !== stays).map(f => stemOf(base(f.path))))].filter(x => x !== own), to = Names.better(own, names);
-    if (to !== null) rows.push({ kept: stays, names, to, on: true });
+    if (to !== null) rows.push({ kept: stays, names, to, on: !S.locked.has(stays.path) });      // a locked file only when you tick it
   }
   if (!rows.length) return toast(shown().some(touched) ? 'No better names found for the kept files.' : 'Select which files to keep first.');
   const d = $('#ask'), count = () => { const k = rows.filter(r => r.on).length, y = $('[value=yes]', d); y.textContent = 'Rename ' + n(k, 'file'); y.disabled = !k; };
-  ask({ title: 'Auto-rename', yes: 'Rename', body: '<div class="ren-top"><span>Kept files that can get a better name from a removed file</span><button type="button" data-all="1">Select all</button><button type="button" data-all="">Select none</button></div><ol class="ren">' + rows.map((r, i) => '<li><input type="checkbox" checked data-i="' + i + '" aria-label="Rename ' + esc(base(r.kept.path)) + '"><img alt="" loading="lazy" src="' + imgOf(r.kept.path) + '"><span class="old" title="' + esc(r.kept.path) + '">' + esc(base(r.kept.path)) + '</span>' + icon('right') + '<select data-n="' + i + '" aria-label="New name">' + r.names.map(x => '<option' + (x === r.to ? ' selected' : '') + ' value="' + esc(x) + '">' + esc(x + extOf(base(r.kept.path))) + '</option>').join('') + '</select></li>').join('') + '</ol>',
+  ask({ title: 'Auto-rename', yes: 'Rename', body: '<div class="ren-top"><span>Kept files that can get a better name from a removed file</span><button type="button" data-all="1">Select all</button><button type="button" data-all="">Select none</button></div><ol class="ren">' + rows.map((r, i) => '<li><input type="checkbox"' + (r.on ? ' checked' : '') + ' data-i="' + i + '" aria-label="Rename ' + esc(base(r.kept.path)) + '"><img alt="" loading="lazy" src="' + imgOf(r.kept.path) + '"><span class="old" title="' + esc(r.kept.path) + '">' + (S.locked.has(r.kept.path) ? icon('lock') : '') + esc(base(r.kept.path)) + '</span>' + icon('right') + '<select data-n="' + i + '" aria-label="New name">' + r.names.map(x => '<option' + (x === r.to ? ' selected' : '') + ' value="' + esc(x) + '">' + esc(x + extOf(base(r.kept.path))) + '</option>').join('') + '</select></li>').join('') + '</ol>',
     wire: () => { d.classList.add('wide'); count(); $$('[data-i]', d).forEach(x => x.onchange = () => { rows[x.dataset.i].on = x.checked; count(); }); $$('[data-n]', d).forEach(x => x.onchange = () => { rows[x.dataset.n].to = x.value; });
       $$('[data-all]', d).forEach(b => b.onclick = () => { rows.forEach(r => { r.on = !!b.dataset.all; }); $$('[data-i]', d).forEach(x => { x.checked = !!b.dataset.all; }); count(); }); },
     then: () => renameFiles(rows.filter(r => r.on).map(r => [r.kept.path, r.to + extOf(base(r.kept.path))]), done => n(done.length, 'file') + ' renamed.') });

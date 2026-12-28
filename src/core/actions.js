@@ -10,7 +10,7 @@ const fs   = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const configMgr = require('./config');
-const { loadResult, markGone, bringBack, renameIn, loadChoices } = require('./results');
+const { loadResult, markGone, bringBack, renameIn, loadChoices, restoreChoices } = require('./results');
 const relations = require('./relations');
 const { readJSON, writeJSON } = require('./safeFile');
 const Grouping = require('../../ui/js/grouping');
@@ -45,18 +45,18 @@ function loadRuns() {
 }
 const saveRuns = runs => writeJSON(inData('runs.json'), runs);
 
-/** Runs, latest first, for the page. can: how many of its files can be brought back. */
-function listRuns() {
+/** Runs, latest first, for the page. can: how many of its files can be brought back. open: whether it is of that result. */
+function listRuns(isOpen = () => false) {
   return loadRuns().map(({ before, last, files, ...run }) => {
     const count = how => files.filter(f => f.how === how).length;
-    return { ...run, count: { trash: count('trash'), move: count('move'), sort: count('sort'), delete: count('delete') },
+    return { ...run, open: !!run.result && isOpen(run.result), count: { rename: count('rename'), trash: count('trash'), move: count('move'), sort: count('sort'), delete: count('delete') },
       can: files.filter(f => f.to && there(f.to)).length };
   }).reverse();
 }
 
 /** Every line of every run, to keep as a text file. */
 function runsAsText() {
-  const words = { trash: 'to the trash', move: 'moved', sort: 'moved, kept', delete: 'deleted permanently' };
+  const words = { trash: 'to the trash', move: 'moved', sort: 'moved, kept', delete: 'deleted permanently', rename: 'renamed' };
   return ['DupeNoMore, what was done with files', ''].concat(loadRuns().flatMap(run => [
     new Date(run.ts).toISOString().replace('T', ' ').slice(0, 19),
     ...run.files.map(f => `  ${f.from}  ${words[f.how] || f.how}${f.to ? ': ' + f.to : ''}`), ''])).join('\r\n');
@@ -105,10 +105,18 @@ async function run(resultFile, spec) {
   if (files.some(f => !known.has(f.path))) throw new Error('Some of these files are not in this scan. Reload the page and try again');
 
   const locked = new Set(loadChoices(configMgr.getDataDir(), name).locked), taken = new Set(), missing = [], errors = [], todo = [];
-  for (const { path: from, how } of files) {
+  // The file that has to stay was moved or deleted outside the app: then the others of its group stay too
+  const alone = new Set();
+  for (const g of spec.groups) {
+    const go = g.filter(f => ['trash', 'move', 'delete'].includes(f.how)), stay = g.filter(f => !go.includes(f));
+    if (go.length && stay.length && !stay.some(f => there(f.path))) go.forEach(f => alone.add(f));
+  }
+  for (const file of files) {
+    const { path: from, how } = file;
     if (!['trash', 'move', 'delete', 'sort'].includes(how)) continue;
     if (locked.has(from)) { errors.push({ path: from, reason: 'locked' }); continue; }
     if (!there(from)) { missing.push(from); continue; }
+    if (alone.has(file)) { errors.push({ path: from, reason: 'the file to keep in its group is not found on disk' }); continue; }
     const dir = { trash: trashDir(), move: spec.removeTo, sort: spec.keepTo }[how];
     todo.push({ how, from, to: dir ? placeIn(dir, from, spec.tree && how !== 'trash', taken) : null, size: known.get(from).size || 0 });
   }
@@ -147,27 +155,34 @@ function passMarksOn(result, groups, known, done) {
 }
 
 /**
- * Bring back what a run moved. resultFileOf: gives the file of a result by name, or null.
- * Resolves to { result, before, back: [path], failed: [{ path, reason }] }.
+ * Bring back what a run moved or renamed. resultFileOf: gives the file of a result by name, or null.
+ * Resolves to { result, back: [path], names: [{ from, to }], failed: [{ path, reason }], chosen }.
+ * chosen: what is chosen in the result now, with what was chosen before the run.
  */
 async function undoRun(id, resultFileOf) {
   mayChangeFiles();
   const runs = loadRuns(), at = runs.findIndex(r => r.id === id), entry = runs[at];
   if (!entry) throw new Error('This run is not in the history any more');
-  const back = [], failed = [], left = [];
+  const back = [], failed = [], left = [], names = [];
   for (const f of entry.files) {
     const fail = reason => { failed.push({ path: f.from, reason }); if (f.to && there(f.to)) left.push(f); };
     if (!f.to) fail('deleted permanently');
     else if (!there(f.to)) { if (there(f.from)) back.push(f.from); else fail('no longer in ' + path.dirname(f.to)); }
     else if (there(f.from)) fail('another file has its place now');
-    else try { move(f.to, f.from); back.push(f.from); } catch (e) { fail(e.message); }
+    else try { move(f.to, f.from); back.push(f.from); if (f.how === 'rename') names.push({ from: f.to, to: f.from }); } catch (e) { fail(e.message); }
     if (back.length % 20 === 0) await new Promise(setImmediate);
   }
   if (left.length) entry.files = left; else runs.splice(at, 1);
   saveRuns(runs);
   const file = entry.result && resultFileOf(entry.result);
-  if (file && back.length) bringBack(file, new Set(back));
-  return { result: entry.result || null, before: entry.before || null, back, failed };
+  let chosen = null;
+  if (file) {
+    const to = new Map(names.map(f => [f.from, f.to]));
+    if (names.length) renameIn(file, to);
+    if (back.length > names.length) bringBack(file, new Set(back));
+    chosen = restoreChoices(configMgr.getDataDir(), path.basename(file), back.length ? entry.before : null, to);
+  }
+  return { result: file ? path.basename(file) : null, back, names, failed, chosen };
 }
 
 /** Give files another name in the folder they are in. list: [{ path, name }]. */
@@ -183,7 +198,9 @@ function rename(resultFile, list) {
     else try { fs.renameSync(from, to); done.push({ from, to }); } catch (e) { errors.push({ path: from, reason: e.message }); }
   }
   if (done.length && resultFile) renameIn(resultFile, new Map(done.map(f => [f.from, f.to])));
-  return { done, errors };
+  const id = done.length ? randomUUID() : null;
+  if (id) saveRuns([...loadRuns(), { id, ts: Date.now(), result: resultFile ? path.basename(resultFile) : null, files: done.map(f => ({ how: 'rename', ...f })) }]);
+  return { id, done, errors };
 }
 
 // ── The app's own trash ──────────────────────────────────────────────────────

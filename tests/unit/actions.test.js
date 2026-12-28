@@ -55,6 +55,16 @@ describe('run', () => {
     expect(actions.listRuns()).toEqual([]);
   });
 
+  test('when the file that stays is gone from the disk, the others of its group stay too', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg');
+    fs.unlinkSync(p[0]);
+    const r = await actions.run(file, one(p, 'stay', 'trash', 'delete'));
+    expect(p.map(there)).toEqual([false, true, true]);
+    expect(r).toMatchObject({ id: null, done: [], errors: [{ path: p[1] }, { path: p[2] }] });
+    // Removing all of them on purpose is something else
+    expect((await actions.run(file, one(p, 'trash', 'trash', 'trash'))).done).toHaveLength(2);
+  });
+
   test('without a folder, or with a file from elsewhere, nothing happens at all', async () => {
     const { file, p } = scan('a.jpg', 'b.jpg'), other = path.join(dir, 'other.txt');
     fs.writeFileSync(other, 'x');
@@ -98,11 +108,13 @@ describe('run', () => {
 
 describe('undoing a run', () => {
   test('brings back the files, the groups and what was chosen, also after a restart', async () => {
-    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg'), before = { marks: { [p[1]]: 'remove' } };
+    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg'), before = { marks: { [p[1]]: 'remove' }, own: [p[1]], ruled: {}, groups: [p] };
+    results.saveChoices(path.join(dir, 'data'), 'duplicates_1.json', { marks: {}, own: [], locked: [], done: [p], rev: 3 });
     const { id } = await actions.run(file, { ...one(p, 'sort', 'trash', 'move'), removeTo: path.join(dir, 'out'), keepTo: path.join(dir, 'kept'), before });
     expect(p.map(there)).toEqual([false, false, false]);
     load();
-    expect(await undo(id, file)).toMatchObject({ before, back: p, failed: [] });
+    expect(await undo(id, file)).toMatchObject({ back: p, failed: [], chosen: { rev: 4 } });
+    expect(results.loadChoices(path.join(dir, 'data'), 'duplicates_1.json')).toMatchObject({ marks: before.marks, own: [p[1]], done: [] });
     expect(p.map(read)).toEqual(['a.jpg', 'b.jpg', 'c.jpg']);
     expect(results.loadResult(file).groups[0].matches).toHaveLength(2);
     expect(actions.listRuns()).toEqual([]);
@@ -133,10 +145,20 @@ describe('undoing a run', () => {
 describe('renaming', () => {
   test('gives the name on the disk and in the result, and never takes that of another file', () => {
     const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg'), to = path.join(dir, 'Sunset.jpg');
-    expect(actions.rename(file, [{ path: p[0], name: 'Sunset.jpg' }, { path: p[1], name: 'c.jpg' }])).toEqual({ done: [{ from: p[0], to }], errors: [{ path: p[1], reason: 'another file has that name' }] });
+    expect(actions.rename(file, [{ path: p[0], name: 'Sunset.jpg' }, { path: p[1], name: 'c.jpg' }])).toEqual({ id: expect.any(String), done: [{ from: p[0], to }], errors: [{ path: p[1], reason: 'another file has that name' }] });
     expect([to, p[1], p[2]].map(there)).toEqual([true, true, true]);
     const [g] = results.loadResult(file).groups;
     expect([g.source, ...g.matches.map(m => m.path)].sort()).toEqual([to, p[1], p[2]].sort());
+  });
+  test('can be undone, and what is chosen for the file goes along', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg'), to = path.join(dir, 'Sunset.jpg'), data = path.join(dir, 'data');
+    const { id } = actions.rename(file, [{ path: p[0], name: 'Sunset.jpg' }]);
+    results.saveChoices(data, 'duplicates_1.json', { marks: { [to]: 'keep' }, locked: [to] });
+    expect(actions.listRuns(name => name === 'duplicates_1.json')).toMatchObject([{ id, open: true, count: { rename: 1 }, can: 1 }]);
+    expect(await undo(id, file)).toMatchObject({ back: [p[0]], names: [{ from: to, to: p[0] }] });
+    expect(there(p[0])).toBe(true);
+    expect(results.loadChoices(data, 'duplicates_1.json')).toMatchObject({ marks: { [p[0]]: 'keep' }, locked: [p[0]] });
+    expect(results.loadResult(file).groups[0].source_info.out).toBeUndefined();
   });
   test('a name can\'t lead to another folder', () => {
     const { file, p } = scan('a.jpg', 'b.jpg');
@@ -161,4 +183,14 @@ test('a copy that only looks refuses every change to files', async () => {
   expect(() => actions.rename(file, [{ path: p[0], name: 'x.jpg' }])).toThrow('only looks');
   expect(() => actions.emptyTrash()).toThrow('only looks');
   expect(p.map(there)).toEqual([true, true]);
+});
+
+test('two pages with the same result can not overwrite each other unseen', () => {
+  const data = path.join(dir, 'data'), save = (by, rev, marks) => results.saveChoicesOf(data, 'r.json', { marks, rev, by });
+  expect(save('one', 0, {})).toBe(1);
+  expect(save('one', 0, { a: 'keep' })).toBe(2);      // its own earlier save was still on the way
+  expect(save('two', 1, {})).toBe(null);
+  expect(results.loadChoices(data, 'r.json').marks).toEqual({ a: 'keep' });
+  expect(save('two', 2, { b: 'keep' })).toBe(3);
+  expect(save('one', 2, {})).toBe(null);
 });
