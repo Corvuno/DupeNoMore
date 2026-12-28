@@ -139,13 +139,29 @@ describe('Scans', () => {
     require('../../src/core/hashCache').close();
   }, 60000);
 
-  test('a folder that is away does not look like deleted pictures', async () => {
-    const m = fresh();
-    saveCheckpoint(dir, 'a', { config: { folders: [{ path: path.join(dir, 'usb') }], scan: { scanType: 'images' } }, savedAt: '2026-01-01' });
-    m.restore();
-    await m.start({ folders: [{ path: path.join(dir, 'usb') }], scan: { scanType: 'images' } }, 'a');
-    const s = await until(m, 'a', x => x.status === 'error');
+  test('a folder that is away does not look like deleted pictures, and the scan can still be continued', async () => {
+    const at = await pictures(6), config = { folders: [{ path: at, active: true, recursive: true }, { path: 'Downloads', active: true }], filters: { minSizeKB: 0, extensions: [] }, settings: {}, scan: { scanType: 'images' } };
+    let m = fresh();
+    const id = await m.start(config);
+    await until(m, id, s => s.phase === 'compare');
+    m.abort(id);
+    require('../../src/core/hashCache').close();
+    // A scan saved before the folders were noted down goes by its files
+    const note = path.join(getCheckpointDir(dir), id + '.json'), { reached, ...older } = JSON.parse(fs.readFileSync(note, 'utf8'));
+    expect(reached).toEqual([at]);
+    fs.writeFileSync(note, JSON.stringify(older));
+
+    fs.renameSync(at, at + '-away');
+    m = fresh(); m.restore();
+    await m.start(config, id);
+    const s = await until(m, id, x => x.status === 'error');
     expect(s.error).toMatch(/can't be found/);
-    expect(listCheckpoints(dir)).toHaveLength(1);
-  });
+    expect(s).toMatchObject({ canContinue: true, progress: { phase: 'compare' } });
+
+    // 'Downloads' was never there, so it is no reason to refuse
+    fs.renameSync(at + '-away', at);
+    await m.start(config, id);
+    expect((await until(m, id, x => x.status === 'done')).error).toBeNull();
+    require('../../src/core/hashCache').close();
+  }, 60000);
 });

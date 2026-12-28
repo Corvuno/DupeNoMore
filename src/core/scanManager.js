@@ -223,7 +223,7 @@ class ScanManager extends EventEmitter {
     try {
       saveCheckpoint(configMgr.getDataDir(), s.id, {
         config: s.config, progress: s.progress, phase: s.phase, startedAt: s.startedAt, savedAt: s.savedAt,
-        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, interimFile: s.interimFile, found: s.found
+        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, found: s.found
       });
     } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
   }
@@ -237,17 +237,22 @@ class ScanManager extends EventEmitter {
 
     const folders = (config.folders || []).filter(f => f.active !== false);
     if (folders.length === 0) throw new Error('No active folders configured');
-    if (before) {
-      // Without this, a drive that is not connected would look like everything on it was deleted
-      const away = folders.find(f => !fs.existsSync(f.path));
-      if (away) throw new Error(`${away.path} can't be found. Is its drive connected? You can continue the scan when it is back.`);
-      this._log(state, 'Going on where the scan was');
-    }
     state.pictures = before?.pictures || null;
     state.fileCount = before?.fileCount || 0;
     state.steps = new Steps(dataDir, state.id);
     state.busy  = new Busy(dataDir, state.id);
     state.saved = true;
+    if (before) {
+      if (before.progress) { state.progress = before.progress; state.phase = before.phase || before.progress.phase; }
+      state.found = before.found || 0;
+      // Without this, a drive that is not connected would look like everything on it was deleted.
+      // A folder that was not there when the scan began has nothing in it to lose.
+      const had = before.reached || new Set((loadFiles(dataDir, state.id) || []).map(f => f.folderPath));
+      const away = [...had].find(p => p && !fs.existsSync(p));
+      if (away) throw new Error(`${away} can't be found. Is its drive connected? You can continue the scan when it is back.`);
+      this._log(state, 'Going on where the scan was');
+    }
+    state.reached = before?.reached || folders.map(f => f.path).filter(p => fs.existsSync(p));
     this._remember(state, true);
 
     // ── Route to file scanner if scanType = 'files' ───────────────────────────
