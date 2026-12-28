@@ -93,6 +93,9 @@ const API = (() => {
     getScans: () => API.get('/scans'),
     startScan: () => API.post('/scans/start', {}),
     continueScan: (id) => API.post(`/scans/resume/${id}`, {}),
+    // Scans that wait for their turn. what: 'start', or 'order' with { ids }
+    tellQueue: (what, body = {}) => API.post(`/queue/${what}`, body),
+    unqueue: (id) => API.del(`/queue/${id}`),
     // what: 'pause', 'resume', 'abort' (it can go on later), 'finish' (what is found is the result), 'so-far'
     tellScan: (id, what) => API.post(`/scans/${id}/${what}`),
     dismissScan: (id) => API.del(`/scans/${id}`),

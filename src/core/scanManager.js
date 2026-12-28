@@ -25,6 +25,8 @@ class ScanManager extends EventEmitter {
   constructor() {
     super();
     this.scans = new Map();
+    this.waiting = [];           // scans that start by themselves, one after another: { id, config, reached, at }
+    this.held = null;            // why none starts now: the scan that has to go on first, or 'closed' after the app was
   }
 
   getAll() { return Array.from(this.scans.values()).map(s => this.publicState(s)); }
@@ -49,6 +51,8 @@ class ScanManager extends EventEmitter {
       // A scan that is not going on but can: it broke off, failed, or was stopped (also before the app was closed)
       canContinue:  !!s.saved && ['interrupted', 'aborted', 'error'].includes(s.status),
       stopped:      !!s.stopped,
+      inLine:       !!s.inLine,             // it was part of the queue
+      queued:       this.waiting.some(w => w.id === s.id),
       savedAt:      s.savedAt || null,
       folders:      (s.config?.folders || []).filter(f => f.active !== false).map(f => f.path)
     };
@@ -65,6 +69,68 @@ class ScanManager extends EventEmitter {
         groupCount: 0, error: null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
       });
     }
+    const { waiting = [], after } = readJSON(queueFile(), {});
+    this.waiting = waiting.filter(w => w.config || this.scans.has(w.id));
+    // Nothing starts by itself when the app opens
+    this.held = this.waiting.length ? (this.scans.has(after) ? after : 'closed') : null;
+  }
+
+  // ── Scans that wait for their turn ───────────────────────────────────────────
+  _live() { return Array.from(this.scans.values()).find(s => s.status === 'running' || s.status === 'paused'); }
+
+  /** The scans that wait, and whether they start by themselves. */
+  queue() {
+    return {
+      held:    !this._live() && !!this.held,
+      waiting: this.waiting.map(w => {
+        const config = w.config || this.scans.get(w.id)?.config || {};
+        return { id: w.id, folders: (config.folders || []).filter(f => f.active !== false).map(f => f.path), filters: config.filters || {}, goesOn: !w.config };
+      })
+    };
+  }
+
+  /** Start a scan, or let it wait while another one is going on. resumeId: go on with that one. */
+  async add(config, resumeId = null) {
+    if (!this._live()) return { id: await this.start(config, resumeId), queued: false };
+    const id = resumeId || uuidv4();
+    this._live().inLine = true;
+    if (resumeId && ['running', 'paused'].includes(this.scans.get(resumeId)?.status)) throw new Error('This scan is already running');
+    if (!this.waiting.some(w => w.id === id)) {
+      const folders = (config.folders || []).filter(f => f.active !== false).map(f => f.path);
+      if (!folders.length) throw new Error('No active folders configured');
+      this.waiting.push(resumeId ? { id, at: Date.now() } : { id, config, at: Date.now(), reached: folders.filter(p => fs.existsSync(p)) });
+      this._queueChanged();
+    }
+    return { id, queued: true };
+  }
+
+  /** Put the waiting scans in this order. */
+  order(ids) {
+    const place = w => (ids.includes(w.id) ? ids.indexOf(w.id) : ids.length);
+    this.waiting.sort((a, b) => place(a) - place(b));
+    this._queueChanged();
+  }
+  unqueue(id) {
+    this.waiting = this.waiting.filter(w => w.id !== id);
+    this._queueChanged();
+  }
+  /** Start the queue without the scan it was waiting for. */
+  startQueue() { this.held = null; this._next(); }
+
+  /** Start the first scan that waits, unless one is going on or the user has to go on first. */
+  _next() {
+    while (this.waiting.length && !this.held && !this._live()) {
+      const w = this.waiting.shift(), before = w.config ? null : this.scans.get(w.id);
+      if (!w.config && !before?.saved) continue;
+      this.start(w.config || before.config, before && w.id, w).catch(e => console.warn('[queue] A scan could not start:', e.message));
+    }
+    this._queueChanged();
+  }
+  _queueChanged() {
+    const after = this.held || this._live()?.id || null;
+    try { if (this.waiting.length || fs.existsSync(queueFile())) writeJSON(queueFile(), { after, waiting: this.waiting }); }
+    catch (e) { console.warn('[queue] Could not save the queue:', e.message); }
+    this.emit('queue', this.queue());
   }
 
   /** The app is about to close on purpose. */
@@ -72,7 +138,7 @@ class ScanManager extends EventEmitter {
     for (const s of this.scans.values()) if (s.status === 'running' || s.status === 'paused') this._remember(s, true);
   }
 
-  async start(config, resumeCheckpointId = null) {
+  async start(config, resumeCheckpointId = null, waited = null) {
     const running = Array.from(this.scans.values()).filter(s => s.status === 'running').length;
     if (running >= MAX_CONCURRENT_SCANS)
       throw new Error(`Maximum ${MAX_CONCURRENT_SCANS} concurrent scans reached`);
@@ -84,7 +150,7 @@ class ScanManager extends EventEmitter {
     if (existing && (existing.status === 'running' || existing.status === 'paused'))
       throw new Error('This scan is already running or paused; resume it instead of restarting it');
 
-    const id = resumeCheckpointId || uuidv4();
+    const id = resumeCheckpointId || waited?.id || uuidv4();
     const state = {
       id,
       status:      'running',
@@ -102,10 +168,14 @@ class ScanManager extends EventEmitter {
       paused:      false,
       aborted:     false,
       pauseResolve: null,
-      checkpointId: id
+      checkpointId: id,
+      reached:     waited?.reached,
+      inLine:      !!waited || this.waiting.length > 0
     };
 
     this.scans.set(id, state);
+    this.held = null;
+    this.waiting = this.waiting.filter(w => w.id !== id);
     const startTs = new Date().toISOString().slice(11, 23);
     process.stdout.write(`\n[${startTs}] ━━ Scan started: ${id.slice(0,8)} ━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`);
     this._emit(state, 'started');
@@ -118,8 +188,9 @@ class ScanManager extends EventEmitter {
       this._remember(state, true);
       this._log(state, `ERROR: ${err.message}`);
       this._emit(state, 'error');
-    }).finally(() => this._letGo(state));
+    }).finally(() => { this._letGo(state); this._next(); });
 
+    this._queueChanged();        // after the scan itself is saved, so a crash can't lose it in between
     return id;
   }
 
@@ -141,23 +212,29 @@ class ScanManager extends EventEmitter {
   abort(id)   {
     const s = this.scans.get(id);
     if (s) {
+      if (s === this._live()) this.held = id;      // what waits must not start behind the user's back
       s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now(); s.stopped = true;
       this._remember(s, true);
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
       s.matcher?.close();
       this._letGo(s);
       this._emit(s, 'aborted');
+      this._queueChanged();
     }
   }
   /** Take a scan off the list. One that could still go on is given up with that. */
   dismiss(id) {
     const s = this.scans.get(id);
+    if (s && (s.status === 'running' || s.status === 'paused')) this.abort(id);
     if (s && s.status !== 'running' && s.status !== 'paused' && s.status !== 'done') {
       if (s.saved) this._forget(s);
       if (s.interimFile) { fs.rmSync(inScans(s.interimFile), { force: true }); deleteChoices(configMgr.getDataDir(), s.interimFile); }
     }
     this.scans.delete(id);
+    this.waiting = this.waiting.filter(w => w.id !== id);
     this.emit('scan:any', { id, event: 'dismissed', state: null });
+    if (this.held === id) this.held = null;
+    this._next();
   }
 
   // ── Looking at a scan that is not done ───────────────────────────────────────
@@ -193,11 +270,13 @@ class ScanManager extends EventEmitter {
     s.stopped = true;
     this._log(s, `Stopped. ${s.groupCount} groups found up to here are saved`);
     this._emit(s, 'done');
+    this.held = null;
+    this._next();
     return path.basename(s.resultFile);
   }
   /** Write the result of a scan. What was chosen meanwhile in the results so far goes along. */
   _publish(s, result) {
-    const file = inScans(`duplicates_${stamp()}.json`);
+    const file = newResult();
     writeJSON(file, result);
     if (s.interimFile && fs.existsSync(inScans(s.interimFile))) {
       replaceResult(inScans(s.interimFile), file, configMgr.getDataDir());
@@ -249,10 +328,13 @@ class ScanManager extends EventEmitter {
       // A folder that was not there when the scan began has nothing in it to lose.
       const had = before.reached || new Set((loadFiles(dataDir, state.id) || []).map(f => f.folderPath));
       const away = [...had].find(p => p && !fs.existsSync(p));
-      if (away) throw new Error(`${away} can't be found. Is its drive connected? You can continue the scan when it is back.`);
+      if (away) throw new Error(missing(away));
       this._log(state, 'Going on where the scan was');
     }
-    state.reached = before?.reached || folders.map(f => f.path).filter(p => fs.existsSync(p));
+    state.reached = before?.reached || state.reached || folders.map(f => f.path).filter(p => fs.existsSync(p));
+    // The same for a scan that waited: what was there when it was put in the queue
+    const away = state.reached.find(p => !fs.existsSync(p));
+    if (!before && away) throw new Error(missing(away));
     this._remember(state, true);
 
     // ── Route to file scanner if scanType = 'files' ───────────────────────────
@@ -421,7 +503,7 @@ class ScanManager extends EventEmitter {
     this._setPhase(state, 'save', 'Saving results...');
     const result = { version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: config, totalFiles: files.length, ...packResult(files, { ...found, marked: relations.belonging(dataDir, files) }) };
     if (moreToCome) {
-      state.resultFile = path.join(scansDir, `duplicates_${stamp()}.json`);
+      state.resultFile = newResult();
       state.groupCount = result.groupCount;
       writeJSON(state.resultFile, result);
       return;
@@ -523,8 +605,8 @@ class ScanManager extends EventEmitter {
         merged = { ...pictures, scanType: 'both', fixed: result.groups };
       }
       const { groups } = result;
-      const fn = `duplicates_${stamp()}.json`;
-      writeJSON(path.join(scansDir, fn), {
+      const file = newResult(), fn = path.basename(file);
+      writeJSON(file, {
         version: '1.0.0', scannedAt: new Date().toISOString(), scanConfig: config, ...merged,
         totalFiles: result.totalFiles, groupCount
       });
@@ -618,6 +700,13 @@ class ScanManager extends EventEmitter {
   }
 }
 
+const queueFile = () => path.join(configMgr.getDataDir(), 'queue.json');
+const missing = folder => `${folder} can't be found. Is its drive connected? You can continue the scan when it is back.`;
+/** A name for a result that no other has: short scans can end within the same second. */
+function newResult() {
+  const name = `duplicates_${stamp()}`;
+  for (let k = 1; ; k++) { const file = inScans(name + (k > 1 ? `-${k}` : '') + '.json'); if (!fs.existsSync(file)) return file; }
+}
 const lookAt = f => 'look ' + f.path;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 

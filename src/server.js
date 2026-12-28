@@ -152,13 +152,15 @@ wss.on('connection', (ws, req) => {
     } catch { ws.close(); return; }
   }
   // Send current scan states on connect
-  ws.send(JSON.stringify({ type: 'init', version: VERSION, scans: scanManager.getAll() }));
+  ws.send(JSON.stringify({ type: 'init', version: VERSION, scans: scanManager.getAll(), queue: scanManager.queue() }));
   ws.on('error', () => {});
 });
 
 scanManager.on('scan:any', ({ id, event, state }) => {
   broadcast({ type: 'scan:' + event, id, state });
 });
+
+scanManager.on('queue', queue => broadcast({ type: 'queue', queue }));
 
 scanManager.restore();
 server.listen(PORT, '127.0.0.1', () => {

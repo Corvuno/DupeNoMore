@@ -38,11 +38,12 @@ const NEW = {
     const on = this.folders.filter(f => f.active), seen = on.map(f => this.at(f)), files = seen.reduce((a, c) => a + (c?.count || 0), 0), fresh = files - seen.reduce((a, c) => a + (c?.known || 0), 0);
     return !on.length ? 'No active folders' : n(on.length, 'folder') + (files ? ', ' + n(files, 'file') + (seen.includes(undefined) ? ' and counting' : fresh ? ', ' + num(fresh) + ' new' : ', no new files') : '');
   },
+  button() { const b = $('[data-start]'); if (b) b.textContent = Scan.busy() ? 'Add to queue' : 'Start scan'; },
   /* Only the numbers and previews change, so nothing you are typing is lost */
   show() { if (HERE !== 'new') return; $$('.folders li[data-i]').forEach(li => { const f = this.folders[li.dataset.i]; if (!f) return; $('.f-t em', li).textContent = this.words(f); const html = this.pics(f), s = $('.strip', li); if (s._html !== html) { s._html = html; s.innerHTML = html; } }); $('#new-total').textContent = this.total(); },
 };
-function fileWords() {
-  const f = NEW.file, types = f.extensions.join(', '), w = [types ? 'Only ' + types + (f.includeVideos && f.includeImages ? ' and all videos' : '') : f.includeImages && f.includeVideos ? 'All pictures and videos' : f.includeImages ? 'All pictures, no videos' : 'Only videos'];
+function fileWords(f = NEW.file) {
+  const types = f.extensions.join(', '), w = [types ? 'Only ' + types + (f.includeVideos && f.includeImages ? ' and all videos' : '') : f.includeImages && f.includeVideos ? 'All pictures and videos' : f.includeImages ? 'All pictures, no videos' : 'Only videos'];
   if (f.minSizeKB && f.maxSizeMB) w.push('from ' + f.minSizeKB + ' KB to ' + f.maxSizeMB + ' MB'); else if (f.minSizeKB) w.push('from ' + f.minSizeKB + ' KB'); else if (f.maxSizeMB) w.push('up to ' + f.maxSizeMB + ' MB');
   if (f.dateFrom || f.dateTo) w.push(({ exif: 'taken ', both: 'taken and dated ' }[f.dateType] || 'dated ') + (f.dateFrom && f.dateTo ? 'from ' + f.dateFrom + ' to ' + f.dateTo : f.dateFrom ? 'since ' + f.dateFrom : 'up to ' + f.dateTo));
   if (!f.skipSystemFolders) w.push('including Windows folders'); if (f.excludePatterns.length) w.push('excluding ' + f.excludePatterns.join(', ')); if (f.onlyNew) w.push('only groups with new files'); if (f.readAgain) w.push('reading known files again'); return w.join(', ') + '.';
@@ -68,7 +69,7 @@ const PAGES = {
         <div class="field"><span>Date of the</span><div><div class="seg" id="r-of"><button data-v="file">File</button><button data-v="exif">Photo</button><button data-v="both">Both</button></div><input type="date" data-k="dateFrom" value="${f.dateFrom || ''}" aria-label="From"> to <input type="date" data-k="dateTo" value="${f.dateTo || ''}" aria-label="To"></div></div>
         <div class="field top"><span>Exclude</span><textarea data-k="excludePatterns" rows="2" placeholder="One per line: Thumbs.db, *_thumb*, D:\\Backup">${esc(f.excludePatterns.join('\n'))}</textarea></div>
         <div class="field"><span></span><div><label><input type="checkbox" data-k="skipSystemFolders"${f.skipSystemFolders ? ' checked' : ''}> Exclude Windows folders</label><label title="Files no earlier scan has read"><input type="checkbox" data-k="onlyNew"${f.onlyNew ? ' checked' : ''}> Only groups with new files</label><label title="Also files an earlier scan has read. Takes longer. For this scan only"><input type="checkbox" data-k="readAgain"${f.readAgain ? ' checked' : ''}> Read known files again</label><button data-std>Reset to default</button></div></div></div>` : ''}</section></div>
-      <div class="end"><div>${part && !Scan.busy() ? `<span class="unf">Unfinished: ${esc(part.folders.map(lastPart).join(', '))}, ${Math.round(Scan.part(part) * 100)}% done <button data-cont>Continue</button><button data-drop>Discard</button></span>` : ''}<span id="new-total">${NEW.total()}</span><button class="go" data-start${on.length && !Scan.busy() ? '' : ' disabled'}>${Scan.busy() ? 'A scan is running' : 'Start scan'}</button></div></div>`,
+      <div class="end"><div>${part && !Scan.busy() ? `<span class="unf">Unfinished: ${esc(part.folders.map(lastPart).join(', '))}, ${Math.round(Scan.part(part) * 100)}% done <button data-cont>Continue</button><button data-drop>Discard</button></span>` : ''}<span id="new-total">${NEW.total()}</span><button class="go" data-start${on.length ? '' : ' disabled'}>${Scan.busy() ? 'Add to queue' : 'Start scan'}</button></div></div>`,
     wire: r => {
       let from = null; const again = () => { NEW.soon(); rebuild('.newp'); };
       NEW.look();
@@ -100,7 +101,7 @@ const PAGES = {
   /* ── the scan at work ── */
   run() {
     const s = Scan.now;
-    if (!s) return { live: () => { if (Scan.now) go('run', true); }, html: '<div class="first"><h1>No scan is running</h1><button class="go" data-go="new">New scan</button></div>' };
+    if (!s) return { live: () => { if (Scan.now) go('run', true); else Queue.draw(); }, html: '<div class="first"><h1>No scan is running</h1><button class="go" data-go="new">New scan</button><section id="r-queue"></section></div>', wire: r => Queue.wire($('#r-queue', r)) };
     const live = Scan.isLive(s), state = Scan.down && live ? 'down' : s.status, p = s.progress || {}, done = s.status === 'done', ph = done ? 4 : Math.max(0, ['collect', 'hash', 'compare', 'save'].indexOf(p.phase || 'collect')), pct = done ? 100 : Math.round(Scan.part(s) * 100);
     const title = { running: 'Scanning', paused: 'Paused', done: 'Scan done', error: 'Scan failed', aborted: 'Scan stopped', interrupted: 'Scan interrupted', down: 'The app is not running' }[state];
     const gone = ((s.finishedAt || Date.now()) - s.startedAt) / 1000, sp = Scan.speed, told = p.left !== undefined, rate = s.status !== 'running' || ph !== 1 ? 0 : told ? p.rate : sp.length > 1 && sp.at(-1)[0] - sp[0][0] > 1500 ? (sp.at(-1)[1] - sp[0][1]) / (sp.at(-1)[0] - sp[0][0]) * 1000 : 0, left = !(rate > 0) ? null : told ? p.left / 1000 : (p.total - p.current) / rate;
@@ -111,7 +112,7 @@ const PAGES = {
     const recent = (s.recent || []).filter(x => !HID.pic(x)), key = [s.id, state, ph, can, done && file].join('|');
     const live_ = () => {
       const box = $('.runp'); if (!box || box.dataset.key !== key) return go('run', true);
-      $('#run-pct').textContent = done ? '' : pct + '%'; $('.runp .bar i').style.width = pct + '%'; $('.r-facts').innerHTML = factsHtml; const see = $('#see'); if (see && live) { see.disabled = !found; $('b', see).textContent = found ? num(found) : ''; }
+      Queue.draw(); $('#run-pct').textContent = done ? '' : pct + '%'; $('.runp .bar i').style.width = pct + '%'; $('.r-facts').innerHTML = factsHtml; const see = $('#see'); if (see && live) { see.disabled = !found; $('b', see).textContent = found ? num(found) : ''; }
       const L = $('#log'), last = lines.at(-1)?.join('|') + lines.length; if (L._last !== last) { const low = L.scrollHeight - L.scrollTop - L.clientHeight < 30; L.innerHTML = logHtml(); L._last = last; if (low) L.scrollTop = 1e6; } $('#w-warn').textContent = 'Warnings ' + warns;
       const st = $('.r-pics'); if (st._first !== recent[0]) { st._first = recent[0]; const have = new Map([...st.children].map(x => [x.dataset.p, x])); st.replaceChildren(...recent.map(x => { let i = have.get(x); if (!i) { i = new Image(); i.alt = ''; i.dataset.p = x; i.src = imgOf(x); } return i; })); }
     };
@@ -121,10 +122,10 @@ const PAGES = {
       <div class="r-acts">${state === 'down' ? '' : live ? `<button class="go" id="see" data-s="look"${found ? '' : ' disabled'}>View results so far <b>${found ? num(found) : ''}</b></button><button data-s="pause">${icon(s.status === 'paused' ? 'play' : 'pause')}${s.status === 'paused' ? 'Resume' : 'Pause'}</button>`
         : s.canContinue ? `<button class="go" data-s="again">Continue</button>${can ? '<button data-s="look">View results so far</button>' : ''}<button data-s="discard">Discard</button>` : done && file ? `<button class="go" data-s="look">${found ? 'View ' + n(found, 'group') : 'No duplicates found'}</button><button data-go="new">New scan</button>` : '<button class="go" data-go="new">New scan</button>'}</div>
       ${live && state !== 'down' ? '<div class="r-stop"><button data-s="finish"' + (found ? '' : ' disabled') + '><b>Stop and save results</b><em>The scan cannot be continued</em></button><button data-s="later"><b>Stop and continue later</b><em>Files already read are skipped</em></button><button data-s="discard" class="danger-text"><b>Discard</b><em>Deletes this scan and its results</em></button></div>' : ''}
-      <div class="r-pics"></div></section>
+      <section id="r-queue"></section><div class="r-pics"></div></section>
       <section class="r-r"><header><h2>Log</h2><div class="seg big" role="group"><button data-w="0" class="${LOG.warn ? '' : 'on'}">All</button><button data-w="1" id="w-warn" class="${LOG.warn ? 'on' : ''}">Warnings ${warns}</button></div><button data-copy>Copy</button></header><ol id="log"></ol></section></div>`,
       wire: r => {
-        live_(); $('#log').scrollTop = 1e6; if (done) { Scan.see(s.id); drawBar(); }
+        Queue.wire($('#r-queue', r)); live_(); $('#log').scrollTop = 1e6; if (done) { Scan.see(s.id); drawBar(); }
         $$('[data-w]', r).forEach(b => b.onclick = () => { LOG.warn = b.dataset.w === '1'; go('run', true); });
         $('[data-copy]', r).onclick = () => { const text = (Scan.all.get(s.id)?.log || []).map(l => '[' + new Date(l.ts).toISOString() + '] ' + l.message).join('\n'); (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => toast('Log copied.'), () => toast('The browser does not allow copying here.')); };
         $$('[data-s]', r).forEach(b => b.onclick = () => { const d = b.dataset.s; d === 'again' ? Scan.resume(s.id) : d === 'discard' ? Scan.discard(s) : Scan[d](); });
