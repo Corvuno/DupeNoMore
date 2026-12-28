@@ -32,7 +32,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - Best keeps the file that holds the most of the picture, measured in the scan, not the most pixels. A change to it is measured on versions of public pictures first (the quality proof in tests/proof). It can't tell an enlargement by AI from a picture that really has that detail; that is accepted. A file that shows only a part of the picture loses to the whole one, by how much is missing: the saved pairs know that.
 
-- A scan can always go on later, whatever ended it: a stop, a crash, the computer shut off. Every finished step is kept (reading, comparing, clips, file scans), the scan stays in sight with Continue until it is continued or discarded, and the outcome is the same as without the break. A file that is open when the app goes down twice is left out and named. A result opens again at the same group with the same sorting and filters. Everything a user chose is written so that a crash halfway leaves the old version whole (src/core/safeFile.js); new files with user data go through it too.
+- A scan can always go on later, whatever ended it: a stop, a crash, the computer shut off. Every finished step is kept (reading, comparing, clips, file scans), the scan stays in sight with Continue until it is continued or discarded, and the outcome is the same as without the break. No picture is ever opened inside the app itself: readers (src/core/readers.js) are processes of their own, one file at a time. A file that crashes its reader twice, or takes longer than three minutes, is named and only matched as an exact copy, and the scan goes on. A result opens again at the same group with the same sorting and filters. Everything a user chose is written so that a crash halfway leaves the old version whole (src/core/safeFile.js); new files with user data go through it too.
 
 - The way of working the interface serves (the user, 2026-12-26): "see a portion of the results, find what to do and run something on them and refilter." So filters, selection tools and Run are always in sight, and Run works on the portion shown.
 
@@ -50,7 +50,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 ## Noticed, not yet raised or settled
 
-- Big scans sometimes crash for Kuno; the cause is not known. Memory stays flat while reading 1,500 pictures, and 29,000 went through on GitHub. The next crash leaves its trace in data/checkpoints (*.busy) and data/app.log.
+- The size and quality of a Photoshop file are taken from the small preview inside it, so it can lose from a smaller copy in Auto-select best. Not fixed; ask Kuno first.
 
 - Auto-rename can't give a kept file the name of a removed one in the same folder before the run, because that name is still taken. It says so.
 

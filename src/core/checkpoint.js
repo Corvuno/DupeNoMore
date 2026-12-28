@@ -6,7 +6,6 @@
  *   {id}.json         what it scans and how far it was; small, rewritten every few seconds
  *   {id}.files.json   the files it found, written once
  *   {id}.steps        what was worked out so far, one finished step after another (Steps)
- *   {id}.busy         the files being opened, so one that brings the app down can be told (Busy)
  *
  * What was read of pictures is not here but in the hash cache, where any scan can use it.
  */
@@ -16,7 +15,7 @@ const v8     = require('v8');
 const crypto = require('crypto');
 const { writeJSON } = require('./safeFile');
 
-const ENDS = ['.json', '.files.json', '.steps', '.busy'];
+const ENDS = ['.json', '.files.json', '.steps', '.busy'];      // .busy: from 2.8.1228.1030 only
 
 function getCheckpointDir(dataDir) {
   const dir = path.join(dataDir, 'checkpoints');
@@ -100,35 +99,4 @@ class Steps {
 }
 const check = body => crypto.createHash('md5').update(body).digest().subarray(0, 4);
 
-/**
- * Which files were being opened when the app went down. Several are open at once, so after a
- * crash each of them is under suspicion and is opened by itself. One that is there again when
- * the app goes down a second time is the cause, and is left out from then on.
- */
-class Busy {
-  constructor(dataDir, scanId) {
-    this.file = fileOf(dataDir, scanId, '.busy');
-    this.suspects = new Set(); this.blamed = new Set();
-    const open = new Set();
-    let text = ''; try { text = fs.readFileSync(this.file, 'utf8'); } catch {}
-    for (const line of text.split('\n')) {
-      const what = line[0], name = line.slice(1);
-      if (what === '+') open.add(name);
-      else if (what === '-') { open.delete(name); this.suspects.delete(name); }
-      else if (what === '?') this.suspects.add(name);
-      else if (what === '!') this.blamed.add(name);
-      else if (what === '.') open.clear();                      // ended calmly
-    }
-    for (const name of open) if (this.suspects.delete(name)) this.blamed.add(name); else this.suspects.add(name);
-    fs.writeFileSync(this.file, [...this.blamed].map(n => '!' + n + '\n').join('') + [...this.suspects].map(n => '?' + n + '\n').join(''));
-    this.fd = fs.openSync(this.file, 'a');
-  }
-  _say(line) { if (this.fd !== null) try { fs.writeSync(this.fd, line + '\n'); } catch {} }
-  start(name) { this._say('+' + name); }
-  done(name)  { this.suspects.delete(name); this._say('-' + name); }
-  /** The app is closing on purpose, so nothing that is open now is to blame. */
-  calm()  { this._say('.'); }
-  close() { if (this.fd !== null) { try { fs.closeSync(this.fd); } catch {} this.fd = null; } }
-}
-
-module.exports = { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, getCheckpointDir, Steps, Busy };
+module.exports = { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, getCheckpointDir, Steps };

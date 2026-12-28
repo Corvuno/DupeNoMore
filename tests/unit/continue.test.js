@@ -1,7 +1,7 @@
 'use strict';
 /** A scan that broke off goes on where it was, and choices survive a crash. */
 const fs = require('fs'), os = require('os'), path = require('path');
-const { Steps, Busy, saveCheckpoint, saveFiles, loadFiles, listCheckpoints, deleteCheckpoint, getCheckpointDir } = require('../../src/core/checkpoint');
+const { Steps, saveCheckpoint, saveFiles, loadFiles, listCheckpoints, deleteCheckpoint, getCheckpointDir } = require('../../src/core/checkpoint');
 const { writeJSON, readJSON } = require('../../src/core/safeFile');
 
 let dir;
@@ -29,35 +29,10 @@ describe('Steps', () => {
   });
 });
 
-describe('Busy', () => {
-  test('a file is blamed only when the app goes down on it twice', () => {
-    let b = new Busy(dir, 'a');
-    b.start('good'); b.start('bad'); b.start('done'); b.done('done'); b.close();
-    b = new Busy(dir, 'a');
-    expect([...b.suspects]).toEqual(['good', 'bad']);
-    expect(b.blamed.size).toBe(0);
-    b.start('good'); b.done('good'); b.start('bad'); b.close();
-    b = new Busy(dir, 'a');
-    expect([...b.blamed]).toEqual(['bad']);
-    expect(b.suspects.size).toBe(0);
-    b.close();
-    b = new Busy(dir, 'a');
-    expect([...b.blamed]).toEqual(['bad']);
-    b.close();
-  });
-  test('closing on purpose blames nothing', () => {
-    let b = new Busy(dir, 'a');
-    b.start('one'); b.calm(); b.close();
-    b = new Busy(dir, 'a');
-    expect(b.suspects.size + b.blamed.size).toBe(0);
-    b.close();
-  });
-});
-
 test('the list of unfinished scans leaves out the files, and throwing one away leaves nothing', () => {
   saveCheckpoint(dir, 'a', { config: {}, fileCount: 2, savedAt: '2026-01-01' });
   saveFiles(dir, 'a', [{ path: 'x' }, { path: 'y' }]);
-  new Steps(dir, 'a').close(); new Busy(dir, 'a').close();
+  new Steps(dir, 'a').close(); fs.writeFileSync(path.join(getCheckpointDir(dir), 'a.busy'), '');
   saveCheckpoint(dir, 'old', { config: {}, files: [{ path: 'z' }], savedAt: '2025-01-01' });    // as older versions wrote it
   expect(listCheckpoints(dir).map(c => [c.scanId, c.fileCount, c.files])).toEqual([['a', 2, undefined], ['old', 1, undefined]]);
   expect(loadFiles(dir, 'old')).toEqual([{ path: 'z' }]);
@@ -139,13 +114,29 @@ describe('Scans', () => {
     require('../../src/core/hashCache').close();
   }, 60000);
 
-  test('a folder that is away does not look like deleted pictures', async () => {
-    const m = fresh();
-    saveCheckpoint(dir, 'a', { config: { folders: [{ path: path.join(dir, 'usb') }], scan: { scanType: 'images' } }, savedAt: '2026-01-01' });
-    m.restore();
-    await m.start({ folders: [{ path: path.join(dir, 'usb') }], scan: { scanType: 'images' } }, 'a');
-    const s = await until(m, 'a', x => x.status === 'error');
+  test('a folder that is away does not look like deleted pictures, and the scan can still be continued', async () => {
+    const at = await pictures(6), config = { folders: [{ path: at, active: true, recursive: true }, { path: 'Downloads', active: true }], filters: { minSizeKB: 0, extensions: [] }, settings: {}, scan: { scanType: 'images' } };
+    let m = fresh();
+    const id = await m.start(config);
+    await until(m, id, s => s.phase === 'compare');
+    m.abort(id);
+    require('../../src/core/hashCache').close();
+    // A scan saved before the folders were noted down goes by its files
+    const note = path.join(getCheckpointDir(dir), id + '.json'), { reached, ...older } = JSON.parse(fs.readFileSync(note, 'utf8'));
+    expect(reached).toEqual([at]);
+    fs.writeFileSync(note, JSON.stringify(older));
+
+    fs.renameSync(at, at + '-away');
+    m = fresh(); m.restore();
+    await m.start(config, id);
+    const s = await until(m, id, x => x.status === 'error');
     expect(s.error).toMatch(/can't be found/);
-    expect(listCheckpoints(dir)).toHaveLength(1);
-  });
+    expect(s).toMatchObject({ canContinue: true, progress: { phase: 'compare' } });
+
+    // 'Downloads' was never there, so it is no reason to refuse
+    fs.renameSync(at + '-away', at);
+    await m.start(config, id);
+    expect((await until(m, id, x => x.status === 'done')).error).toBeNull();
+    require('../../src/core/hashCache').close();
+  }, 60000);
 });

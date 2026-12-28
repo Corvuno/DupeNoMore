@@ -12,7 +12,7 @@ const relations          = require('./relations');
 const hashCache          = require('./hashCache');
 const configMgr          = require('./config');
 const { writeJSON, readJSON } = require('./safeFile');
-const { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, Steps, Busy } = require('./checkpoint');
+const { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, Steps } = require('./checkpoint');
 
 const MAX_CONCURRENT_SCANS = 3;
 const inScans = name => path.join(configMgr.getScansDir(configMgr.load()), name);
@@ -67,7 +67,7 @@ class ScanManager extends EventEmitter {
 
   /** The app is about to close on purpose. */
   closing() {
-    for (const s of this.scans.values()) if (s.status === 'running' || s.status === 'paused') { this._remember(s, true); s.busy?.calm(); }
+    for (const s of this.scans.values()) if (s.status === 'running' || s.status === 'paused') this._remember(s, true);
   }
 
   async start(config, resumeCheckpointId = null) {
@@ -141,7 +141,6 @@ class ScanManager extends EventEmitter {
     if (s) {
       s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now(); s.stopped = true;
       this._remember(s, true);
-      s.busy?.calm();
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
       s.matcher?.close();
       this._letGo(s);
@@ -223,11 +222,11 @@ class ScanManager extends EventEmitter {
     try {
       saveCheckpoint(configMgr.getDataDir(), s.id, {
         config: s.config, progress: s.progress, phase: s.phase, startedAt: s.startedAt, savedAt: s.savedAt,
-        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, interimFile: s.interimFile, found: s.found
+        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, found: s.found
       });
     } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
   }
-  _letGo(s) { s.steps?.close(); s.busy?.close(); }
+  _letGo(s) { s.steps?.close(); }
   _forget(s) { this._letGo(s); s.saved = false; deleteCheckpoint(configMgr.getDataDir(), s.id); }
 
   // ── Core scan logic ──────────────────────────────────────────────────────────
@@ -237,17 +236,21 @@ class ScanManager extends EventEmitter {
 
     const folders = (config.folders || []).filter(f => f.active !== false);
     if (folders.length === 0) throw new Error('No active folders configured');
-    if (before) {
-      // Without this, a drive that is not connected would look like everything on it was deleted
-      const away = folders.find(f => !fs.existsSync(f.path));
-      if (away) throw new Error(`${away.path} can't be found. Is its drive connected? You can continue the scan when it is back.`);
-      this._log(state, 'Going on where the scan was');
-    }
     state.pictures = before?.pictures || null;
     state.fileCount = before?.fileCount || 0;
     state.steps = new Steps(dataDir, state.id);
-    state.busy  = new Busy(dataDir, state.id);
     state.saved = true;
+    if (before) {
+      if (before.progress) { state.progress = before.progress; state.phase = before.phase || before.progress.phase; }
+      state.found = before.found || 0;
+      // Without this, a drive that is not connected would look like everything on it was deleted.
+      // A folder that was not there when the scan began has nothing in it to lose.
+      const had = before.reached || new Set((loadFiles(dataDir, state.id) || []).map(f => f.folderPath));
+      const away = [...had].find(p => p && !fs.existsSync(p));
+      if (away) throw new Error(`${away} can't be found. Is its drive connected? You can continue the scan when it is back.`);
+      this._log(state, 'Going on where the scan was');
+    }
+    state.reached = before?.reached || folders.map(f => f.path).filter(p => fs.existsSync(p));
     this._remember(state, true);
 
     // ── Route to file scanner if scanType = 'files' ───────────────────────────
@@ -311,7 +314,7 @@ class ScanManager extends EventEmitter {
     files.forEach(f => { f.video = isVideoFile(path.extname(f.path)); });
 
     const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
-    const matcher = state.matcher = new Matcher({ gate, steps: state.steps, busy: state.busy });
+    const matcher = state.matcher = new Matcher({ gate, steps: state.steps });
     let found;
     try {
       // ── Phase 2: Read ───────────────────────────────────────────────────────
@@ -325,9 +328,9 @@ class ScanManager extends EventEmitter {
         done++;
         if (fromCache) reused++;
         if (facts.error) {
-          const why = /EACCES|EPERM/.test(facts.code) ? 'no permission' : facts.code === 'ENOENT' ? 'missing' : facts.code === 'CRASHES' ? 'left out because it makes the app crash' : 'unreadable';
+          const why = /EACCES|EPERM/.test(facts.code) ? 'no permission' : facts.code === 'ENOENT' ? 'missing' : 'unreadable';
           unread[why] = (unread[why] || 0) + 1;
-          this._log(state, facts.code === 'CRASHES' ? `⚠ Skipped ${file.path}: ${facts.error}` : `[warn] Cannot read ${path.basename(file.path)}: ${facts.error}`);
+          this._log(state, `[warn] Cannot read ${path.basename(file.path)}: ${facts.error}`);
         } else if (facts.problem && (!file.video || matcher.ffmpeg)) {
           noPicture.push(file);
           this._log(state, `[warn] ${path.basename(file.path)} is only matched as an exact copy: ${facts.problem}`);

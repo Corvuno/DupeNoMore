@@ -36,9 +36,9 @@ const ignoreList = require('../core/ignoreList');
 const relations  = require('../core/relations');
 const Grouping   = require('../../ui/js/grouping');
 const Relations  = require('../../ui/js/relations');
-const { findFfmpeg, frameAt } = require('../core/ffmpeg');
+const { findFfmpeg } = require('../core/ffmpeg');
 const { isVideoFile } = require('../core/fileTypes');
-const { withPicture } = require('../core/picture');
+const { Readers } = require('../core/readers');
 const { Matcher }    = require('../core/matcher');
 
 const router = express.Router();
@@ -233,6 +233,8 @@ const SIZES = { small: [260, 72], wall: [900, 80], full: [1800, 90] };
 // What a browser can show as it is, for looking at every pixel
 const SHOWN_AS_IS = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp', '.gif': 'gif', '.avif': 'avif', '.bmp': 'bmp' };
 
+const thumbs = new Readers(4);
+
 router.get('/thumbnail', async (req, res) => {
   const filePath = req.query.path;
   if (!isPathAllowed(filePath)) return res.status(403).end();
@@ -251,17 +253,8 @@ router.get('/thumbnail', async (req, res) => {
   }
 
   try {
-    const ffmpeg = findFfmpeg();
-    let buf;
-    if (isVideoFile(path.extname(filePath))) {
-      const png = ffmpeg && await frameAt(ffmpeg, filePath, second, real ? 4000 : edge);
-      if (!png) return res.status(204).end();
-      buf = await require('sharp')(png).jpeg({ quality }).toBuffer();
-    } else {
-      const small = image => (real ? image.rotate() : image.rotate().resize(edge, edge, { fit: 'inside', withoutEnlargement: true }))
-        .flatten({ background: '#808080' }).jpeg({ quality: real ? 95 : quality }).toBuffer();
-      buf = (await withPicture(filePath, null, small, ffmpeg)).result;
-    }
+    const buf = await thumbs.run('thumb', { file: filePath, video: isVideoFile(path.extname(filePath)), at: second, edge: real ? 0 : edge, quality: real ? 95 : quality, ffmpeg: findFfmpeg() }, 60000);
+    if (!buf) return res.status(204).end();
 
     // Cache it
     if (buf.length < 2 * 1024 * 1024) { _thumbCache.set(key, buf); _thumbBytes += buf.length; }
