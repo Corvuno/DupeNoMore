@@ -39,11 +39,16 @@ test('one after another, each with a result of its own', async () => {
 });
 
 test('a scan whose folder is away fails with the reason, the next one runs, and it can go on later', async () => {
-  const m = open(), { at, ids } = await three(m);
+  let m = open();
+  const { at, ids } = await three(m);
   fs.renameSync(at[1], at[1] + '-away');
   m.resume(ids[0]);
   await until(() => status(m, ids[2])[0] === 'done');
   expect(m.get(ids[1])).toMatchObject({ status: 'error', canContinue: true, error: expect.stringContaining("can't be found") });
+  // The reason is still there when the app was closed since
+  expect(m.get(ids[1])).toMatchObject({ inLine: true });
+  m = open();
+  expect(m.get(ids[1])).toMatchObject({ status: 'error', canContinue: true, inLine: true, error: expect.stringContaining("can't be found") });
   fs.renameSync(at[1] + '-away', at[1]);
   await m.add(scan(at[1]), ids[1]);
   await until(() => status(m, ids[1])[0] === 'done');
@@ -91,9 +96,14 @@ test('a waiting scan keeps its own settings, can be removed, and an unfinished o
   expect(m.queue().waiting.at(-1).folders).toEqual([path.join(dir, 'four')]);
   m.unqueue(ids[1]);
   m.abort(ids[0]);
-  await m.add(scan(at[2]));                   // the user starts another one meanwhile
+  const other = (await m.add(scan(at[2]))).id;      // the user starts another one meanwhile, which leaves the queue alone
+  await until(() => status(m, other)[0] === 'done');
+  await new Promise(r => setTimeout(r, 50));
+  expect(status(m, ids[2], four)).toEqual(['waiting', 'waiting']);
+  m.pause((await m.add(scan(at[2]))).id);
   expect(await m.add(scan(at[0]), ids[0])).toEqual({ id: ids[0], queued: true });
-  expect(m.get(ids[0]).queued).toBe(true);
+  expect(m.queue()).toMatchObject({ held: false, waiting: [{}, {}, { id: ids[0], goesOn: true }] });
+  m.resume(m.getAll().find(s => s.status === 'paused').id);
   await until(() => status(m, ids[0], ids[2], four).every(s => s === 'done'));
   expect(status(m, ids[1])).toEqual(['gone']);
 });

@@ -207,7 +207,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - While a scan runs or is paused, New scan adds to the queue. The scan keeps the folders and rules it was given then
 - The page of the running scan shows what waits and how the scans before it ended. Waiting scans can be dragged into another order or removed
 - When a scan is done, fails, is discarded or is stopped with its results saved, the next one starts by itself. A failed one stays in sight with its reason and Continue
-- Nothing starts while a scan is paused, after "Stop and continue later", or when the application was closed: continuing the scan, or "Start queue", sets it going again
+- Nothing starts while a scan is paused, after "Stop and continue later", or when the application was closed: continuing a scan, adding to the queue, or "Start queue" sets it going again. Starting another scan meanwhile doesn't
 - A scan whose folder was there when it was queued and is away when its turn comes fails, and can be continued when the folder is back
 
 **Solution:**

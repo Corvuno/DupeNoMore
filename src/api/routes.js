@@ -672,7 +672,7 @@ router.post('/scans/incremental', async (req, res) => {
     }
 
     // Files that were read before come from the cache, so only the new ones take time
-    const id = await scanManager.start(cfg);
+    const { id } = await scanManager.add(cfg);
     res.json({ ok: true, id, message: 'Incremental scan started — existing hashes will be reused' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

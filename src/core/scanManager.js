@@ -52,7 +52,6 @@ class ScanManager extends EventEmitter {
       canContinue:  !!s.saved && ['interrupted', 'aborted', 'error'].includes(s.status),
       stopped:      !!s.stopped,
       inLine:       !!s.inLine,             // it was part of the queue
-      queued:       this.waiting.some(w => w.id === s.id),
       savedAt:      s.savedAt || null,
       folders:      (s.config?.folders || []).filter(f => f.active !== false).map(f => f.path)
     };
@@ -64,9 +63,9 @@ class ScanManager extends EventEmitter {
       if (this.scans.has(c.scanId)) continue;
       const progress = c.progress || { phase: c.phase || 'hash', percent: 0, current: 0, total: c.fileCount };
       this.scans.set(c.scanId, {
-        id: c.scanId, status: 'interrupted', phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, found: c.found || 0,
+        id: c.scanId, status: c.error ? 'error' : 'interrupted', inLine: !!c.inLine, phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, found: c.found || 0,
         startedAt: c.startedAt || Date.parse(c.savedAt) || Date.now(), finishedAt: Date.parse(c.savedAt) || Date.now(),
-        groupCount: 0, error: null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
+        groupCount: 0, error: c.error || null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
       });
     }
     const { waiting = [], after } = readJSON(queueFile(), {});
@@ -81,7 +80,7 @@ class ScanManager extends EventEmitter {
   /** The scans that wait, and whether they start by themselves. */
   queue() {
     return {
-      held:    !this._live() && !!this.held,
+      held:    !!this.held,
       waiting: this.waiting.map(w => {
         const config = w.config || this.scans.get(w.id)?.config || {};
         return { id: w.id, folders: (config.folders || []).filter(f => f.active !== false).map(f => f.path), filters: config.filters || {}, goesOn: !w.config };
@@ -93,15 +92,22 @@ class ScanManager extends EventEmitter {
   async add(config, resumeId = null) {
     if (!this._live()) return { id: await this.start(config, resumeId), queued: false };
     const id = resumeId || uuidv4();
-    this._live().inLine = true;
     if (resumeId && ['running', 'paused'].includes(this.scans.get(resumeId)?.status)) throw new Error('This scan is already running');
     if (!this.waiting.some(w => w.id === id)) {
       const folders = (config.folders || []).filter(f => f.active !== false).map(f => f.path);
       if (!folders.length) throw new Error('No active folders configured');
       this.waiting.push(resumeId ? { id, at: Date.now() } : { id, config, at: Date.now(), reached: folders.filter(p => fs.existsSync(p)) });
-      this._queueChanged();
     }
+    const live = this._live();
+    if (!live.inLine) { this._newLine(); live.inLine = true; this._remember(live, true); }
+    this.held = null;            // who adds to the queue wants it to run
+    this._queueChanged();
     return { id, queued: true };
+  }
+
+  /** How the scans of an earlier queue ended is no longer shown with the queue. */
+  _newLine() {
+    for (const s of this.scans.values()) if (s.inLine) { s.inLine = false; this._remember(s, true); this._emit(s, 'progress'); }
   }
 
   /** Put the waiting scans in this order. */
@@ -173,8 +179,10 @@ class ScanManager extends EventEmitter {
       inLine:      !!waited || this.waiting.length > 0
     };
 
+    if (!waited && !resumeCheckpointId && !this.waiting.length) this._newLine();
     this.scans.set(id, state);
-    this.held = null;
+    // Another scan the user starts meanwhile doesn't set the queue going, going on with one does
+    if (waited || resumeCheckpointId) this.held = null;
     this.waiting = this.waiting.filter(w => w.id !== id);
     const startTs = new Date().toISOString().slice(11, 23);
     process.stdout.write(`\n[${startTs}] ━━ Scan started: ${id.slice(0,8)} ━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`);
@@ -212,7 +220,7 @@ class ScanManager extends EventEmitter {
   abort(id)   {
     const s = this.scans.get(id);
     if (s) {
-      if (s === this._live()) this.held = id;      // what waits must not start behind the user's back
+      if (s === this._live()) this.held = this.held || id;      // what waits must not start behind the user's back
       s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now(); s.stopped = true;
       this._remember(s, true);
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
@@ -264,13 +272,14 @@ class ScanManager extends EventEmitter {
     if (!s || (s.status !== 'running' && s.status !== 'paused')) return null;
     const result = this._packSoFar(s);
     if (!result) throw new Error('Nothing is read yet, so there is nothing to save');
+    const { held } = this;
     this.abort(id);
     this._forget(s);
     this._publish(s, result);
     s.stopped = true;
     this._log(s, `Stopped. ${s.groupCount} groups found up to here are saved`);
     this._emit(s, 'done');
-    this.held = null;
+    this.held = held;
     this._next();
     return path.basename(s.resultFile);
   }
@@ -303,7 +312,7 @@ class ScanManager extends EventEmitter {
     try {
       saveCheckpoint(configMgr.getDataDir(), s.id, {
         config: s.config, progress: s.progress, phase: s.phase, startedAt: s.startedAt, savedAt: s.savedAt,
-        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, found: s.found
+        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, found: s.found, error: s.error, inLine: !!s.inLine
       });
     } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
   }
