@@ -17,16 +17,16 @@ const { TABLES, KEYS, REC, MAX_POINTS, friends } = require('./candidates');
 const { alikeEnough } = require('./pairs');
 const { findFfmpeg } = require('./ffmpeg');
 const { Readers } = require('./readers');
-const { buildIndex, isShorter, TABLES: CLIP_TABLES } = require('./clips');
+const { buildIndex, isShorter, worthChecking, TABLES: CLIP_TABLES } = require('./clips');
 const { WIDTH } = require('../../ui/js/grouping');
 
 const VIDEO_FRAMES = 12;
 const PATIENCE = 3 * 60000;      // for opening one picture
 const FINAL = new Set(['ENOENT', 'EACCES', 'EPERM']);      // trying again won't help
-// Saved steps are only good for the code that made them
-const CODE = crypto.createHash('md5');
-for (const f of ['fingerprint', 'candidates', 'similarity', 'pairs', 'clips', 'matcher', 'matchWorker']) CODE.update(fs.readFileSync(path.join(__dirname, f + '.js')));
-const MADE_BY = CODE.digest('hex');
+// What a scan saved is used again after an update, as long as it would come out the same. Give the
+// one that is about it another value (anything new) when the outcome changes, and only then: it
+// makes a scan that broke off do that part again, which can take hours. steps.test.js watches this.
+const MADE_BY = { comparing: '5f5b8bd5a2fa4f7a3c6151b08d9afaed', clips: '5f5b8bd5a2fa4f7a3c6151b08d9afaed' };
 const LOOK = { whole: { least: 0.8, keep: 40 }, points: { least: 6, keep: 30 }, colours: { least: 0.9, keep: 15 } };
 
 class Pool {
@@ -106,7 +106,7 @@ function arrange(buf, bytes, from) {
   });
 }
 
-const keyOf = what => crypto.createHash('md5').update(MADE_BY + JSON.stringify(what)).digest('hex');
+const keyOf = (part, what) => crypto.createHash('md5').update(MADE_BY[part] + JSON.stringify(what)).digest('hex');
 
 class Matcher {
   /**
@@ -227,7 +227,7 @@ class Matcher {
       items = from.map(i => s.list[i].path);
       arrange(new Uint8Array(s.views), s.frames * VIEW_BYTES, from);
       const length = items.map(p => s.seconds?.get(p) || 0);
-      const about = keyOf([s.frames, LOOK, from.map(i => s.facts[i].md5), length]);
+      const about = keyOf('comparing', [s.frames, LOOK, from.map(i => s.facts[i].md5), length]);
       const apart = (a, b) => isShorter(length[a], length[b]) || isShorter(length[b], length[a]);
       for (const [a, b, ...rest] of await this._compareItems(s, items.length, about, apart, share => progress?.(Math.round(before + share * s.list.length), total))) {
         pairs.push([items[a], items[b], ...rest]);
@@ -275,12 +275,13 @@ class Matcher {
    * Find the videos that are a piece of a longer one, after timelines(). Resolves to
    * { clips: [[path of the clip, path of the longer video, …numbers, start, seconds, movement], …],
    *   seconds: Map of path to length }.
+   * progress(done, total, saved) counts the places looked at; saved: how many of them an earlier try did.
    */
   async clips(progress = () => {}) {
     const { pool, gate, cores, steps, videos = [] } = this, n = videos.length, clips = [];
     this.looked = [];                            // for the proof
     if (videos.filter(v => v.timeline).length < 2) return { clips, seconds: new Map() };
-    const about = keyOf(videos.map(v => [v.md5, v.seconds]));
+    const about = keyOf('clips', videos.map(v => [v.md5, v.seconds]));
     const index = buildIndex(videos.map(v => v.timeline));
     await pool.each('clipIndex', index);
     await inSteps(CLIP_TABLES, 1, cores, gate, t => pool.run('clipTable', { t }));
@@ -288,19 +289,24 @@ class Matcher {
     const tries = new Map();
     await inSteps(n, 1, cores, gate, async video => {
       if (!videos[video].timeline) return;
-      for (const g of await steps.do(`${about} guesses ${video}`, () => pool.run('guesses', { video, timeline: videos[video].timeline }))) {
+      const found = await steps.do(`${about} guesses ${video}`, () => pool.run('guesses', { video, timeline: videos[video].timeline }));
+      for (const g of worthChecking(found)) {
         const id = video * n + g.video;
         tries.set(id, [...(tries.get(id) || []), g]);
       }
     });
-    const list = [...tries];
+    const list = [...tries], nameOf = id => `${about} clip ${id}`;
     let done = 0;
+    const saved = list.filter(([id]) => steps.has?.(nameOf(id))).length;
+    // Those first, so that the time left goes by real work
+    list.sort(([a], [b]) => (steps.has?.(nameOf(b)) || false) - (steps.has?.(nameOf(a)) || false));
+    progress(0, list.length, saved);
     await inSteps(list.length, 1, cores, gate, async k => {
       const [id, places] = list[k], clip = videos[Math.floor(id / n)], long = videos[id % n];
-      const hit = await steps.do(`${about} clip ${id}`, () => this._safely(pool.run('clip', { clip: clip.path, long: long.path, starts: places.map(p => p.start), seconds: clip.seconds })));
+      const hit = await steps.do(nameOf(id), () => this._safely(pool.run('clip', { clip: clip.path, long: long.path, starts: places.map(p => p.start), seconds: clip.seconds })));
       this.looked.push({ clip: clip.path, long: long.path, places, hit: hit?.start ?? null });
       if (hit) clips.push([clip.path, long.path, ...hit.numbers, hit.start, Math.round(clip.seconds * 10) / 10, hit.movement]);
-      progress(++done, list.length);
+      progress(++done, list.length, saved);
     });
     clips.sort((p, q) => p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] < q[1] ? -1 : 1);
     return { clips, seconds: this.store[1].seconds };
