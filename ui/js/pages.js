@@ -48,18 +48,9 @@ function fileWords() {
   if (!f.skipSystemFolders) w.push('including Windows folders'); if (f.excludePatterns.length) w.push('excluding ' + f.excludePatterns.join(', ')); if (f.onlyNew) w.push('only groups with new files'); if (f.readAgain) w.push('reading known files again'); return w.join(', ') + '.';
 }
 
-/* ── the log: what matters, in the order it happened. A line that counts up is one line ── */
+/* ── the log: every line, in the order it happened, so the newest is always the lowest ── */
 const LOG = { warn: false };
-function logOf(s) {
-  const out = [], at = {};
-  for (const l of s.log || []) {
-    if (/PIL.*palette|palette.*warning/i.test(l.message)) continue;
-    const warn = /^(\[warn\]|⚠|ERROR)/.test(l.message), counts = /^(Hashing|Comparing):/.exec(l.message)?.[1] || (/checkpoint.*saved|state saved/i.test(l.message) ? 'saved' : null);
-    const line = [new Date(l.ts).toTimeString().slice(0, 8), l.message.replace(/^(\[\w+\]|⚠)\s*/, '').replace(/^ERROR: /, 'Failed: ').replace(/^Hashing:/, 'Reading:').replace(/^── (.*) ──$/, '$1'), warn];
-    if (counts && at[counts] !== undefined) out[at[counts]] = line; else { if (counts) at[counts] = out.length; out.push(line); }
-  }
-  return out;
-}
+const logOf = s => (s.log || []).map(l => [new Date(l.ts).toTimeString().slice(0, 8), l.message.replace(/^(\[\w+\]|⚠)\s*/, '').replace(/^ERROR: /, 'Failed: ').replace(/^Hashing:/, 'Reading:').replace(/^── (.*) ──$/, '$1'), /^(\[warn\]|⚠|ERROR)/.test(l.message)]);
 const span = s => s < 60 ? Math.round(s) + ' s' : s < 3600 ? Math.floor(s / 60) + ' min ' + String(Math.floor(s % 60)).padStart(2, '0') + ' s' : Math.floor(s / 3600) + ' h ' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ' min';
 
 const PAGES = {

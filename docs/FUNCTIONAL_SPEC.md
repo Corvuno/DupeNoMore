@@ -170,7 +170,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Story:** As a user, I want to start a scan and see its progress, so that I know it's working and can start on what it found.
 
 **Acceptance Criteria:**
-- While scanning I see the step (finding files, reading, comparing, saving), files read, groups found, time, speed, what is left, the last pictures read, and the full log. The log can be narrowed to warnings and copied
+- While scanning I see the step (finding files, reading, comparing, saving), files read, groups found, time, speed, what is left, the last pictures read, and the full log: every line in the order it happened, the newest at the bottom. The log can be narrowed to warnings and copied
 - "View results so far" opens what is found up to now, and I can choose and run there while the scan goes on. New groups come in when I ask for them. What I chose and cleaned up meanwhile holds in the final result
 - The top bar shows the scan on every page
 
