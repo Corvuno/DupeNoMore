@@ -38,6 +38,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - Selecting is layered. Rules such as Best lie underneath, what the user sets by file, folder or name lies on top, so the order makes no difference. Lock means keep, and nothing gets past it. Best itself is good as it is.
 
+- The time left counts the work ahead by size and only what still has to be read, looking through the videos included, at the speed of the last while; pauses don't count (src/core/timeLeft.js).
+
 - Words in the app are the normal ones of an application: Restore, Invert, Exceptions. Nothing clever, literal or wordy.
 
 - Looks: grey, green with blue buttons, and dark grey blue. What can be pressed and what is selected must stand out by colour, not by a shade of the same grey. Pictures are whole, at one height, with nothing over them.
@@ -51,6 +53,10 @@ The overview every conversation starts from. One screen; what is no longer true 
 - A new version waits beside the installed one and goes in by itself when the user starts or restarts the app, never after a crash and never with a question. Only program files are swapped; one that is damaged or doesn't start leaves the old version running (launch.js, tests/integration/update.test.js). How to put one on the user's computer: `project.md`.
 
 ## Noticed, not yet raised or settled
+
+- Reading videos is what makes a scan slow: each is opened some 14 to 20 times, and read twice in full. For videos up to a minute, one pass gives byte for byte the same pictures in 3 to 7 times less processor time (tried on four made-up videos). On a real scan the disk gave about 21 MB a second over 137 GB; how much of that is the many files read at once is not measured.
+
+- A video can be skipped with "spawn UNKNOWN": ffmpeg could not be started, seen once among fifty 8K videos read 16 at a time, so probably out of memory. It is not tried again in that scan, and not matched as an exact copy either.
 
 - The size and quality of a Photoshop file are taken from the small preview inside it, so it can lose from a smaller copy in Auto-select best. Not fixed; ask Kuno first.
 

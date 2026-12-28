@@ -6,6 +6,8 @@ const { v4: uuidv4 } = require('uuid');
 const { collectFiles }   = require('./collector');
 const { isVideoFile }    = require('./fileTypes');
 const { Matcher }        = require('./matcher');
+const { TimeLeft }       = require('./timeLeft');
+const { keptIn }         = require('./clips');
 const { packResult, markGone, replaceResult, deleteResult, deleteChoices } = require('./results');
 const Grouping           = require('../../ui/js/grouping');
 const relations          = require('./relations');
@@ -124,14 +126,14 @@ class ScanManager extends EventEmitter {
   pause(id)   {
     const s = this.scans.get(id);
     if (s && s.status === 'running') {
-      s.paused = true; s.status = 'paused';
+      s.paused = true; s.status = 'paused'; s.pausedAt = Date.now();
       this._emit(s, 'paused');
     }
   }
   resume(id)  {
     const s = this.scans.get(id);
     if (s && s.status === 'paused') {
-      s.paused = false; s.status = 'running';
+      s.paused = false; s.status = 'running'; s.pausedFor = (s.pausedFor || 0) + Date.now() - s.pausedAt; s.pausedAt = null;
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
       this._emit(s, 'resumed');
     }
@@ -316,7 +318,7 @@ class ScanManager extends EventEmitter {
 
     const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
     const matcher = state.matcher = new Matcher({ gate, steps: state.steps });
-    let found;
+    let found, ticker;
     try {
       // ── Phase 2: Read ───────────────────────────────────────────────────────
       const videos = files.filter(f => f.video).length;
@@ -325,9 +327,13 @@ class ScanManager extends EventEmitter {
         this._log(state, `⚠ ffmpeg is not installed, so ${videos} video${videos > 1 ? 's are' : ' is'} only matched as exact copies`);
       const start = Date.now(), unread = {}, noPicture = [];
       let done = 0, reused = 0;
+      const time = state.time = this._timeLeft(state, files, videos > 1 && matcher.ffmpeg);
+      ticker = setInterval(() => { if (!state.paused) { this._tellTime(state); this._emit(state, 'progress'); } }, 2000);
+      ticker.unref();
       await matcher.read(files, hashCache, (file, facts, fromCache) => {
         done++;
         if (fromCache) reused++;
+        if (fromCache) time.drop(file.path); else time.done(file.path);
         if (facts.error) {
           const why = /EACCES|EPERM/.test(facts.code) ? 'no permission' : facts.code === 'ENOENT' ? 'missing' : 'unreadable';
           unread[why] = (unread[why] || 0) + 1;
@@ -342,8 +348,8 @@ class ScanManager extends EventEmitter {
         this._setProgress(state, 'hash', percent, done, files.length);
         this._countSoFar(state);
         if (done % 100 === 0) {
-          const rate = done / ((Date.now() - start) / 1000);
-          this._log(state, `Hashing: ${done}/${files.length} (${percent}%), ${Math.round(rate)} files/s, about ${fmtDur((files.length - done) / rate * 1000)} left, ${reused} already known`);
+          const { left, rate } = time.look();
+          this._log(state, `Hashing: ${done}/${files.length} (${percent}%), ${rate ? `${rate < 10 ? rate.toFixed(1) : Math.round(rate)} files/s, ` : ''}${left ? `about ${fmtDur(left)} left, ` : ''}${reused} already known`);
         }
         if (done % 25 === 0) this._emit(state, 'progress');
       });
@@ -355,12 +361,19 @@ class ScanManager extends EventEmitter {
       if (videos > 1 && matcher.ffmpeg) {
         this._setPhase(state, 'hash', `Looking through ${videos} videos over their whole length`);
         const began = Date.now();
-        await matcher.timelines(hashCache.timelinesDir(), (current, total) => {
+        // Of byte-for-byte copies one is looked at, and now it is certain which are copies
+        const seen = new Set();
+        for (const f of files) if (f.video) { if (!f.md5 || seen.has(f.md5)) time.drop(lookAt(f)); seen.add(f.md5); }
+        await matcher.timelines(hashCache.timelinesDir(), (current, total, file) => {
+          time.done(lookAt({ path: file }));
           this._setProgress(state, 'hash', Math.round(current / total * 100), current, total);
           this._emit(state, 'progress');
         });
         this._log(state, `Looked through the videos in ${fmtDur(Date.now() - began)}`);
       }
+
+      clearInterval(ticker);
+      state.time = null;
 
       // ── Phase 3: Compare ────────────────────────────────────────────────────
       this._setPhase(state, 'compare', `Comparing ${files.length - missed} files...`);
@@ -398,6 +411,8 @@ class ScanManager extends EventEmitter {
         alike.forEach(f => { f.quality = quality.get(f.md5) || null; });
       }
     } finally {
+      clearInterval(ticker);
+      state.time = null;
       matcher.close();
       state.matcher = null;
     }
@@ -568,8 +583,22 @@ class ScanManager extends EventEmitter {
     this._emit(state, 'progress');
   }
 
+  /** The work ahead in reading: files no scan read before, and videos not yet looked through. */
+  _timeLeft(state, files, look) {
+    const time = new TimeLeft(() => (state.pausedAt || Date.now()) - (state.pausedFor || 0));
+    const kept = look ? keptIn(hashCache.timelinesDir()) : null;
+    for (const f of files) {
+      const code = hashCache.knows(f.path, f.mtime, f.size);
+      if (!code) time.add(f.path, f);
+      if (look && f.video && !kept.has(code)) time.add(lookAt(f), f);
+    }
+    return time;
+  }
+  _tellTime(state) { if (state.time) Object.assign(state.progress, state.time.look()); }
+
   _setProgress(state, phase, percent, current, total) {
     state.progress = { phase, percent, current, total };
+    this._tellTime(state);
     this._remember(state, state.rememberedPhase !== phase);
   }
 
@@ -589,6 +618,7 @@ class ScanManager extends EventEmitter {
   }
 }
 
+const lookAt = f => 'look ' + f.path;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
 function fmtDur(ms) {
