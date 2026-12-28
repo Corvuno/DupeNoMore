@@ -49,7 +49,7 @@ router.get('/version', (req, res) => {
   const fs2  = require('fs');
   const pkg  = JSON.parse(fs2.readFileSync(path.join(__dirname,'../../package.json'), 'utf8'));
   const coreFiles = [
-    'src/core/config.js','src/core/matcher.js','src/core/matchWorker.js',
+    'src/core/config.js','src/core/matcher.js','src/core/readers.js','src/core/readWorker.js','src/core/matchWorker.js',
     'src/core/collector.js','src/core/actions.js','src/core/scanManager.js'
   ];
   const missing = coreFiles.filter(f => !fs2.existsSync(path.join(__dirname,'../../',f)));
