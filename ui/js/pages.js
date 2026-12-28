@@ -9,7 +9,7 @@ const HID = { set: new Set(kept.get('dnm-hidden', [])), has: dir => [...HID.set]
 function rebuild(box) { const y = $(box)?.scrollTop; go(HERE, true); if ($(box)) $(box).scrollTop = y; }
 
 /* ── new scan: the folders and the rules for files, kept by the app ── */
-const PLAIN = { minSizeKB: 10, maxSizeMB: 0, dateFrom: null, dateTo: null, dateType: 'file', excludePatterns: [], skipSystemFolders: true, extensions: [], includeImages: true, includeVideos: false, onlyNew: false };
+const PLAIN = { minSizeKB: 10, maxSizeMB: 0, dateFrom: null, dateTo: null, dateType: 'file', excludePatterns: [], skipSystemFolders: true, extensions: [], includeImages: true, includeVideos: false, onlyNew: false, readAgain: false };
 const NEW = {
   folders: [], file: { ...PLAIN }, open: false, looked: new Map(), timer: 0,
   async load() { const c = await API.getConfig(); if (this.timer) return; this.folders = c.folders.map(f => ({ ...f, active: f.active !== false, recursive: f.recursive !== false })); this.file = { ...PLAIN, ...c.filters }; },
@@ -45,7 +45,7 @@ function fileWords() {
   const f = NEW.file, types = f.extensions.join(', '), w = [types ? 'Only ' + types + (f.includeVideos && f.includeImages ? ' and all videos' : '') : f.includeImages && f.includeVideos ? 'All pictures and videos' : f.includeImages ? 'All pictures, no videos' : 'Only videos'];
   if (f.minSizeKB && f.maxSizeMB) w.push('from ' + f.minSizeKB + ' KB to ' + f.maxSizeMB + ' MB'); else if (f.minSizeKB) w.push('from ' + f.minSizeKB + ' KB'); else if (f.maxSizeMB) w.push('up to ' + f.maxSizeMB + ' MB');
   if (f.dateFrom || f.dateTo) w.push(({ exif: 'taken ', both: 'taken and dated ' }[f.dateType] || 'dated ') + (f.dateFrom && f.dateTo ? 'from ' + f.dateFrom + ' to ' + f.dateTo : f.dateFrom ? 'since ' + f.dateFrom : 'up to ' + f.dateTo));
-  if (!f.skipSystemFolders) w.push('including Windows folders'); if (f.excludePatterns.length) w.push('excluding ' + f.excludePatterns.join(', ')); if (f.onlyNew) w.push('only groups with new files'); return w.join(', ') + '.';
+  if (!f.skipSystemFolders) w.push('including Windows folders'); if (f.excludePatterns.length) w.push('excluding ' + f.excludePatterns.join(', ')); if (f.onlyNew) w.push('only groups with new files'); if (f.readAgain) w.push('reading known files again'); return w.join(', ') + '.';
 }
 
 /* ── the log: what matters, in the order it happened. A line that counts up is one line ── */
@@ -76,7 +76,7 @@ const PAGES = {
         <div class="field"><span>Size</span><div><input type="number" min="0" data-k="minSizeKB" value="${f.minSizeKB || ''}" placeholder="any" aria-label="From, KB"> KB to <input type="number" min="0" data-k="maxSizeMB" value="${f.maxSizeMB || ''}" placeholder="any" aria-label="To, MB"> MB</div></div>
         <div class="field"><span>Date of the</span><div><div class="seg" id="r-of"><button data-v="file">File</button><button data-v="exif">Photo</button><button data-v="both">Both</button></div><input type="date" data-k="dateFrom" value="${f.dateFrom || ''}" aria-label="From"> to <input type="date" data-k="dateTo" value="${f.dateTo || ''}" aria-label="To"></div></div>
         <div class="field top"><span>Exclude</span><textarea data-k="excludePatterns" rows="2" placeholder="One per line: Thumbs.db, *_thumb*, D:\\Backup">${esc(f.excludePatterns.join('\n'))}</textarea></div>
-        <div class="field"><span></span><div><label><input type="checkbox" data-k="skipSystemFolders"${f.skipSystemFolders ? ' checked' : ''}> Exclude Windows folders</label><label title="Files no earlier scan has read"><input type="checkbox" data-k="onlyNew"${f.onlyNew ? ' checked' : ''}> Only groups with new files</label><button data-std>Reset to default</button></div></div></div>` : ''}</section></div>
+        <div class="field"><span></span><div><label><input type="checkbox" data-k="skipSystemFolders"${f.skipSystemFolders ? ' checked' : ''}> Exclude Windows folders</label><label title="Files no earlier scan has read"><input type="checkbox" data-k="onlyNew"${f.onlyNew ? ' checked' : ''}> Only groups with new files</label><label title="Also files an earlier scan has read. Takes longer. For this scan only"><input type="checkbox" data-k="readAgain"${f.readAgain ? ' checked' : ''}> Read known files again</label><button data-std>Reset to default</button></div></div></div>` : ''}</section></div>
       <div class="end"><div>${part && !Scan.busy() ? `<span class="unf">Unfinished: ${esc(part.folders.map(lastPart).join(', '))}, ${Math.round(Scan.part(part) * 100)}% done <button data-cont>Continue</button><button data-drop>Discard</button></span>` : ''}<span id="new-total">${NEW.total()}</span><button class="go" data-start${on.length && !Scan.busy() ? '' : ' disabled'}>${Scan.busy() ? 'A scan is running' : 'Start scan'}</button></div></div>`,
     wire: r => {
       let from = null; const again = () => { NEW.soon(); rebuild('.newp'); };

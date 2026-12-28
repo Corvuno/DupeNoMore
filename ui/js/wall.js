@@ -21,7 +21,7 @@ function tile(f, g) {
   }
   return t;
 }
-function draw(top) { if ($('#results').hidden) return drawBar(); drawPanel(); drawBar(); drawHead(); drawGrow(); drawPickbar(); drawWall(top); }
+function draw(top) { if ($('#results').hidden) return drawBar(); drawPanel(); drawBar(); drawHead(); drawGrow(); drawGone(); drawPickbar(); drawWall(top); }
 
 /* ── laying out ── */
 let _see = null; const _fill = new WeakMap();
@@ -189,6 +189,18 @@ function drawGrow() {
   const words = Scan.down ? 'The app is not running.' : done ? 'The scan is done. These are earlier results of it.' : (s.status === 'paused' ? 'The scan is paused at ' + pct : Scan.isLive(s) ? 'Scan running, ' + pct : 'The scan stopped at ' + pct) + '. These are the results so far.', btn = done ? 'Load all results' : extra > 0 ? 'Load ' + n(extra, 'new group') : 'Load new results';
   if (b.dataset.t !== words + btn + more) { b.dataset.t = words + btn + more; b.innerHTML = '<span>' + words + '</span><button class="go" data-g="in"' + (more && !Scan.down ? '' : ' disabled') + '>' + btn + '</button><button data-g="to">View scan</button>'; }
   b.onclick = e => { const x = e.target.closest('[data-g]'); if (x) x.dataset.g === 'in' ? Scan.look() : go('run'); };
+}
+/* Files that were moved or deleted since the scan */
+const missingNow = () => SCAN.missing ? [...SCAN.missing].filter(p => fileAt.has(p) && !fileOf(p).out) : [];
+function drawGone() {
+  const b = $('#gone'), k = SCAN.goneSeen ? 0 : missingNow().length; b.hidden = !k; if (!k) return;
+  const away = SCAN.away || [], words = n(k, 'file') + ' not found on disk. ' + (away.length ? 'Drive ' + away.join(', ') + ' is not connected.' : 'Moved or deleted since the scan.');
+  b.innerHTML = '<span>' + esc(words) + '</span>' + (away.length ? '' : '<button class="go" data-n="out">Remove from results</button>') + '<button data-n="hide">Hide</button>';
+  b.onclick = e => { const x = e.target.closest('[data-n]'); if (!x) return; if (x.dataset.n === 'out') checkDisk(); else { SCAN.goneSeen = true; drawGone(); } };
+}
+async function lookMissing(file) {
+  const r = await API.lookMissing(file).catch(() => null); if (!r || SCAN.file !== file) return;
+  SCAN.missing = new Set(r.gone); SCAN.away = r.away; $$('.nopic').forEach(s => { if (SCAN.missing.has(s.dataset.p)) notThere(s); }); if (r.gone.length) drawGone();
 }
 function emptyScreen() {
   const d = document.createElement('div'); d.className = 'empty'; const all = pool(), on = active();

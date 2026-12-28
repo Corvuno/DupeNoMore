@@ -104,6 +104,8 @@ const API = (() => {
     saveChoices: (fn, choices, rev) => API.post(of(fn, 'choices'), { ...choices, rev, by: PAGE }),
     measure: (fn, paths) => API.post(of(fn, 'quality'), { paths }),
     saveView: (fn, view) => API.post(of(fn, 'view'), view),
+    // lookMissing only tells which files are gone; findMissing also takes them out of the result
+    lookMissing: (fn) => API.get(of(fn, 'missing')),
     findMissing: (fn) => API.post(of(fn, 'missing')),
     run: (fn, spec) => API.post(of(fn, 'run'), spec),
     rename: (fn, list) => API.post('/rename', { result: fn, list }),
