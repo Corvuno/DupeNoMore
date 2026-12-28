@@ -4,7 +4,7 @@ let HERE = '';
 const BEFORE = { new: () => Promise.all([NEW.load(), Scans.load()]), remembered: () => { REM.marks = null; }, settings: () => { SET.fresh = false; } };
 function go(where, quiet) {
   if (!PAGES[where] && where !== 'results') where = 'results';
-  if (where === 'results' && !SCAN.file) where = 'new';
+  if (where === 'results' && !SCAN.file) { const last = !quiet && Scans.last(); if (last) return attempt(() => last.file ? Scans.open(last.file) : Scan.look()); where = 'new'; }
   if (!quiet) { closeMenu(); if (where !== HERE) $('#toast').classList.remove('on'); if (HERE === 'results' && where !== 'results') Places.save(); if (HERE === 'new' && where !== 'new') attempt(() => NEW.saved()); }
   const came = where !== HERE; HERE = where; const results = where === 'results', wait = !quiet && came && BEFORE[where]?.();
   $('#results').hidden = !results; $('#page').hidden = results;
@@ -16,7 +16,7 @@ function go(where, quiet) {
 }
 function drawBar() {
   const k = SCAN.file ? pool().length : 0, pill = $('#pill'), s = Scan.now, live = s && Scan.isLive(s), pct = s ? Math.round(Scan.part(s) * 100) : 0;
-  $('#review').textContent = !SCAN.file ? 'Review' : k ? 'Review ' + n(k, 'group') : live && Scan.mine(s) ? 'Review' : 'All done'; $('#review').disabled = !SCAN.file;
+  $('#review').textContent = !SCAN.file ? 'Review' : k ? 'Review ' + n(k, 'group') : live && Scan.mine(s) ? 'Review' : 'All done'; $('#review').disabled = !SCAN.file && !Scans.last();
   const words = Scan.down ? 'App not running' : !s ? '' : live ? (s.status === 'paused' ? 'Paused at ' + pct + '%' : 'Scanning ' + pct + '%') : s.canContinue ? (s.status === 'error' ? 'Scan failed' : 'Continue scan') : s.status === 'done' && !Scan.known.has(s.id) ? 'Scan done' : '';
   pill.hidden = !words; pill.innerHTML = words + (live && !Scan.down ? '<i style="width:' + pct + '%"></i>' : '');
   drawScanName(); $('#rem-count').textContent = S.aside.length + S.ignored.length || '';

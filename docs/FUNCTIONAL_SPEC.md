@@ -429,6 +429,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 **Acceptance Criteria:**
 - Review and New scan on the left, the running or unfinished scan next to them; Exceptions, Search and Settings on the right
 - The Review button says how many groups are left
+- Review also works while a scan runs: without an open result it opens the last one, or else what the running scan has found so far
 - Light or dark with one button
 
 ---
