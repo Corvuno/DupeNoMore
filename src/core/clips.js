@@ -20,7 +20,7 @@ const sharp = require('sharp');
 const { pointsOf, viewOf, VIEW_BYTES, GREY } = require('./fingerprint');
 const { keyOf, CROWDED, SAME_DETAIL, TABLES, KEYS } = require('./candidates');
 const { Views, compare, showsSomething, popcount } = require('./similarity');
-const { runFfmpeg, videoInfo } = require('./ffmpeg');
+const { runFfmpeg, videoInfo, frameAt, noRoom, NO_ROOM } = require('./ffmpeg');
 const { packPair } = require('./pairs');
 const Grouping = require('../../ui/js/grouping');
 
@@ -38,29 +38,73 @@ const isShorter = (a, b) => a > 0 && b > 0 && a < b * SHORTER;
 
 // ── Pictures out of ffmpeg ───────────────────────────────────────────────────
 
-/** Run ffmpeg and call each({ width, height, data }, index) for every picture it writes. */
-async function pictures(bin, args, timeout, each) {
-  const child = spawn(bin, ['-hide_banner', '-nostdin', '-threads', '1', ...args, '-an', '-sn', '-dn', '-f', 'image2pipe', '-c:v', 'pgm', 'pipe:1'], { windowsHide: true });
-  const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
-  let log = '', rest = Buffer.alloc(0), count = 0;
-  child.stderr.on('data', d => { log += d; });
-  child.on('error', () => {});
-  const ended = new Promise(r => { child.on('close', r); child.on('error', r); });
-  try {
-    for await (const part of child.stdout) {
-      rest = rest.length ? Buffer.concat([rest, part]) : part;
-      for (;;) {
-        const head = /^P5\s(\d+)\s(\d+)\s255\s/.exec(rest.toString('latin1', 0, 32));
-        if (!head) break;
-        const width = +head[1], height = +head[2], end = head[0].length + width * height;
-        if (rest.length < end) break;
-        await each({ width, height, data: Buffer.from(rest.subarray(head[0].length, end)) }, count++);
-        rest = rest.subarray(end);
-      }
+/** A picture at the start of buf, as { from, end } and its size. Null when it is not all there yet. */
+const CUT = {
+  pgm(buf) {
+    const head = /^P5\s(\d+)\s(\d+)\s255\s/.exec(buf.toString('latin1', 0, 32));
+    if (!head) return null;
+    const width = +head[1], height = +head[2], from = head[0].length, end = from + width * height;
+    return buf.length < end ? null : { from, end, width, height };
+  },
+  png(buf) {
+    for (let at = 8; at + 12 <= buf.length;) {
+      const next = at + 12 + buf.readUInt32BE(at);
+      if (buf.toString('latin1', at + 4, at + 8) === 'IEND') return { from: 0, end: next };
+      at = next;
     }
+    return null;
+  },
+};
+
+/**
+ * Run ffmpeg once. sinks: what it writes, the first to pipe:1, the others to pipe:3 and up, as
+ * { kind: 'pgm' or 'png', each({ width, height, data }, index) }. Resolves to what it said.
+ */
+async function pictures(bin, args, timeout, sinks) {
+  let child;
+  try { child = spawn(bin, ['-hide_banner', '-nostdin', '-threads', '1', ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', ...sinks.slice(1).map(() => 'pipe')] }); }
+  catch (e) { throw noRoom(e.message); }
+  const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+  let log = '', failed = null;
+  child.stderr.on('data', d => { log += d; });
+  const ended = new Promise(r => { child.on('close', r); child.on('error', e => { failed = e; r(); }); });
+  try {
+    await Promise.all(sinks.map(async ({ kind, each }, k) => {
+      let rest = Buffer.alloc(0), count = 0;
+      for await (const part of child.stdio[k ? k + 2 : 1]) {
+        rest = rest.length ? Buffer.concat([rest, part]) : part;
+        for (let cut; (cut = CUT[kind](rest)); rest = rest.subarray(cut.end)) {
+          await each({ width: cut.width, height: cut.height, data: Buffer.from(rest.subarray(cut.from, cut.end)) }, count++);
+        }
+      }
+    }));
     await ended;
   } finally { clearTimeout(timer); child.kill('SIGKILL'); }
+  if (failed || NO_ROOM.test(log)) throw noRoom(failed?.message);
   return log;
+}
+
+const HOUR = 3600 * 1000;
+const PASS = ['-fps_mode', 'passthrough'], PASS_OLD = ['-vsync', '0'];      // "every picture once", before ffmpeg 5.1
+const pgm = ['-an', '-sn', '-dn', '-f', 'image2pipe', '-c:v', 'pgm'];
+
+/**
+ * Go through a video from start to end, once, and take several rows of pictures from it.
+ * rows: { name: { filter, kind, each, every } }; every: all pictures the filter lets through, not at a fixed pace.
+ * Resolves to the moments of the pictures by row: at in seconds, and whole steps of the video's own clock.
+ */
+async function goThrough(bin, file, rows, before = []) {
+  const names = Object.keys(rows), sinks = names.map(n => rows[n]);
+  const graph = (names.length > 1 ? `[0:v:0]split=${names.length}${names.map(n => `[i${n}]`).join('')};` : '')
+    + names.map(n => `[${names.length > 1 ? 'i' + n : '0:v:0'}]${rows[n].filter},showinfo@${n}[o${n}]`).join(';');
+  const run = pass => pictures(bin, ['-loglevel', 'info', '-filter_complex_threads', '1', ...before, '-i', file, '-filter_complex', graph, ...names.flatMap((n, k) => [
+    '-map', `[o${n}]`, ...(rows[n].every ? pass : []), ...(rows[n].kind === 'png' ? ['-threads', '1', '-f', 'image2pipe', '-c:v', 'png'] : pgm), `pipe:${k ? k + 2 : 1}`])], HOUR, sinks);
+  let log = await run(PASS);
+  if (/Unrecognized option 'fps_mode'/.test(log)) log = await run(PASS_OLD);
+  const found = Object.fromEntries(names.map(n => [n, { at: [], steps: [], step: 0 }]));
+  for (const [, n, over, under] of log.matchAll(/^\[showinfo@(\w+) .*?config in time_base:\s*(\d+)\/(\d+)/gm)) found[n].step = over / under;
+  for (const [, n, steps, at] of log.matchAll(/^\[showinfo@(\w+) .*?\bpts:\s*(-?\d+)\s+pts_time:\s*([-\d.e]+)/gm)) { found[n].at.push(+at); found[n].steps.push(+steps); }
+  return found;
 }
 
 // ── Timeline ─────────────────────────────────────────────────────────────────
@@ -69,35 +113,52 @@ async function pictures(bin, args, timeout, each) {
 // number of details; then the details themselves, and those of the close stretches once
 // more as a mirror would show them.
 
-async function takeTimeline(bin, file) {
-  const { seconds } = await videoInfo(bin, file);
-  if (!seconds) return null;
-  if (seconds < SHORTEST) return pack(seconds, [], []);        // its length still counts
-  const hour = 3600 * 1000, look = async (args, into) => {
-    const take = every => pictures(bin, [...args, ...every], hour, async (p, k) => { into[k] = { points: await pointsOf(p.data, p.width, p.height, SPOTS) }; });
-    // "Every picture once" has another name in ffmpeg before 5.1
-    let log = await take(['-fps_mode', 'passthrough']);
-    if (!into.length && /fps_mode/.test(log)) log = await take(['-vsync', '0']);
-    const times = [...log.matchAll(/pts_time:\s*([\d.]+)/g)].map(m => +m[1]);
-    into.forEach((p, k) => { p.at = times[k] ?? null; });
-  };
+const ROOM = WINDOWS * WINDOW;           // seconds; up to here all of a video is looked at closely
+
+/**
+ * Everything the app wants to know of a video, reading it as few times as can be:
+ * { width, height, shots, timeline }. shots: `count` pictures spread over it, as PNG or null.
+ * timeline: null when it can't be played. Of up to ROOM seconds everything is worked out once.
+ * In a longer one the single pictures and close stretches are jumped to, which is less work,
+ * unless its key pictures are too few and it has to be gone through anyway.
+ */
+async function lookThrough(bin, file, count) {
+  const { seconds, width, height } = await videoInfo(bin, file);
+  const at = Array.from({ length: count }, (_, k) => seconds * (k + 0.5) / count), shots = new Array(count).fill(null);
+  const found = { width, height, shots, timeline: null };
+  const rest = async () => { for (let k = 0; k < count; k++) shots[k] ||= await frameAt(bin, file, at[k], 320, 1); return found; };
+  if (!seconds) return rest();
+  if (seconds < SHORTEST) { found.timeline = pack(seconds, [], []); return rest(); }      // its length still counts
+
+  const whole = [], keys = [], close = [];
+  const step = Math.max(EVERY, seconds / 5400), enough = seconds / Math.max(SPARSE, step * 1.5);
+  const points = into => async (p, k) => { into[k] = { points: await pointsOf(p.data, p.width, p.height, SPOTS) }; };
+  const nearby = from => async (p, k) => { close.push({ at: from + k / CLOSER, points: await pointsOf(p.data, p.width, p.height, SPOTS) }); };
+  const row = into => ({ kind: 'pgm', every: true, each: points(into), filter: `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${step - 0.05})',${FIT}` });
+  const timed = (list, moments) => { list.forEach((p, k) => { p.at = moments.at[k] ?? null; }); return list; };
+  // The picture shown at each moment, exactly as jumping there would give it
+  const taken = [], shown = at.map(t => `gte(pts,round(${t.toFixed(3)}/TB))*(isnan(prev_pts)+lt(prev_pts,round(${t.toFixed(3)}/TB)))`).join('+');
+  const single = { kind: 'png', every: true, each: (p, k) => { taken[k] = p.data; }, filter: `select='${shown}',scale=320:-2` };
+  const place = ({ steps, step }) => step && at.forEach((t, k) => { const i = steps.findIndex(p => p >= Math.round(+t.toFixed(3) / step)); if (i >= 0) shots[k] = taken[i] || null; });
+
   // Key pictures can be read without working out everything between them
-  const step = Math.max(EVERY, seconds / 5400), pick = `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${step - 0.05})',${FIT},showinfo`;
-  const whole = [];
-  await look(['-loglevel', 'info', '-skip_frame', 'nokey', '-i', file, '-map', '0:v:0', '-vf', pick], whole);
-  if (whole.length < seconds / Math.max(SPARSE, step * 1.5)) {
-    const all = [];
-    await look(['-loglevel', 'info', '-i', file, '-map', '0:v:0', '-vf', pick], all);
-    if (all.length > whole.length) whole.splice(0, whole.length, ...all);
+  timed(keys, (await goThrough(bin, file, { keys: row(keys) }, ['-skip_frame', 'nokey'])).keys);
+  const rows = {};
+  if (seconds <= ROOM) rows.close = { kind: 'pgm', filter: `fps=${CLOSER},${FIT}`, each: nearby(0) };
+  if (keys.length < enough) rows.all = row(whole);
+  if (Object.keys(rows).length) {
+    const moments = await goThrough(bin, file, count ? { shots: single, ...rows } : rows);
+    if (count) place(moments.shots);
+    if (rows.all) timed(whole, moments.all);
   }
-  const close = [], room = WINDOWS * WINDOW;
-  const starts = seconds <= room ? [0] : Array.from({ length: WINDOWS }, (_, k) => (seconds - WINDOW) * (k + 0.5) / WINDOWS);
-  for (const from of starts) {
-    await pictures(bin, ['-loglevel', 'error', '-ss', from.toFixed(3), '-t', String(seconds <= room ? room : WINDOW), '-i', file, '-map', '0:v:0', '-vf', `fps=${CLOSER},${FIT}`],
-      hour, async (p, k) => { close.push({ at: from + k / CLOSER, points: await pointsOf(p.data, p.width, p.height, SPOTS) }); });
+  const starts = seconds <= ROOM ? [0] : Array.from({ length: WINDOWS }, (_, k) => (seconds - WINDOW) * (k + 0.5) / WINDOWS);
+  if (!close.length) for (const from of starts) {
+    await pictures(bin, ['-loglevel', 'error', '-ss', from.toFixed(3), '-t', String(seconds <= ROOM ? ROOM : WINDOW), '-i', file, '-map', '0:v:0', '-vf', `fps=${CLOSER},${FIT}`, ...pgm, 'pipe:1'],
+      HOUR, [{ kind: 'pgm', each: nearby(from) }]);
   }
-  const seen = whole.filter(p => p.at !== null);
-  return pack(seconds, seen, close);
+  const best = keys.length >= enough || keys.length >= whole.length ? keys : whole;
+  found.timeline = pack(seconds, best.filter(p => p.at !== null), close);
+  return rest();
 }
 
 function pack(seconds, whole, close) {
@@ -126,18 +187,22 @@ const keptIn = dir => { try { return new Set(fs.readdirSync(dir).filter(f => f.e
 
 /** The timeline of a video, from the folder of earlier ones when it is there. Null when it can't be played. */
 async function timelineOf(bin, file, md5, dir) {
-  const kept = dir && path.join(dir, md5 + '.bin');
-  if (kept) try {
-    const b = fs.readFileSync(kept), u32 = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  if (dir) try {
+    const b = fs.readFileSync(path.join(dir, md5 + '.bin')), u32 = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
     if (u32[0] === VERSION) return u32;
   } catch {}
-  const made = await takeTimeline(bin, file);
-  if (kept && made) try {
+  const { timeline } = await lookThrough(bin, file, 0);
+  keep(dir, md5, timeline);
+  return timeline;
+}
+
+function keep(dir, md5, timeline) {
+  if (dir && timeline) try {
+    const kept = path.join(dir, md5 + '.bin'), tmp = `${kept}.${process.pid}.new`;      // a copy of the video may be read at the same time
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(kept + '.new', made);
-    fs.renameSync(kept + '.new', kept);
+    fs.writeFileSync(tmp, timeline);
+    fs.renameSync(tmp, kept);
   } catch {}
-  return made;
 }
 
 // ── Search ───────────────────────────────────────────────────────────────────
@@ -394,4 +459,4 @@ async function verify(bin, clip, long, start, length, again = true) {
     c: { look: mean('look'), detail: mean('detail'), spots: mean('spots'), colours: mean('colours'), partI: mean('partI'), partJ: mean('partJ'), turn, mirrored } };
 }
 
-module.exports = { isShorter, keptIn, timelineOf, buildIndex, fillTable, guesses, verify, moment, TABLES };
+module.exports = { isShorter, keptIn, keep, lookThrough, timelineOf, buildIndex, fillTable, guesses, verify, moment, TABLES };

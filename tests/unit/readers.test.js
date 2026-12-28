@@ -51,6 +51,22 @@ test('a scan goes on after files that crash the reader, and still finds exact co
   expect(kept).toEqual(['fine.jpg']);
 }, 30000);
 
+test('a file that failed among others is tried again after them', async () => {
+  const m = new Matcher({ cores: 2 }), files = ['busy.jpg', 'fine1.jpg', 'fine2.jpg'].map(n => put(n)), order = [];
+  m.readers.worker = CRASHING;
+  try { await m.read(files.map(p => ({ path: p, mtime: 1, size: 1 })), null, (f, facts) => order.push([path.basename(f.path), facts.views])); }
+  finally { m.close(); }
+  expect(order.at(-1)).toEqual(['busy.jpg', 1]);
+  expect(order).toHaveLength(3);
+}, 30000);
+
+test('no room for another reader: the ones there are go on', async () => {
+  const r = new Readers(3), open = r._open.bind(r);
+  r._open = () => { if (r.all.size) throw new Error('spawn UNKNOWN'); return open(); };
+  try { expect((await Promise.all([1, 2, 3].map(i => r.run('read', { file: put(`room${i}.jpg`), frames: 1 })))).map(f => f.views)).toEqual([1, 1, 1]); }
+  finally { r.close(); }
+}, 30000);
+
 test('Photoshop files side by side: only what really is a JPEG inside is opened', async () => {
   const big = await sharp({ create: { width: 300, height: 200, channels: 3, background: '#2040a0' } }).withExif({ IFD0: { Copyright: 'x' } }).jpeg({ progressive: true }).toBuffer();
   const r = new Readers(4);

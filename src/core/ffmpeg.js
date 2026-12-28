@@ -22,10 +22,15 @@ function findFfmpeg() {
   return found;
 }
 
+// The computer had no memory left for it: worth another try when less is going on
+const NO_ROOM = /Cannot allocate memory/, noRoom = why => Object.assign(new Error('there was not enough memory to open it' + (why ? ` (${why})` : '')), { code: 'NO_ROOM' });
+
 /** Run ffmpeg; resolves to { out, err, code }. Never goes through a shell. */
 function runFfmpeg(bin, args, timeout = 60000) {
   return new Promise(resolve => {
-    const child = spawn(bin, ['-hide_banner', '-nostdin', ...args], { windowsHide: true });
+    let child;
+    try { child = spawn(bin, ['-hide_banner', '-nostdin', ...args], { windowsHide: true }); }
+    catch (e) { return resolve({ out: Buffer.alloc(0), err: e.message, code: -1 }); }      // on Windows when memory is short
     const out = [], err = [];
     const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
     child.stdout.on('data', d => out.push(d));
@@ -36,17 +41,19 @@ function runFfmpeg(bin, args, timeout = 60000) {
   });
 }
 
-/** One picture from a video at the given second, as an encoded PNG (null when there is none). */
-async function frameAt(bin, file, second, width) {
-  const r = await runFfmpeg(bin, ['-loglevel', 'error', '-ss', second.toFixed(3), '-i', file, '-map', '0:v:0', '-frames:v', '1',
+/** One picture from a video at the given second, as an encoded PNG (null when there is none). threads: 0 for as many as it likes. */
+async function frameAt(bin, file, second, width, threads = 0) {
+  const r = await runFfmpeg(bin, ['-loglevel', 'error', '-threads', String(threads), '-ss', second.toFixed(3), '-i', file, '-map', '0:v:0', '-frames:v', '1',
     '-an', '-sn', '-vf', `scale=${width}:-2`, '-threads', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1']);
+  if (!r.out.length && (r.code === -1 || NO_ROOM.test(r.err))) throw noRoom();
   return r.out.length ? r.out : null;
 }
 
 async function videoInfo(bin, file) {
-  const { err } = await runFfmpeg(bin, ['-i', file]);        // exits with "no output file"; the facts are in the text
+  const { err, code } = await runFfmpeg(bin, ['-i', file]);  // exits with "no output file"; the facts are in the text
+  if (code === -1 || NO_ROOM.test(err)) throw noRoom();
   const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(err), s = /Video:.*?\b(\d{2,5})x(\d{2,5})\b/.exec(err);
   return { seconds: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : 0, width: s ? +s[1] : 0, height: s ? +s[2] : 0 };
 }
 
-module.exports = { findFfmpeg, runFfmpeg, frameAt, videoInfo };
+module.exports = { NO_ROOM, noRoom, findFfmpeg, runFfmpeg, frameAt, videoInfo };
