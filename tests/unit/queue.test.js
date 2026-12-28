@@ -33,6 +33,9 @@ test('one after another, each with a result of its own', async () => {
   await until(() => status(m, ...ids).every(s => s === 'done'));
   expect(new Set(ids.map(id => path.basename(m.get(id).resultFile))).size).toBe(3);
   expect(fs.readdirSync(path.join(dir, 'scans')).filter(f => f.startsWith('duplicates_'))).toHaveLength(3);
+  // The newest result comes first, also when they were made within the same second
+  const { getResultFiles } = require('../../src/core/results');
+  expect(getResultFiles(path.join(dir, 'scans')).map(r => r.filename)).toEqual(ids.map(id => path.basename(m.get(id).resultFile)).reverse());
   const began = ids.map(id => m.get(id));
   expect(began[1].startedAt).toBeGreaterThanOrEqual(began[0].finishedAt);
   expect(began[2].startedAt).toBeGreaterThanOrEqual(began[1].finishedAt);

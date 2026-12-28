@@ -714,7 +714,7 @@ const missing = folder => `${folder} can't be found. Is its drive connected? You
 /** A name for a result that no other has, in the order they were made: short scans can end within the same second. */
 function newResult() {
   const name = `duplicates_${stamp()}`;
-  for (let k = 1; ; k++) { const file = inScans(name + (k > 1 ? `_${k}` : '') + '.json'); if (!fs.existsSync(file)) return file; }
+  for (let k = 1; ; k++) { const file = inScans(name + (k > 1 ? `x${k}` : '') + '.json'); if (!fs.existsSync(file)) return file; }
 }
 const lookAt = f => 'look ' + f.path;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
