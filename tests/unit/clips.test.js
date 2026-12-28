@@ -137,14 +137,21 @@ describe('Auto-select best', () => {
 }, 120000);
 
 (findFfmpeg() ? test : test.skip)('going through a video once gives the very pictures that jumping to them gives', async () => {
-  const { lookThrough } = require('../../src/core/clips');
-  const { frameAt } = require('../../src/core/ffmpeg');
+  const real = jest.requireActual('../../src/core/ffmpeg'), { frameAt } = real;
+  let lookThrough, jumps = 0;
+  jest.isolateModules(() => {
+    jest.doMock('../../src/core/ffmpeg', () => ({ ...real, frameAt: (...a) => { jumps++; return frameAt(...a); } }));
+    ({ lookThrough } = require('../../src/core/clips'));
+  });
+  jest.dontMock('../../src/core/ffmpeg');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-once-')), bin = findFfmpeg();
   const make = (name, seconds, gap) => { const f = path.join(dir, name); execFileSync(bin, ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:rate=30', '-t', String(seconds), '-g', String(gap), '-pix_fmt', 'yuv420p', f]); return f; };
   try {
     for (const [name, seconds, gap] of [['few keys.mp4', 11, 250], ['many keys.mkv', 7, 30], ['long, few keys.mp4', 70, 250], ['long, many keys.mp4', 70, 30], ['flash.mp4', 0.5, 30]]) {
+      jumps = 0;
       const file = make(name, seconds, gap), { shots, timeline, width } = await lookThrough(bin, file, 12), length = timeline[1] / 1000;
       expect([name, width, length]).toEqual([name, 320, expect.closeTo(seconds, 0)]);
+      if (seconds > 1) expect([name, jumps]).toEqual([name, name === 'long, many keys.mp4' ? 12 : 0]);
       for (let k = 0; k < 12; k++) {
         const jumped = await frameAt(bin, file, length * (k + 0.5) / 12, 320);      // none after the last picture
         expect([name, k, shots[k] ? shots[k].equals(jumped) : jumped]).toEqual([name, k, jumped ? true : null]);

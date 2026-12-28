@@ -14,6 +14,7 @@
  * Runs in the workers of matcher.js.
  */
 const fs   = require('fs');
+const os   = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const sharp = require('sharp');
@@ -56,32 +57,29 @@ const CUT = {
   },
 };
 
-/**
- * Run ffmpeg once. sinks: what it writes, the first to pipe:1, the others to pipe:3 and up, as
- * { kind: 'pgm' or 'png', each({ width, height, data }, index) }. Resolves to what it said.
- */
-async function pictures(bin, args, timeout, sinks) {
+/** Run ffmpeg and call each({ width, height, data }, index) for every picture it writes to pipe:1. Resolves to what it said. */
+async function pictures(bin, args, timeout, { kind, each }) {
   let child;
-  try { child = spawn(bin, ['-hide_banner', '-nostdin', '-threads', '1', ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', ...sinks.slice(1).map(() => 'pipe')] }); }
+  try { child = spawn(bin, ['-hide_banner', '-nostdin', '-threads', '1', ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
   catch (e) { throw noRoom(e.message); }
   const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
   let log = '', failed = null;
   child.stderr.on('data', d => { log += d; });
   const ended = new Promise(r => { child.on('close', r); child.on('error', e => { failed = e; r(); }); });
-  try {
-    await Promise.all(sinks.map(async ({ kind, each }, k) => {
-      let rest = Buffer.alloc(0), count = 0;
-      for await (const part of child.stdio[k ? k + 2 : 1]) {
-        rest = rest.length ? Buffer.concat([rest, part]) : part;
-        for (let cut; (cut = CUT[kind](rest)); rest = rest.subarray(cut.end)) {
-          await each({ width: cut.width, height: cut.height, data: Buffer.from(rest.subarray(cut.from, cut.end)) }, count++);
-        }
-      }
-    }));
-    await ended;
-  } finally { clearTimeout(timer); child.kill('SIGKILL'); }
+  try { await cutUp(child.stdout, kind, each); await ended; }
+  finally { clearTimeout(timer); child.kill('SIGKILL'); }
   if (failed || NO_ROOM.test(log)) throw noRoom(failed?.message);
   return log;
+}
+
+async function cutUp(parts, kind, each) {
+  let rest = Buffer.alloc(0), count = 0;
+  for await (const part of parts) {
+    rest = rest.length ? Buffer.concat([rest, part]) : part;
+    for (let cut; (cut = CUT[kind](rest)); rest = rest.subarray(cut.end)) {
+      await each({ width: cut.width, height: cut.height, data: Buffer.from(rest.subarray(cut.from, cut.end)) }, count++);
+    }
+  }
 }
 
 const HOUR = 3600 * 1000;
@@ -89,18 +87,24 @@ const PASS = ['-fps_mode', 'passthrough'], PASS_OLD = ['-vsync', '0'];      // "
 const pgm = ['-an', '-sn', '-dn', '-f', 'image2pipe', '-c:v', 'pgm'];
 
 /**
- * Go through a video from start to end, once, and take several rows of pictures from it.
+ * Go through a video from start to end, once, and take several rows of pictures from it. The first
+ * comes in while ffmpeg runs, so that is the place for the biggest. The others go by way of a
+ * temporary file: on Windows ffmpeg can write to one pipe only.
  * rows: { name: { filter, kind, each, every } }; every: all pictures the filter lets through, not at a fixed pace.
  * Resolves to the moments of the pictures by row: at in seconds, and whole steps of the video's own clock.
  */
 async function goThrough(bin, file, rows, before = []) {
-  const names = Object.keys(rows), sinks = names.map(n => rows[n]);
+  const names = Object.keys(rows), dir = names.length > 1 ? fs.mkdtempSync(path.join(os.tmpdir(), 'dupenomore-')) : null;
   const graph = (names.length > 1 ? `[0:v:0]split=${names.length}${names.map(n => `[i${n}]`).join('')};` : '')
     + names.map(n => `[${names.length > 1 ? 'i' + n : '0:v:0'}]${rows[n].filter},showinfo@${n}[o${n}]`).join(';');
-  const run = pass => pictures(bin, ['-loglevel', 'info', '-filter_complex_threads', '1', ...before, '-i', file, '-filter_complex', graph, ...names.flatMap((n, k) => [
-    '-map', `[o${n}]`, ...(rows[n].every ? pass : []), ...(rows[n].kind === 'png' ? ['-threads', '1', '-f', 'image2pipe', '-c:v', 'png'] : pgm), `pipe:${k ? k + 2 : 1}`])], HOUR, sinks);
-  let log = await run(PASS);
-  if (/Unrecognized option 'fps_mode'/.test(log)) log = await run(PASS_OLD);
+  const run = pass => pictures(bin, ['-loglevel', 'info', '-y', '-filter_complex_threads', '1', ...before, '-i', file, '-filter_complex', graph, ...names.flatMap((n, k) => [
+    '-map', `[o${n}]`, ...(rows[n].every ? pass : []), ...(rows[n].kind === 'png' ? ['-threads', '1', '-f', 'image2pipe', '-c:v', 'png'] : pgm), k ? path.join(dir, n) : 'pipe:1'])], HOUR, rows[names[0]]);
+  let log;
+  try {
+    log = await run(PASS);
+    if (/Unrecognized option 'fps_mode'/.test(log)) log = await run(PASS_OLD);
+    for (const n of names.slice(1)) if (fs.existsSync(path.join(dir, n))) await cutUp([fs.readFileSync(path.join(dir, n))], rows[n].kind, rows[n].each);
+  } finally { if (dir) fs.rmSync(dir, { recursive: true, force: true }); }
   const found = Object.fromEntries(names.map(n => [n, { at: [], steps: [], step: 0 }]));
   for (const [, n, over, under] of log.matchAll(/^\[showinfo@(\w+) .*?config in time_base:\s*(\d+)\/(\d+)/gm)) found[n].step = over / under;
   for (const [, n, steps, at] of log.matchAll(/^\[showinfo@(\w+) .*?\bpts:\s*(-?\d+)\s+pts_time:\s*([-\d.e]+)/gm)) { found[n].at.push(+at); found[n].steps.push(+steps); }
@@ -147,14 +151,14 @@ async function lookThrough(bin, file, count) {
   if (seconds <= ROOM) rows.close = { kind: 'pgm', filter: `fps=${CLOSER},${FIT}`, each: nearby(0) };
   if (keys.length < enough) rows.all = row(whole);
   if (Object.keys(rows).length) {
-    const moments = await goThrough(bin, file, count ? { shots: single, ...rows } : rows);
+    const moments = await goThrough(bin, file, count ? { ...rows, shots: single } : rows);
     if (count) place(moments.shots);
     if (rows.all) timed(whole, moments.all);
   }
   const starts = seconds <= ROOM ? [0] : Array.from({ length: WINDOWS }, (_, k) => (seconds - WINDOW) * (k + 0.5) / WINDOWS);
   if (!close.length) for (const from of starts) {
     await pictures(bin, ['-loglevel', 'error', '-ss', from.toFixed(3), '-t', String(seconds <= ROOM ? ROOM : WINDOW), '-i', file, '-map', '0:v:0', '-vf', `fps=${CLOSER},${FIT}`, ...pgm, 'pipe:1'],
-      HOUR, [{ kind: 'pgm', each: nearby(from) }]);
+      HOUR, { kind: 'pgm', each: nearby(from) });
   }
   const best = keys.length >= enough || keys.length >= whole.length ? keys : whole;
   found.timeline = pack(seconds, best.filter(p => p.at !== null), close);
