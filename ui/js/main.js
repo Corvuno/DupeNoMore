@@ -17,7 +17,7 @@ function go(where, quiet) {
 function drawBar() {
   const k = SCAN.file ? pool().length : 0, pill = $('#pill'), s = Scan.now, live = s && Scan.isLive(s), pct = s ? Math.round(Scan.part(s) * 100) : 0;
   $('#review').textContent = !SCAN.file ? 'Review' : k ? 'Review ' + n(k, 'group') : live && Scan.mine(s) ? 'Review' : 'All done'; $('#review').disabled = !SCAN.file && !Scans.last();
-  const words = Scan.down ? 'App not running' : !s ? '' : live ? (s.status === 'paused' ? 'Paused at ' + pct + '%' : 'Scanning ' + pct + '%') : s.canContinue ? (s.status === 'error' ? 'Scan failed' : 'Continue scan') : s.status === 'done' && !Scan.known.has(s.id) ? 'Scan done' : '';
+  const words = Scan.down ? 'App not running' : !s ? (Queue.waiting.length ? 'Queue waiting' : '') : live ? (s.status === 'paused' ? 'Paused at ' + pct + '%' : 'Scanning ' + pct + '%') : s.canContinue ? (s.status === 'error' ? 'Scan failed' : 'Continue scan') : s.status === 'done' && !Scan.known.has(s.id) ? 'Scan done' : Queue.waiting.length ? 'Queue waiting' : '';
   pill.hidden = !words; pill.innerHTML = words + (live && !Scan.down ? '<i style="width:' + pct + '%"></i>' : '');
   drawScanName(); $('#rem-count').textContent = S.aside.length + S.ignored.length || '';
 }

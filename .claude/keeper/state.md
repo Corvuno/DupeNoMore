@@ -50,6 +50,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - A run is undone as a whole, and takes exactly the files the page showed: the page sends them. The server only refuses: a locked file, or the last copy when the file to keep is gone from the disk.
 
+- One scan runs at a time, because each uses the whole processor; others wait in a queue and start by themselves, for a user who is away. A failed scan stays with its reason and the next one starts. A pause, "Stop and continue later" and a closed app hold the queue, so nothing starts behind the user's back. Letting a waiting scan go first in the middle of a running one was left out: not needed (src/core/scanManager.js, tests/unit/queue.test.js).
+
 - A scan is easy to get back to: the top bar shows it on every page, and the app opens on the running scan, or else on the result that was open or the scan that broke off, whichever was last.
 
 - A new version waits beside the installed one and goes in by itself when the user starts or restarts the app, never after a crash and never with a question. Only program files are swapped; one that is damaged or doesn't start leaves the old version running (launch.js, tests/integration/update.test.js). How to put one on the user's computer: `project.md`.
