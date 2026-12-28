@@ -1,415 +1,196 @@
 'use strict';
+/** Runs: files go where the page said, nothing else is touched, and a run can be undone. */
 const path = require('path');
 const fs   = require('fs');
 const os   = require('os');
+const { pair } = require('../helpers/pairs');
 
-let tmpDir;
-
-beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-act-'));
-  // Reset undo log by re-requiring module fresh each test
+let dir, actions, results;
+const load = () => {
   jest.resetModules();
-});
-afterEach(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  jest.doMock('../../src/core/config', () => ({ ...jest.requireActual('../../src/core/config'), getDataDir: () => path.join(dir, 'data') }));
+  actions = require('../../src/core/actions');
+  results = require('../../src/core/results');
+};
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-act-')); load(); });
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); jest.restoreAllMocks(); jest.resetModules(); });
 
-function write(rel, content = 'data') {
-  const p = path.join(tmpDir, rel);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, content);
-  return p;
+const there = p => fs.existsSync(p), read = p => fs.readFileSync(p, 'utf8');
+/** A scan in which all given files are one group. Returns the result file and the paths. */
+function scan(...names) {
+  const files = names.map((n, i) => {
+    const p = path.join(dir, n);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, n);
+    return { path: p, md5: n, size: i + 1, mtime: 1 };
+  });
+  const p = files.map(f => f.path), pairs = p.flatMap((a, i) => p.slice(i + 1).map(b => pair(a, b, 0.98)));
+  const file = path.join(dir, 'duplicates_1.json');
+  fs.writeFileSync(file, JSON.stringify(results.packResult(files, { same: [], pairs })));
+  return { file, p };
 }
+const one = (p, ...how) => ({ groups: [p.map((path, i) => ({ path, how: how[i] }))] });
+const undo = (id, file) => actions.undoRun(id, () => file);
 
-function makeResult(groups) {
-  const p = path.join(tmpDir, 'result.json');
-  fs.writeFileSync(p, JSON.stringify({
-    version: '1.0.0', scannedAt: new Date().toISOString(),
-    groupCount: groups.length, groups
-  }));
-  return p;
-}
-
-describe('moveFile', () => {
-  test('moves file to target dir', () => {
-    const { moveFile } = require('../../src/core/actions');
-    const src  = write('src/a.jpg');
-    const dest = path.join(tmpDir, 'dest');
-    moveFile(src, dest, false);
-    expect(fs.existsSync(src)).toBe(false);
-    expect(fs.existsSync(path.join(dest, 'a.jpg'))).toBe(true);
+describe('run', () => {
+  test('every file goes where it was sent, and the rest stays', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg');
+    const out = path.join(dir, 'out'), kept = path.join(dir, 'kept');
+    const r = await actions.run(file, { ...one(p, 'stay', 'trash', 'move', 'delete', 'sort'), removeTo: out, keepTo: kept });
+    expect(p.map(there)).toEqual([true, false, false, false, false]);
+    expect(fs.readdirSync(out)).toEqual(['c.jpg']);
+    expect(fs.readdirSync(kept)).toEqual(['e.jpg']);
+    expect(actions.listTrash()).toMatchObject([{ from: p[1] }]);
+    expect(r).toMatchObject({ missing: [], errors: [] });
+    expect(actions.listRuns()).toMatchObject([{ id: r.id, count: { trash: 1, move: 1, delete: 1, sort: 1 }, can: 3 }]);
+    expect(actions.runsAsText()).toContain('deleted permanently');
   });
 
-  test('renames on collision', () => {
-    const { moveFile } = require('../../src/core/actions');
-    const src  = write('src/a.jpg');
-    const dest = path.join(tmpDir, 'dest');
-    fs.mkdirSync(dest);
-    fs.writeFileSync(path.join(dest, 'a.jpg'), 'existing');
-    moveFile(src, dest, false);
-    // src file moved, collision resolved
-    expect(fs.existsSync(src)).toBe(false);
-    const files = fs.readdirSync(dest).filter(f => f.startsWith('a'));
-    expect(files.length).toBe(2); // original + renamed
+  test('locked files are never touched, whatever the page asks', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg');
+    results.saveChoices(path.join(dir, 'data'), 'duplicates_1.json', { marks: {}, locked: [p[1]] });
+    const r = await actions.run(file, one(p, 'stay', 'delete'));
+    expect(there(p[1])).toBe(true);
+    expect(r).toMatchObject({ id: null, done: [], errors: [{ path: p[1], reason: 'locked' }] });
+    expect(actions.listRuns()).toEqual([]);
   });
 
-  test('adds to undo log', () => {
-    const { moveFile, getUndoLog } = require('../../src/core/actions');
-    const src = write('src/a.jpg');
-    moveFile(src, path.join(tmpDir, 'dest'), false);
-    const log = getUndoLog();
-    expect(log.some(e => e.action === 'move' && e.from === src)).toBe(true);
-  });
-});
-
-describe('deleteFile', () => {
-  test('deletes file from disk', () => {
-    const { deleteFile } = require('../../src/core/actions');
-    const src = write('del.jpg');
-    deleteFile(src);
-    expect(fs.existsSync(src)).toBe(false);
+  test('when the file that stays is gone from the disk, the others of its group stay too', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg');
+    fs.unlinkSync(p[0]);
+    const r = await actions.run(file, one(p, 'stay', 'trash', 'delete'));
+    expect(p.map(there)).toEqual([false, true, true]);
+    expect(r).toMatchObject({ id: null, done: [], errors: [{ path: p[1] }, { path: p[2] }] });
+    // Removing all of them on purpose is something else
+    expect((await actions.run(file, one(p, 'trash', 'trash', 'trash'))).done).toHaveLength(2);
   });
 
-  test('adds to undo log as irreversible', () => {
-    const { deleteFile, getUndoLog } = require('../../src/core/actions');
-    const src = write('del.jpg');
-    deleteFile(src);
-    const log = getUndoLog();
-    expect(log.some(e => e.action === 'delete')).toBe(true);
-  });
-});
-
-describe('undo', () => {
-  test('undoes a move', () => {
-    const { moveFile, undo, getUndoLog } = require('../../src/core/actions');
-    const src  = write('src/a.jpg');
-    const dest = path.join(tmpDir, 'dest');
-    moveFile(src, dest, false);
-    expect(fs.existsSync(src)).toBe(false);
-    const log = getUndoLog();
-    undo(log.length - 1);
-    expect(fs.existsSync(src)).toBe(true);
-  });
-
-  test('undo delete throws (irreversible)', () => {
-    const { deleteFile, undo, getUndoLog } = require('../../src/core/actions');
-    const src = write('del.jpg');
-    deleteFile(src);
-    const log = getUndoLog();
-    expect(() => undo(log.length - 1)).toThrow('irreversible');
-  });
-
-  test('undo with invalid index throws', () => {
-    const { undo } = require('../../src/core/actions');
-    expect(() => undo(9999)).toThrow();
-  });
-});
-
-describe('executeActions — dry run', () => {
-  test('dry run does not modify files', async () => {
-    const { executeActions } = require('../../src/core/actions');
-    const a = write('a.jpg');
-    const b = write('b.jpg');
-    const resultFile = makeResult([{
-      confidenceLabel: 'certain', source: a,
-      source_info: { size: 4, mtime_fmt: '2024-01-01' },
-      matches: [{ path: b, md5_match: true, size: 4, mtime_fmt: '2024-01-01' }]
-    }]);
-    const result = await executeActions(resultFile,
-      { actions: { certain: 'recycle_removed' }, selections: { [a]:'keep', [b]:'remove' },
-        locked: [], reproduceStructure: false },
-      true // dryRun
-    );
-    expect(result.dryRun).toBe(true);
-    expect(fs.existsSync(a)).toBe(true); // untouched
-    expect(fs.existsSync(b)).toBe(true); // untouched
-  });
-
-  test('dry run returns correct stats', async () => {
-    const { executeActions } = require('../../src/core/actions');
-    const a = write('a.jpg');
-    const b = write('b.jpg');
-    const resultFile = makeResult([{
-      confidenceLabel: 'certain', source: a,
-      source_info: { size: 4, mtime_fmt: '2024-01-01' },
-      matches: [{ path: b, md5_match: false, size: 4, mtime_fmt: '2024-01-01' }]
-    }]);
-    const result = await executeActions(resultFile,
-      { actions: { certain: 'execute_selected' }, selections: { [a]:'keep', [b]:'remove' },
-        locked: [], removeTarget: null, reproduceStructure: false },
-      true
-    );
-    expect(result.stats.kept + result.stats.recycled + result.stats.moved).toBeGreaterThan(0);
-  });
-});
-
-describe('executeActions — keep_in_place', () => {
-  test('keep_in_place never touches files', async () => {
-    const { executeActions } = require('../../src/core/actions');
-    const a = write('a.jpg');
-    const b = write('b.jpg');
-    const resultFile = makeResult([{
-      confidenceLabel: 'certain', source: a,
-      source_info: { size: 4, mtime_fmt: '2024-01-01' },
-      matches: [{ path: b, md5_match: false, size: 4, mtime_fmt: '2024-01-01' }]
-    }]);
-    const result = await executeActions(resultFile,
-      { actions: { certain: 'keep_in_place' }, selections: {}, locked: [], reproduceStructure: false },
-      false
-    );
-    expect(fs.existsSync(a)).toBe(true);
-    expect(fs.existsSync(b)).toBe(true);
-    expect(result.stats.kept).toBe(2);
-  });
-});
-
-describe('executeActions — move_removed', () => {
-  test('moves removed files to target folder', async () => {
-    const { executeActions } = require('../../src/core/actions');
-    const a = write('a.jpg');
-    const b = write('b.jpg');
-    const quarantine = path.join(tmpDir, 'quarantine');
-    const resultFile = makeResult([{
-      confidenceLabel: 'certain', source: a,
-      source_info: { size: 4, mtime_fmt: '2024-01-01' },
-      matches: [{ path: b, md5_match: false, size: 4, mtime_fmt: '2024-01-01' }]
-    }]);
-    await executeActions(resultFile,
-      { actions: { certain: 'execute_selected' }, selections: { [a]:'keep', [b]:'remove' },
-        locked: [], removeTarget: quarantine, reproduceStructure: false },
-      false
-    );
-    expect(fs.existsSync(a)).toBe(true);
-    expect(fs.existsSync(b)).toBe(false); // moved
-    expect(fs.readdirSync(quarantine).length).toBeGreaterThan(0);
-  });
-});
-
-describe('executeActions — locked files', () => {
-  test('locked files are never touched', async () => {
-    const { executeActions } = require('../../src/core/actions');
-    const a = write('a.jpg');
-    const b = write('b.jpg');
-    const resultFile = makeResult([{
-      confidenceLabel: 'certain', source: a,
-      source_info: { size: 4, mtime_fmt: '2024-01-01' },
-      matches: [{ path: b, md5_match: false, size: 4, mtime_fmt: '2024-01-01' }]
-    }]);
-    await executeActions(resultFile,
-      { actions: { certain: 'recycle_removed' }, selections: { [a]:'keep', [b]:'remove' },
-        locked: [b], reproduceStructure: false },
-      false
-    );
-    expect(fs.existsSync(b)).toBe(true); // locked, not recycled
-  });
-});
-
-describe('executeActions — pickWinner strategies', () => {
-  async function testStrategy(strategy, files, expectedWinner) {
-    const { executeActions } = require('../../src/core/actions');
-    const dest = path.join(tmpDir, 'quarantine');
-    const resultFile = makeResult([{
-      confidenceLabel: 'certain',
-      source: files[0].path,
-      source_info: files[0].info,
-      matches: files.slice(1).map(f => ({ path: f.path, md5_match: false, size: f.info.size, mtime_fmt: f.info.mtime_fmt, width: f.info.width, height: f.info.height }))
-    }]);
-    await executeActions(resultFile,
-      { actions: { certain: strategy }, selections: {}, locked: [], removeTarget: dest, reproduceStructure: false },
-      false
-    );
-    expect(fs.existsSync(files.find(f => f.name === expectedWinner).path)).toBe(true);
-    files.filter(f => f.name !== expectedWinner).forEach(f => {
-      expect(fs.existsSync(f.path)).toBe(false);
-    });
-  }
-
-  test('keep_largest keeps biggest file', async () => {
-    const a = write('a.jpg', Buffer.alloc(1000));
-    const b = write('b.jpg', Buffer.alloc(5000));
-    const { executeActions } = require('../../src/core/actions');
-    const dest = path.join(tmpDir, 'q');
-    const resultFile = makeResult([{
-      confidenceLabel:'certain', source:a,
-      source_info:{size:1000, mtime_fmt:'2024-01-01', width:100, height:100},
-      matches:[{path:b, md5_match:false, size:5000, mtime_fmt:'2024-01-01', width:100, height:100}]
-    }]);
-    await executeActions(resultFile,
-      {actions:{certain:'keep_largest'},selections:{},locked:[],removeTarget:dest,reproduceStructure:false}, false);
-    expect(fs.existsSync(b)).toBe(true);  // larger file kept
-    expect(fs.existsSync(a)).toBe(false); // smaller moved
-  });
-
-  test('keep_highest_res keeps most pixels', async () => {
-    const a = write('lo.jpg');
-    const b = write('hi.jpg');
-    const { executeActions } = require('../../src/core/actions');
-    const dest = path.join(tmpDir, 'q');
-    const resultFile = makeResult([{
-      confidenceLabel:'certain', source:a,
-      source_info:{size:100, mtime_fmt:'2024-01-01', width:100, height:100},
-      matches:[{path:b, md5_match:false, size:100, mtime_fmt:'2024-01-01', width:1920, height:1080}]
-    }]);
-    await executeActions(resultFile,
-      {actions:{certain:'keep_highest_res'},selections:{},locked:[],removeTarget:dest,reproduceStructure:false}, false);
-    expect(fs.existsSync(b)).toBe(true);  // higher res kept
-    expect(fs.existsSync(a)).toBe(false);
-  });
-});
-
-describe('safeMoveSync — cross-device fallback', () => {
-  const path = require('path');
-  const fs   = require('fs');
-  const os   = require('os');
-
-  test('moves file correctly within same filesystem', () => {
-    const { moveFile } = require('../../src/core/actions');
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-xdev-'));
-    const src  = path.join(tmp, 'src.jpg');
-    const dest = path.join(tmp, 'subdir');
-    fs.writeFileSync(src, 'test');
-
-    moveFile(src, dest, false);
-
-    expect(fs.existsSync(src)).toBe(false);
-    expect(fs.existsSync(path.join(dest, 'src.jpg'))).toBe(true);
-
-    fs.rmSync(tmp, { recursive: true, force: true });
-  });
-
-  test('EXDEV error falls back to copy+delete', () => {
-    // Simulate EXDEV by mocking renameSync to throw EXDEV once
-    const fsMod = require('fs');
-    const origRename = fsMod.renameSync.bind(fsMod);
-    let called = false;
-    fsMod.renameSync = (src, dest) => {
-      if (!called) {
-        called = true;
-        const err = new Error('EXDEV');
-        err.code = 'EXDEV';
-        throw err;
-      }
-      origRename(src, dest);
-    };
-
-    try {
-      jest.resetModules();
-      const { moveFile } = require('../../src/core/actions');
-      const tmp  = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'dnm-xdev2-'));
-      const src  = require('path').join(tmp, 'src.jpg');
-      const dest = require('path').join(tmp, 'out');
-      require('fs').writeFileSync(src, 'xdev test');
-
-      moveFile(src, dest, false);
-
-      expect(require('fs').existsSync(src)).toBe(false);
-      expect(require('fs').existsSync(require('path').join(dest, 'src.jpg'))).toBe(true);
-      require('fs').rmSync(tmp, { recursive: true, force: true });
-    } finally {
-      fsMod.renameSync = origRename;
-      jest.resetModules();
-    }
-  });
-});
-
-describe('executeActions — deselected groups', () => {
-  test('every file in a deselected group is skipped, other groups still run', async () => {
-    const { executeActions } = require('../../src/core/actions');
-    const a = write('a.jpg'), b = write('b.jpg'), c = write('c.jpg'), d = write('d.jpg');
-    const resultFile = makeResult([
-      { confidenceLabel: 'certain', source: a, source_info: {}, matches: [{ path: b }] },
-      { confidenceLabel: 'certain', source: c, source_info: {}, matches: [{ path: d }] },
-    ]);
-    const r = await executeActions(resultFile, {
-      actions: { certain: 'recycle_removed' },
-      selections: { [a]: 'keep', [b]: 'remove', [c]: 'keep', [d]: 'remove' },
-      locked: [], deselectedGroups: [a], reproduceStructure: false,
-    }, true);
-    const byFile = Object.fromEntries(r.log.map(l => [l.file, l]));
-    expect(byFile[a].reason).toBe('group deselected');
-    expect(byFile[b].reason).toBe('group deselected');
-    expect(byFile[d].action).toBe('recycle');
-    expect(r.stats.recycled).toBe(1);
-  });
-});
-
-describe('executeActions — every choice in the menu does what it says', () => {
-  const load = () => require('../../src/core/actions');
-  const facts = { size: 4, mtime_fmt: '2024-05-01' };
-  // The first file is the reference; marks: its own keep, the rest remove
-  function group(files) {
-    const [{ path: source, ...info }, ...matches] = files.map(f => ({ ...facts, ...f }));
-    const selections = Object.fromEntries(files.map((f, i) => [f.path, i ? 'remove' : 'keep']));
-    return { file: makeResult([{ confidenceLabel: 'certain', source, source_info: info, matches }]), selections };
-  }
-  const there = p => fs.existsSync(p);
-
-  test('move_removed moves to the folder, can be undone, and the dry run shows the same place', async () => {
-    const { executeActions, getUndoLog, undo } = load();
-    const a = write('one/a.jpg'), b = write('two/a.jpg', 'b'), c = write('three/a.jpg', 'c');
-    const { file, selections } = group([{ path: a }, { path: b }, { path: c }]);
-    const before = getUndoLog().length;
-    for (const reproduceStructure of [false, true]) {
-      const spec = { actions: { certain: 'move_removed' }, selections, removeTarget: path.join(tmpDir, 'q' + reproduceStructure), reproduceStructure };
-      const saved = fs.readFileSync(file);
-      const dry = await executeActions(file, spec, true);
-      expect([a, b, c].every(there)).toBe(true);
-      const real = await executeActions(file, spec, false);
-      const dests = r => r.log.filter(l => l.action === 'move_remove').map(l => l.dest);
-      expect(dests(dry)).toEqual(dests(real));
-      expect(real.stats).toMatchObject({ moved: 2, kept: 1 });
-      expect(dests(real).map(p => fs.readFileSync(p, 'utf8'))).toEqual(['b', 'c']);
-      expect([a, b, c].map(there)).toEqual([true, false, false]);
-      while (getUndoLog().length > before) undo(getUndoLog().length - 1);
-      expect([b, c].map(p => fs.readFileSync(p, 'utf8'))).toEqual(['b', 'c']);
-      fs.writeFileSync(file, saved);
-    }
-  });
-
-  test('move_removed without a folder touches nothing and says so', async () => {
-    const a = write('a.jpg'), b = write('b.jpg');
-    const { file, selections } = group([{ path: a }, { path: b }]);
-    await expect(load().executeActions(file, { actions: { certain: 'move_removed' }, selections })).rejects.toThrow('Choose the folder');
-    expect([a, b].every(there)).toBe(true);
-  });
-
-  test('recycle_removed recycles, also when a folder is filled in', async () => {
-    const a = write('a.jpg'), b = write('b.jpg');
-    const { file, selections } = group([{ path: a }, { path: b }]);
-    const r = await load().executeActions(file, { actions: { certain: 'recycle_removed' }, selections, removeTarget: path.join(tmpDir, 'q') });
-    expect(r.stats).toMatchObject({ recycled: 1, moved: 0 });
+  test('without a folder, or with a file from elsewhere, nothing happens at all', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg'), other = path.join(dir, 'other.txt');
+    fs.writeFileSync(other, 'x');
+    await expect(actions.run(file, one(p, 'trash', 'move'))).rejects.toThrow('Choose the folder');
+    await expect(actions.run(file, one(p, 'trash', 'sort'))).rejects.toThrow('Choose the folder');
+    await expect(actions.run(file, one([...p, other], 'trash', 'trash', 'delete'))).rejects.toThrow('not in this scan');
+    expect([...p, other].map(there)).toEqual([true, true, true]);
   });
 
   test('files with one name don\'t overwrite each other, in a folder or in the trash', async () => {
-    const { moveFile, recycleFile } = load();
-    const now = jest.spyOn(Date, 'now').mockReturnValue(1);
-    try {
-      for (const put of [p => moveFile(p, path.join(tmpDir, 'q'), false), recycleFile]) {
-        const dests = [1, 2, 3, 4].map(n => put(write(n + '/dnm-same-name.jpg', String(n))));
-        expect(dests.map(p => fs.readFileSync(p, 'utf8'))).toEqual(['1', '2', '3', '4']);
-        dests.forEach(p => fs.unlinkSync(p));
-      }
-    } finally { now.mockRestore(); }
+    const { file, p } = scan('1/x.jpg', '2/x.jpg', '3/x.jpg', '4/x.jpg'), out = path.join(dir, 'out');
+    fs.mkdirSync(out); fs.writeFileSync(path.join(out, 'x.jpg'), 'was there');
+    await actions.run(file, { ...one(p, 'move', 'move', 'trash', 'trash'), removeTo: out });
+    expect(fs.readdirSync(out).map(n => read(path.join(out, n))).sort()).toEqual(['1/x.jpg', '2/x.jpg', 'was there']);
+    expect(actions.listTrash().map(f => read(f.path)).sort()).toEqual(['3/x.jpg', '4/x.jpg']);
   });
 
-  async function kept(strategy, files) {
-    await load().executeActions(group(files).file, { actions: { certain: strategy }, removeTarget: path.join(tmpDir, 'q') });
-    return files.map(f => f.path).filter(there).map(p => path.basename(p, '.jpg'));
-  }
-  const at = (name, hour) => { const p = write(name + '.jpg'), t = new Date(Date.UTC(2024, 4, 1, hour)); fs.utimesSync(p, t, t); return { path: p }; };
-
-  test('newest and oldest tell files of one day apart', async () => {
-    expect(await kept('keep_newest_file', [at('mid', 9), at('late', 20), at('early', 1)])).toEqual(['late']);
-    expect(await kept('keep_oldest_file', [at('mid', 9), at('late', 20), at('early', 1)])).toEqual(['early']);
+  test('the folder structure comes along when asked', async () => {
+    const { file, p } = scan('one/a.jpg', 'two/a.jpg'), out = path.join(dir, 'out');
+    await actions.run(file, { ...one(p, 'stay', 'move'), removeTo: out, tree: true });
+    expect(there(path.join(out, path.relative(path.parse(p[1]).root, p[1])))).toBe(true);
   });
 
-  test('a file without an EXIF date is not the oldest', async () => {
-    const f = (n, exif_date) => ({ path: write(n + '.jpg'), exif_date });
-    expect(await kept('keep_oldest_exif', [f('none', null), f('young', '2022-01-01'), f('old', '2010-01-01')])).toEqual(['old']);
+  test('a file that is gone already is told apart, and leaves the result too', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg');
+    fs.unlinkSync(p[1]);
+    expect(await actions.run(file, one(p, 'stay', 'trash', 'trash'))).toMatchObject({ missing: [p[1]], errors: [], done: [{ from: p[2] }] });
+    expect(results.loadResult(file).groups).toEqual([]);
   });
 
-  test('when the file to keep is gone from disk, the best one left is kept', async () => {
-    const f = (n, size) => ({ path: write(n + '.jpg'), size });
-    const files = [f('small', 1), f('large', 9), f('middle', 5)];
-    fs.unlinkSync(files[1].path);
-    expect(await kept('keep_largest', files)).toEqual(['middle']);
+  test('to another drive: a whole copy first, with its own date, then the original goes', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg'), out = path.join(dir, 'out'), real = fs.renameSync, day = new Date('2020-05-01');
+    fs.utimesSync(p[1], day, day);
+    jest.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (from === p[1]) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }); return real(from, to); });
+    await actions.run(file, { ...one(p, 'stay', 'move'), removeTo: out });
+    expect(there(p[1])).toBe(false);
+    expect(read(path.join(out, 'b.jpg'))).toBe('b.jpg');
+    expect(fs.statSync(path.join(out, 'b.jpg')).mtime).toEqual(day);
   });
+});
+
+describe('undoing a run', () => {
+  test('brings back the files, the groups and what was chosen, also after a restart', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg'), before = { marks: { [p[1]]: 'remove' }, own: [p[1]], ruled: {}, groups: [p] };
+    results.saveChoices(path.join(dir, 'data'), 'duplicates_1.json', { marks: {}, own: [], locked: [], done: [p], rev: 3 });
+    const { id } = await actions.run(file, { ...one(p, 'sort', 'trash', 'move'), removeTo: path.join(dir, 'out'), keepTo: path.join(dir, 'kept'), before });
+    expect(p.map(there)).toEqual([false, false, false]);
+    load();
+    expect(await undo(id, file)).toMatchObject({ back: p, failed: [], chosen: { rev: 4 } });
+    expect(results.loadChoices(path.join(dir, 'data'), 'duplicates_1.json')).toMatchObject({ marks: before.marks, own: [p[1]], done: [] });
+    expect(p.map(read)).toEqual(['a.jpg', 'b.jpg', 'c.jpg']);
+    expect(results.loadResult(file).groups[0].matches).toHaveLength(2);
+    expect(actions.listRuns()).toEqual([]);
+  });
+
+  test('never puts a file over another, and what could not come back can be tried again', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg');
+    const { id } = await actions.run(file, one(p, 'stay', 'trash', 'delete'));
+    fs.writeFileSync(p[1], 'new');
+    expect((await undo(id, file)).failed).toMatchObject([{ path: p[1], reason: 'another file has its place now' }, { path: p[2], reason: 'deleted permanently' }]);
+    expect(read(p[1])).toBe('new');
+    fs.unlinkSync(p[1]);
+    expect((await undo(id, file)).back).toEqual([p[1]]);
+    expect(read(p[1])).toBe('b.jpg');
+  });
+
+  test('works for what a version before 2.8 did', async () => {
+    const from = path.join(dir, 'a.jpg'), to = path.join(dir, 'data', '.trash', 'a.jpg');
+    fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, 'a');
+    fs.writeFileSync(path.join(dir, 'data', 'undo_log.json'), JSON.stringify([{ action: 'recycle', from, to, ts: 1 }]));
+    const [run] = actions.listRuns();
+    expect(run).toMatchObject({ count: { trash: 1 }, can: 1 });
+    expect((await undo(run.id, null)).back).toEqual([from]);
+    expect(there(from)).toBe(true);
+  });
+});
+
+describe('renaming', () => {
+  test('gives the name on the disk and in the result, and never takes that of another file', () => {
+    const { file, p } = scan('a.jpg', 'b.jpg', 'c.jpg'), to = path.join(dir, 'Sunset.jpg');
+    expect(actions.rename(file, [{ path: p[0], name: 'Sunset.jpg' }, { path: p[1], name: 'c.jpg' }])).toEqual({ id: expect.any(String), done: [{ from: p[0], to }], errors: [{ path: p[1], reason: 'another file has that name' }] });
+    expect([to, p[1], p[2]].map(there)).toEqual([true, true, true]);
+    const [g] = results.loadResult(file).groups;
+    expect([g.source, ...g.matches.map(m => m.path)].sort()).toEqual([to, p[1], p[2]].sort());
+  });
+  test('can be undone, and what is chosen for the file goes along', async () => {
+    const { file, p } = scan('a.jpg', 'b.jpg'), to = path.join(dir, 'Sunset.jpg'), data = path.join(dir, 'data');
+    const { id } = actions.rename(file, [{ path: p[0], name: 'Sunset.jpg' }]);
+    results.saveChoices(data, 'duplicates_1.json', { marks: { [to]: 'keep' }, locked: [to] });
+    expect(actions.listRuns(name => name === 'duplicates_1.json')).toMatchObject([{ id, open: true, count: { rename: 1 }, can: 1 }]);
+    expect(await undo(id, file)).toMatchObject({ back: [p[0]], names: [{ from: to, to: p[0] }] });
+    expect(there(p[0])).toBe(true);
+    expect(results.loadChoices(data, 'duplicates_1.json')).toMatchObject({ marks: { [p[0]]: 'keep' }, locked: [p[0]] });
+    expect(results.loadResult(file).groups[0].source_info.out).toBeUndefined();
+  });
+  test('a name can\'t lead to another folder', () => {
+    const { file, p } = scan('a.jpg', 'b.jpg');
+    expect(actions.rename(file, [{ path: p[0], name: '../x.jpg' }]).done[0].to).toBe(path.join(dir, '.._x.jpg'));
+  });
+});
+
+test('emptying the trash deletes what is in it, and that run can no longer be undone', async () => {
+  const { file, p } = scan('a.jpg', 'b.jpg');
+  const { id } = await actions.run(file, one(p, 'stay', 'trash'));
+  expect(actions.emptyTrash()).toEqual({ deleted: 1 });
+  expect(actions.listRuns()[0].can).toBe(0);
+  expect((await undo(id, file)).back).toEqual([]);
+});
+
+test('a copy that only looks refuses every change to files', async () => {
+  const { file, p } = scan('a.jpg', 'b.jpg');
+  process.env.DNM_LOOK_ONLY = '1';
+  try { load(); } finally { delete process.env.DNM_LOOK_ONLY; }
+  await expect(actions.run(file, one(p, 'stay', 'trash'))).rejects.toThrow('only looks');
+  await expect(undo('x', file)).rejects.toThrow('only looks');
+  expect(() => actions.rename(file, [{ path: p[0], name: 'x.jpg' }])).toThrow('only looks');
+  expect(() => actions.emptyTrash()).toThrow('only looks');
+  expect(p.map(there)).toEqual([true, true]);
+});
+
+test('two pages with the same result can not overwrite each other unseen', () => {
+  const data = path.join(dir, 'data'), save = (by, rev, marks) => results.saveChoicesOf(data, 'r.json', { marks, rev, by });
+  expect(save('one', 0, {})).toBe(1);
+  expect(save('one', 0, { a: 'keep' })).toBe(2);      // its own earlier save was still on the way
+  expect(save('two', 1, {})).toBe(null);
+  expect(results.loadChoices(data, 'r.json').marks).toEqual({ a: 'keep' });
+  expect(save('two', 2, { b: 'keep' })).toBe(3);
+  expect(save('one', 2, {})).toBe(null);
 });

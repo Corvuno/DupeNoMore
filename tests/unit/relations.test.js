@@ -161,21 +161,22 @@ describe('clean-up', () => {
     return { file, a1, a2, b1, b2, all: [a1, a2, b1, b2] };
   }
 
-  test('a choice that keeps one file keeps one per variant', async () => {
-    const { file, all } = saved();
-    await actions.executeActions(file, { level: 0.9, actions: { certain: 'keep_largest', probable: 'keep_largest', uncertain: 'keep_largest' } });
-    expect(all.map(x => fs.existsSync(x.path))).toEqual([false, true, false, true]);
-  });
 
   test('what stays goes on with the marks of what was removed', async () => {
     const { file, a1, a2, b1, b2 } = saved();
     // Only a1 and b1 are marked; then a1 is cleaned up and a2 stays
     for (const m of relations.load(data).marks) relations.forget(data, m.id);
     relations.mark(data, 'variant', [a1], [b1]);
-    await actions.executeActions(file, { level: 0.9, actions: { certain: 'recycle_removed', probable: 'recycle_removed', uncertain: 'recycle_removed' }, selections: { [a1.path]: 'remove', [a2.path]: 'keep', [b1.path]: 'keep', [b2.path]: 'keep' } });
+    await actions.run(file, { groups: [[a1, a2, b1, b2].map((f, i) => ({ path: f.path, how: i ? 'stay' : 'trash' }))] });
     const later = { files: [{ path: '/n/a2', md5: 'a2' }, { path: '/n/b1', md5: 'b1' }], same: [], pairs: [] };
     expect(at(later)[0]).toMatchObject({ variants: 2, settled: true });
   });
+});
+
+test('ignoring groups can be taken back, and only those', () => {
+  ignoreList.add(data, [{ paths: ['/a', '/b'] }, { paths: ['/c', '/d'] }]);
+  ignoreList.restore(data, [{ paths: ['/b', '/a'] }].map(g => g.paths));
+  expect(ignoreList.load(data).map(e => e.paths)).toEqual([['/c', '/d']]);
 });
 
 test('a group set aside is found again after its files moved, also one from an older version', () => {

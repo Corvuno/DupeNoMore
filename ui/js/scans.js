@@ -1,0 +1,195 @@
+'use strict';
+/* The scans: the results that are saved, the scan that runs, and the result that is open. */
+
+/* ── saving what is chosen ──
+   A moment after the last change. When the app doesn't answer it is kept here and saved once it is back. */
+const Saver = (() => {
+  let timer = 0, saved = '', unsaved = false, viewSaved = '';
+  const view = () => ({ level: S.level, checks: SCAN.checks, groupCount: groups().length });
+  function opened() { clearTimeout(timer); timer = 0; unsaved = false; saved = JSON.stringify(choices()); viewSaved = SCAN.live ? JSON.stringify(view()) : ''; }
+  async function now() {
+    clearTimeout(timer); timer = 0; if (!SCAN.file) return;
+    Places.save();
+    const text = JSON.stringify(choices()), file = SCAN.file, look = SCAN.live ? JSON.stringify(view()) : '';
+    try {
+      if (text !== saved) { const { rev } = await API.saveChoices(file, JSON.parse(text), SCAN.rev || 0); if (file === SCAN.file) { saved = text; SCAN.rev = rev; } }
+      if (look !== viewSaved) { await API.saveView(file, JSON.parse(look)); if (file === SCAN.file) viewSaved = look; }
+      unsaved = false;
+    } catch (e) {
+      if (e.status === 409 && file === SCAN.file) { saved = text; unsaved = false; attempt(() => Scans.open(file, { quiet: true })).then(() => toast('Changed in another window. The selection was loaded again.', null, null, 9000)); throw e; }
+      if (!unsaved) toast('Your selection could not be saved yet. It is saved when the app is back.', null, null, 6000);
+      unsaved = true; throw e;
+    }
+  }
+  const quietly = () => now().catch(() => {});
+  addEventListener('beforeunload', () => {
+    Places.save(); if (!SCAN.file || (!timer && !unsaved)) return;
+    const text = JSON.stringify(choices()); if (text === saved) return;
+    fetch('/api/results/' + encodeURIComponent(SCAN.file) + '/choices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...JSON.parse(text), rev: SCAN.rev || 0, by: PAGE }), keepalive: text.length < 60000 }).catch(() => {});
+  });
+  return { opened, soon: () => { clearTimeout(timer); timer = setTimeout(quietly, 800); }, now, quietly, get unsaved() { return unsaved; } };
+})();
+
+/* ── where you were: per result the sorting, the filters, the folded groups and the group on top ── */
+const Places = (() => {
+  const LIST = ['kinds', 'count', 'types'];
+  let hold = false;
+  function save() {
+    if (hold || !SCAN.file || HERE !== 'results' || $('#results').hidden) return;
+    const wall = $('#wall'), line = wall.getBoundingClientRect().top, top = $$('.sheet', wall).find(x => x.getBoundingClientRect().bottom > line + 20), all = kept.get('dnm-places', {});
+    delete all[SCAN.file];                                   // the latest one goes last
+    all[SCAN.file] = {
+      f: { ...S.f, ...Object.fromEntries([...LIST, 'only'].map(k => [k, S.f[k] && [...S.f[k]]])) }, sort: S.sort, collapsed: [...collapsed], batch: S.batch,
+      group: top?.dataset.g || null, offset: top ? Math.round(top.getBoundingClientRect().top - line) : 0,
+    };
+    for (const old of Object.keys(all).slice(0, -30)) delete all[old];
+    kept.set('dnm-places', all); Where.set('results', SCAN.file);
+  }
+  let timer = 0;
+  const soon = () => { clearTimeout(timer); timer = setTimeout(save, 250); };
+  /* Before the groups are filtered; then() brings the group back on top once they are drawn */
+  function use(file) {
+    const was = kept.get('dnm-places', {})[file]; collapsed.clear(); if (!was?.f) return () => {};
+    S.f = { ...emptyFilter(), ...was.f, ...Object.fromEntries(LIST.map(k => [k, new Set(was.f[k])])), only: was.f.only ? new Set(was.f.only) : null };
+    S.sort = SORTS[was.sort] ? was.sort : S.sort; (was.collapsed || []).forEach(g => collapsed.add(g));
+    S.batch = was.batch?.every(p => fileAt.has(p) && !fileOf(p).out) ? was.batch : null; hold = true;
+    return () => {
+      const at = pageOf(was.group); if (at >= 0) S.page = at;
+      draw(true); const g = onPage().find(x => x.source === was.group), row = g && rowOf(g);
+      if (row) { fill(row); const el = $$('.sheet', row).find(x => x.dataset.g === was.group), wall = $('#wall'); wall.scrollTop += el.getBoundingClientRect().top - wall.getBoundingClientRect().top - Math.min(was.offset, 40); }
+      hold = false;
+    };
+  }
+  return { save, soon, use };
+})();
+/* What was on screen last, so the app opens there again */
+const Where = { get: () => kept.get('dnm-where', {}), set(view, file = Where.get().file) { kept.set('dnm-where', { view, file, at: Date.now() }); } };
+
+/* ── the results that are saved, and the scans that can go on ── */
+const lastPart = d => d.split(/[\\/]/).filter(Boolean).pop() || d;
+const when = t => { const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5), time = d.toTimeString().slice(0, 5);
+  return (days === 0 ? 'Today' : days === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })) + ', ' + time; };
+const Scans = {
+  list: [],                          // { id, file, name, dirs, groups, sample, scan }
+  now: null,
+  get(id) { return this.list.find(s => s.id === id); },
+  async load() {
+    const saved = (await API.getResults()).map(r => ({ id: r.filename, file: r.filename, name: r.scannedAt ? when(r.scannedAt) : r.filename, dirs: r.folders, groups: r.groupCount, sample: r.sample, at: Date.parse(r.scannedAt) || 0 }));
+    const open = [...Scan.all.values()].filter(s => Scan.isLive(s) || s.canContinue).map(s => ({ id: s.id, file: s.interimFile, name: when(s.startedAt), dirs: s.folders, groups: s.found, sample: [], at: s.startedAt, scan: s }));
+    this.list = [...open, ...saved].sort((a, b) => b.at - a.at);
+    this.now = this.list.find(s => s.file && s.file === SCAN.file) || null;
+    return this.list;
+  },
+  /* place: 'last' goes back to where you were, 'stay' keeps what is on screen in place after loading more */
+  async open(file, { quiet } = {}) {
+    if (SCAN.file) await Saver.now();
+    const [r, aside] = await Promise.all([API.getResult(file), API.get('/ignore')]);
+    if (SCAN.file) Places.save();
+    for (const k of Object.keys(SCAN)) delete SCAN[k];
+    const { known, chosen, level, checks, filename, ...rest } = r, was = S.f;
+    Object.assign(SCAN, { files: [], pairs: [], same: [], clips: [] }, rest, { file: filename, rev: chosen.rev || 0, checks: Grouping.isStandard(checks) ? null : checks, live: Grouping.canRegroup(r) });
+    if (!SCAN.live) { delete SCAN.pairs; delete SCAN.files; SCAN.files = []; }
+    Object.assign(S, takeChoices(chosen), { level: level ?? Grouping.DEFAULT, known: known || null, f: emptyFilter(), page: 0, batch: null, where: '', next: null, picked: new Set(), dest: { ...S.dest, keep: 'stay' } });
+    tiles.clear(); _key = ''; _pool = null; indexFiles(); takeAside(aside); firstMarks();
+    // Versions before 2.8 could leave a group out of the run by its first file
+    if (chosen.skipped?.length) { const left = new Set(chosen.skipped); S.out.push(...groups().filter(g => paths(g).some(p => left.has(p))).map(g => ({ paths: paths(g) }))); _pool = null; }
+    if (quiet && was) S.f = was;
+    const back = Places.use(filename); await loadRuns(); refilter(); Saver.opened(); Scan.seen(filename);
+    await this.load(); go('results', quiet); back();
+  },
+  drop(id) {
+    const s = this.get(id), mine = s === this.now;
+    ask({ title: 'Delete this scan?', body: '<p>' + esc(s.name) + ', ' + n(s.groups, 'group') + '. Its results and your selection in it are deleted. Your files are not changed.</p>', yes: 'Delete scan', danger: true, then: () => attempt(async () => {
+      if (s.scan) await API.dismissScan(s.scan.id); else await API.deleteResult(s.file);
+      if (mine) closeResult();
+      await this.load(); toast('Scan deleted.');
+      if (mine) { const next = this.list.find(x => x.file && !x.scan); return next ? this.open(next.file) : go('new'); }
+      if (HERE !== 'results') go(HERE, true);
+    }) });
+  },
+};
+function closeResult() { SCAN.file = null; SCAN.files = []; SCAN.pairs = []; delete SCAN.fixed; delete SCAN.groups; Object.assign(S, freshChoices(), { batch: null, known: null, f: emptyFilter() }); indexFiles(); _key = ''; Scans.now = null; refilter(); }
+/* Ignored groups and pictures hold in every scan */
+function takeAside(entries) {
+  setOut(S.ignored, false);
+  S.aside = entries.filter(e => e.paths.length > 1).reverse().map(e => ({ paths: e.paths })); S.ignored = entries.filter(e => e.paths.length === 1).map(e => e.paths[0]).reverse();
+  setOut(S.ignored, true);
+}
+
+/* ── the scan that runs ── */
+const Scan = {
+  all: new Map(), down: false, taken: 0, speed: [],
+  isLive: s => s.status === 'running' || s.status === 'paused',
+  live() { return [...this.all.values()].filter(this.isLive).sort((a, b) => b.startedAt - a.startedAt)[0] || null; },
+  busy() { return !!this.live(); },
+  /* The one the scan page is about: the one that runs, else one that can go on, else the last one */
+  get now() {
+    const end = s => s.finishedAt || s.startedAt || 0, rest = [...this.all.values()].sort((a, b) => end(b) - end(a));
+    return this.live() || this.all.get(this.shown) || rest.find(s => s.canContinue) || rest[0] || null;
+  },
+  part: s => { const p = s.progress || {}; return { collect: 0, hash: .04, compare: .7, save: .98, done: 1 }[p.phase || 'collect'] + ({ hash: .66, compare: .28 }[p.phase] || 0) * (p.percent || 0) / 100; },
+  mine(s = this.now) { return !!s && !!SCAN.file && (s.interimFile === SCAN.file || this.fileOf(s) === SCAN.file); },
+  fileOf: s => s.resultFile ? s.resultFile.split(/[\\/]/).pop() : null,
+
+  /* A finished scan is news until its result was opened */
+  known: new Set(kept.get('dnm-seen-scans', [])),
+  see(id) { this.known.add(id); kept.set('dnm-seen-scans', [...this.known].slice(-50)); },
+  seen(file) { this.all.forEach(s => { if (this.fileOf(s) === file) this.see(s.id); }); },
+
+  tell(s) {
+    if (!s?.id) return; const was = this.all.get(s.id); this.all.set(s.id, s);
+    if (s.status === 'running' && s.progress?.phase === 'hash') { const k = s.progress.current, t = Date.now(); if (this.speed.at(-1)?.[1] > k) this.speed = []; this.speed.push([t, k]); while (this.speed[0][0] < t - 20000) this.speed.shift(); } else this.speed = [];
+    if (was && this.isLive(was) && !this.isLive(s)) this.ended(s);
+    this.redraw();
+  },
+  ended(s) {
+    if (s.status === 'done' && !s.groupCount && !this.mine(s)) this.see(s.id);
+    if (s.status === 'done' && HERE !== 'run') toast(s.groupCount ? 'The scan is done: ' + n(s.groupCount, 'group') + '.' : 'The scan is done. No duplicates found.', s.groupCount ? 'View' : null, () => attempt(() => Scans.open(this.fileOf(s))));
+    if (s.status === 'error') toast('The scan failed: ' + s.error, null, null, 8000);
+    this.shown = s.id; Scans.load().then(() => this.redraw()).catch(() => {});
+  },
+  redraw() { if (this.frame) return; this.frame = requestAnimationFrame(() => { this.frame = 0; drawBar(); if (HERE === 'run') PAGES.run().live(); if (HERE === 'results') drawGrow(); }); },
+
+  start() { return attempt(async () => { if (this.busy()) throw new Error('Another scan is still running.'); await NEW.saved(); this.shown = null; await API.startScan(); go('run'); }); },
+  resume(id) { return attempt(async () => { if (this.busy()) throw new Error('Another scan is still running.'); this.shown = id; await API.continueScan(id); go('run'); }); },
+  pause() { const s = this.live(); return s && attempt(() => API.tellScan(s.id, s.status === 'paused' ? 'resume' : 'pause')); },
+  /* The results so far, as a result of their own. Again gives what was found since */
+  look() {
+    const s = this.now, file = this.fileOf(s);
+    return attempt(async () => { const at = !this.isLive(s) && file ? file : (await API.tellScan(s.id, 'so-far')).filename; if (this.isLive(s)) { this.taken = s.found; s.interimFile = at; } await Scans.open(at, { quiet: HERE === 'results' && this.mine(s) }); });
+  },
+  finish() { const s = this.live(); return s && attempt(async () => { await Saver.quietly(); const { filename } = await API.tellScan(s.id, 'finish'); await Scans.open(filename); toast('Scan stopped. ' + n(pool().length, 'group') + ' saved.'); }); },
+  later() { const s = this.live(); return s && attempt(async () => { await API.tellScan(s.id, 'abort'); toast('Scan stopped. Continue it from this page or the scan list.'); }); },
+  discard(s = this.now) {
+    ask({ title: 'Discard this scan?', body: '<p>Its progress and results are deleted. Your files are not changed.</p>', yes: 'Discard scan', danger: true, then: () => attempt(async () => {
+      const mine = this.mine(s); if (this.isLive(s)) await API.tellScan(s.id, 'abort'); await API.dismissScan(s.id); this.all.delete(s.id); if (mine) closeResult();
+      await Scans.load(); const next = Scans.list.find(x => x.file && !x.scan); toast('Scan discarded.');
+      if (HERE === 'new') go('new', true); else if (SCAN.file) go('results'); else if (next) await Scans.open(next.file); else go('new');
+    }) });
+  },
+  brokeOff(s) {
+    const p = s.progress || {}, doing = { collect: 'finding files', hash: 'reading files', compare: 'comparing', save: 'saving' }[p.phase] || 'scanning';
+    return (s.status === 'error' ? 'Failed' : s.stopped ? 'Stopped' : 'Interrupted') + ' while ' + doing + (p.phase === 'hash' && p.total ? ', at ' + p.current.toLocaleString('en') + ' of ' + p.total.toLocaleString('en') : p.phase === 'compare' && p.percent ? ', at ' + p.percent + '%' : '') + '. Progress is saved.';
+  },
+};
+['started', 'progress', 'log', 'done', 'error', 'paused', 'resumed', 'aborted'].forEach(e => WS.on('scan:' + e, m => Scan.tell(m.state)));
+WS.on('scan:dismissed', m => { Scan.all.delete(m.id); Scan.redraw(); });
+WS.on('down', () => { Scan.down = true; Scan.redraw(); if (HERE === 'run') go('run', true); });
+WS.on('init', m => { const was = Scan.down; Scan.down = false; Scan.all.clear(); (m.scans || []).forEach(s => Scan.all.set(s.id, s)); if (Saver.unsaved) Saver.quietly(); Scan.redraw(); if (was && HERE === 'run') go('run', true); });
+
+/* The picker: every scan with what is in it */
+async function scanPicker(b) {
+  await attempt(() => Scans.load()); if (!b.isConnected) b = $('#t-scan');
+  const strip = s => s.sample.filter(f => !HID.pic(f.path)).slice(0, 8).map(f => { if (!fileAt.has(f.path)) EXTRA.set(f.path, f); return '<img alt="" src="' + imgOf(f.path) + '">'; }).join('');
+  const rows = Scans.list.map(s => { const run = s.scan && Scan.isLive(s.scan), mine = s === Scans.now, c = mine ? pool().length : s.groups;
+    const words = run ? 'Scanning, ' + Math.round(Scan.part(s.scan) * 100) + '%' : s.scan ? 'Unfinished, ' + Math.round(Scan.part(s.scan) * 100) + '% done' : n(c, 'group') + (mine && c < groups().length ? ' left' : '');
+    return '<li class="' + (mine ? 'on' : '') + '"><button class="s-open" data-o="' + esc(s.id) + '"><span><b>' + esc(s.name) + '</b><em>' + words + '</em><em title="' + esc(s.dirs.join(', ')) + '">' + esc(s.dirs.map(lastPart).join(', ')) + '</em></span><span class="strip">' + strip(s) + '</span></button>'
+      + (s.scan && !run ? '<button class="go" data-c="' + s.id + '">Continue</button>' : '') + (s.scan ? '' : '<button class="icon" data-m="' + esc(s.id) + '" aria-label="Export and more" title="Export and more">' + icon('dots') + '</button>') + (run ? '' : '<button class="icon" data-d="' + esc(s.id) + '" aria-label="Delete this scan" title="Delete this scan">' + icon('trash') + '</button>') + '</li>'; }).join('');
+  pop(b, '<input class="find" type="search" placeholder="Search scans by folder, file or date" aria-label="Search scans" spellcheck="false"><ol class="picker">' + rows + '</ol><button class="wide-b" data-n>' + icon('plus') + 'New scan</button>', m => {
+    const say = s => [s.name, ...s.dirs, ...s.sample.map(f => f.path)].join('\n').toLowerCase(), lines = $$('li', m);
+    $('.find', m).oninput = e => { const w = e.target.value.trim().toLowerCase(); lines.forEach((li, i) => { li.hidden = !say(Scans.list[i]).includes(w); }); };
+    m.onclick = e => { const x = e.target.closest('button'); if (!x) return; const d = x.dataset;
+      if (d.m) { const s = Scans.get(d.m), save = fmt => () => { location.href = API.exportUrl(s.file, fmt); }; closeMenu(); return menu(b, [s.name, ...['HTML', 'CSV', 'JSON', 'TXT', 'ZIP'].map(w => ['Export as ' + w, save(w.toLowerCase())]), null, ['Check files on disk', async () => { if (s !== Scans.now) await attempt(() => Scans.open(s.file)); checkDisk(); }], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]]); }
+      closeMenu(); if (d.n !== undefined) go('new'); else if (d.d) Scans.drop(d.d); else if (d.c) Scan.resume(d.c);
+      else if (d.o) { const s = Scans.get(d.o); if (s.scan) { Scan.shown = s.scan.id; go('run'); } else if (s !== Scans.now) attempt(() => Scans.open(s.file)); else go('results'); } }; }, { wide: true });
+}

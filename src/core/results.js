@@ -11,13 +11,16 @@ const listed = new Map();
 function summary(full) {
   const changed = fs.statSync(full).mtimeMs;
   if (listed.get(full)?.changed === changed) return listed.get(full);
-  const line = { changed, groupCount: 0, scannedAt: null, scanType: 'images', settingsSummary: '' };
+  const line = { changed, groupCount: 0, scannedAt: null, totalFiles: 0, folders: [], sample: [] };
   try {
     const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
     line.groupCount = parsed.groupCount || parsed.groups?.length || 0;
     line.scannedAt = parsed.scannedAt || null;
-    line.scanType = parsed.scanType || 'images';
-    line.settingsSummary = line.scanType === 'files' ? 'file scan' : `${(parsed.totalFiles || 0).toLocaleString('en-GB')} files`;
+    line.totalFiles = parsed.totalFiles || 0;
+    line.folders = (parsed.scanConfig?.folders || []).filter(f => f.active !== false).map(f => f.path);
+    // A few pictures from all over it, to know a scan by
+    const shown = (parsed.files || []).filter(f => f.width && !f.seconds && !f.out);
+    line.sample = shown.filter((f, i) => i % Math.ceil(shown.length / 24) === 0).map(f => ({ path: f.path, md5: f.md5 }));
   } catch {}
   listed.set(full, line);
   return line;
@@ -27,7 +30,7 @@ function getResultFiles(scansDir) {
   if (!fs.existsSync(scansDir)) return [];
   const views = readViews(scansDir);
   return fs.readdirSync(scansDir)
-    .filter(f => f.endsWith('.json') && (f.startsWith('duplicates_') || f.startsWith('imported_') || f.startsWith('interim_') || f.startsWith('filescan_')))
+    .filter(f => f.endsWith('.json') && (f.startsWith('duplicates_') || f.startsWith('imported_') || f.startsWith('filescan_')))
     .map(f => {
       const full = path.join(scansDir, f), { changed, ...line } = summary(full);
       return { filename: f, path: full, ...line, groupCount: views[f]?.groupCount ?? line.groupCount };
@@ -73,7 +76,7 @@ function fileFacts(f) {
   return {
     path: f.path, md5: f.md5, size: f.size, size_fmt: fmtSize(f.size), width: w, height: h,
     megapixels: Math.round(w * h / 100000) / 10,
-    mtime_fmt: f.mtime ? new Date(f.mtime).toISOString().split('T')[0] : null,
+    mtime: f.mtime || null, mtime_fmt: f.mtime ? new Date(f.mtime).toISOString().split('T')[0] : null,
     exif_date: f.exif_date || null, folderIndex: f.folderIndex ?? 0, quality: f.quality      // null when it can't be measured, missing when nobody tried
   };
 }
@@ -125,15 +128,20 @@ function saveQuality(filePath, found) {
   writeJSON(filePath, result);
 }
 
-/** Files that clean-up took away stay out of a result the slider can regroup. */
-function markGone(filePath, paths) {
+// Groups of a file scan or an older version: they are what they are, no slider changes them
+const fixedGroups = result => (Grouping.canRegroup(result) ? result.fixed : result.groups) || [];
+const everyFile = result => [...(result.files || []), ...fixedGroups(result).flatMap(g => [g.source_info ||= {}, ...(g.matches || [])].map(f => { if (f === g.source_info) f.path = g.source; return f; }))];
+
+function setOut(filePath, paths, out) {
   const result = loadResult(filePath);
-  if (!Grouping.canRegroup(result)) return null;
-  for (const f of result.files) if (paths.has(f.path)) f.out = true;
+  for (const f of everyFile(result)) if (paths.has(f.path)) { if (out) f.out = true; else delete f.out; }
   result.groupCount = Grouping.countAt(result, result.level).groups;
   saveResult(filePath, result);
   return result.groupCount;
 }
+/** Files that clean-up took away stay out of the groups; bringBack is for when that is undone. */
+const markGone  = (filePath, paths) => setOut(filePath, paths, true);
+const bringBack = (filePath, paths) => setOut(filePath, paths, false);
 
 function deleteResult(filePath) {
   if (!fs.existsSync(filePath)) throw new Error('File not found');
@@ -141,89 +149,90 @@ function deleteResult(filePath) {
   writeView(filePath, null);
 }
 
-// Take groups out of a saved result. In a result the slider can regroup, taking a
-// group out means taking its files out, so they don't come back at another level.
-function filterGroups(filePath, filterType, filterValue) {
-  // Every path starts with nothing, so an empty folder would take out the whole result
-  if (filterType === 'folder' && !filterValue) throw new Error('No folder given.');
+/** Files moved or deleted outside the app since the scan stay out of the result from now on. Returns them. */
+async function dropMissing(filePath) {
+  const result = loadResult(filePath), all = [...new Set(everyFile(result).filter(f => !f.out).map(f => f.path))], gone = new Set();
+  for (let i = 0; i < all.length; i += 64) await Promise.all(all.slice(i, i + 64).map(async p => {
+    try { await fs.promises.access(p); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') gone.add(p); }
+  }));
+  // A drive that isn't connected would look as if everything on it was deleted
+  for (const root of new Set([...gone].map(p => path.parse(p).root))) if (!fs.existsSync(root)) throw new Error(`${root} can't be found. Is the drive connected?`);
+  if (gone.size) markGone(filePath, gone);
+  return [...gone];
+}
+
+/** Files that got another name. names: Map of old path to new path. */
+function renameIn(filePath, names) {
   const result = loadResult(filePath);
-  const before = result.groups;
-  const live = Grouping.canRegroup(result);
-  const out = new Set();                       // files to take out of a live result
-  let missingFiles = 0;
-
-  if (filterType === 'missing') {
-    // Re-check the disk: drop files that were moved or deleted outside the app since the
-    // scan. When the file to keep is gone, the next one takes its place.
-    const gone = p => { try { return !fs.existsSync(p); } catch { return true; } };
-    if (live) for (const f of result.files) if (!f.out && gone(f.path)) out.add(f.path);
-    const fix = groups => groups.map(g => {
-      const matches = g.matches.filter(m => !gone(m.path));
-      if (!gone(g.source)) return { ...g, matches };
-      const { path: source, distances, md5_match, score, ...info } = matches.shift() || {};
-      return { ...g, source, source_info: { ...g.source_info, ...info }, matches };
-    }).filter(g => g.source && g.matches.length);
-    for (const g of before) missingFiles += [g.source, ...(g.matches || []).map(m => m.path)].filter(gone).length;
-    if (live) result.fixed = fix(result.fixed || []); else result.groups = fix(before.map(g => ({ ...g, matches: g.matches || [] })));
-  } else {
-    const best = g => Math.max(0, ...(g.matches || []).map(m => Grouping.percent(m) ?? 0));
-    const [lo, hi] = filterType === 'match_pct_range'
-      ? String(filterValue).split(/[-–]/).map((v, i) => parseFloat(v) || (i ? 100 : 0))
-      : [parseFloat(filterValue) || 0, parseFloat(filterValue) || 0];
-    const unwanted = {
-      folder:          g => [g.source, ...(g.matches || []).map(m => m.path)].some(p => p.startsWith(filterValue)),
-      singletons:      g => !g.matches?.length && g.confidenceLabel !== 'clip',
-      empty:           g => !g.matches?.length && g.confidenceLabel !== 'clip',
-      match_pct_below: g => best(g) < lo && !g.matches?.every(m => m.byHand),      // joined by a mark: never measured
-      match_pct_above: g => best(g) > lo,
-      match_pct_range: g => best(g) >= lo && best(g) <= hi
-    }[filterType] || (() => false);
-    if (live) {
-      const own = new Set(result.files.map(f => f.path)), fixed = new Set(result.fixed || []);
-      for (const g of before) if (!fixed.has(g) && unwanted(g)) for (const p of [g.source, ...g.matches.map(m => m.path)]) if (own.has(p)) out.add(p);
-      result.fixed = (result.fixed || []).filter(g => !unwanted(g));
-    } else result.groups = before.filter(g => !unwanted(g));
-  }
-
-  if (live) {
-    for (const f of result.files) if (out.has(f.path)) f.out = true;
-    result.groups = Grouping.groupsAt(result, result.level);
-  }
-  result.groupCount = result.groups.length;
+  for (const f of everyFile(result)) if (names.has(f.path)) f.path = names.get(f.path);
+  for (const g of fixedGroups(result)) if (names.has(g.source)) g.source = names.get(g.source);
   saveResult(filePath, result);
-  return { removed: before.length - result.groups.length, remaining: result.groups.length, missingFiles };
 }
 
-// ── What was chosen on the review page ───────────────────────────────────────
-// Per result, in three files: the marks (keep or remove), the groups that were deselected (by
-// group source path), and the files locked by hand or marked by the user.
-const paths = list => Array.isArray(list) ? list.filter(s => typeof s === 'string') : [];
-function choose(dataDir, name, resultFile, chosen) {
-  const p = path.join(dataDir, name), all = readJSON(p, {});
-  if (chosen) all[resultFile] = chosen; else if (resultFile in all) delete all[resultFile]; else return;
-  writeJSON(p, all);
-}
-const chosen = (dataDir, name, resultFile) => readJSON(path.join(dataDir, name), {})[resultFile];
+// ── What was chosen on the results page ──────────────────────────────────────
+// A file of its own per result, because it changes with every choice: { marks, own, ruled, rule,
+// locked, out, done, left }, see ui/js/state.js.
+const choicesPath = (dataDir, resultFile) => path.join(dataDir, 'choices', path.basename(resultFile));
 
-function saveOverrides(dataDir, resultFile, overrides) {
-  if (!overrides || typeof overrides !== 'object') throw new Error('No choices given');     // never take that for "none"
-  choose(dataDir, 'overrides.json', resultFile, overrides);
+// Never take a save without choices for "none"
+const mustHold = chosen => { if (!chosen?.marks || typeof chosen.marks !== 'object') throw new Error('No choices given'); };
+function saveChoices(dataDir, resultFile, chosen) {
+  mustHold(chosen);
+  writeJSON(choicesPath(dataDir, resultFile), chosen);
 }
-const loadOverrides = (dataDir, resultFile) => chosen(dataDir, 'overrides.json', resultFile) || {};
+/** The same for a page (by) that knows version rev. When another one saved since, null; else the new version. */
+function saveChoicesOf(dataDir, resultFile, { rev = 0, by, ...chosen }) {
+  mustHold(chosen);
+  const now = loadChoices(dataDir, resultFile), at = now.rev || 0;
+  if (at !== rev && (!by || now.by !== by)) return null;
+  saveChoices(dataDir, resultFile, { ...chosen, rev: at + 1, by });
+  return at + 1;
+}
+/**
+ * After a run is undone. before: what was chosen when it started. That holds again for its files,
+ * where nothing else was chosen since. names: Map of paths that changed. Returns the choices.
+ */
+function restoreChoices(dataDir, resultFile, before, names) {
+  const c = loadChoices(dataDir, resultFile), own = new Set(c.own), done = new Set((before?.groups || []).map(keyOf));
+  c.ruled ||= {};
+  for (const p of (before?.groups || []).flat()) if (!c.marks[p] && !own.has(p)) {
+    if (before.marks[p]) c.marks[p] = before.marks[p];
+    if (before.own?.includes(p)) own.add(p);
+    if (before.ruled?.[p]) c.ruled[p] = before.ruled[p];
+  }
+  c.own = [...own]; c.done = (c.done || []).filter(g => !done.has(keyOf(g)));
+  const now = { ...renameChoices(c, names), rev: (c.rev || 0) + 1, by: null };
+  saveChoices(dataDir, resultFile, now);
+  return now;
+}
+const keyOf = paths => [...paths].sort().join('|');
+function renameChoices(c, names) {
+  const of = p => names.get(p) || p, keys = o => Object.fromEntries(Object.entries(o || {}).map(([p, v]) => [of(p), v])), lists = a => (a || []).map(g => g.map(of));
+  return names.size ? { ...c, marks: keys(c.marks), ruled: keys(c.ruled), own: (c.own || []).map(of), locked: (c.locked || []).map(of), out: lists(c.out), done: lists(c.done), left: (c.left || []).map(p => p && of(p)) } : c;
+}
+function loadChoices(dataDir, resultFile) {
+  const now = readJSON(choicesPath(dataDir, resultFile), null);
+  if (now) return now;
+  // Versions before 2.8 kept these in three files for all results together
+  const old = name => readJSON(path.join(dataDir, name), {})[resultFile];
+  const { locked = [], decided = [] } = old('reviewed.json') || {};
+  return { marks: old('overrides.json') || {}, own: decided, locked, skipped: old('deselected-groups.json') || [] };
+}
+function deleteChoices(dataDir, resultFile) { fs.rmSync(choicesPath(dataDir, resultFile), { force: true }); }
 
-function saveDeselectedGroups(dataDir, resultFile, sources) {
-  const list = paths(sources);
-  choose(dataDir, 'deselected-groups.json', resultFile, list.length ? list : null);
+/**
+ * The results so far of a scan are replaced by later ones: what was chosen and cleaned up meanwhile holds.
+ * name: where the later ones have to end up, when that is not where they are.
+ */
+function replaceResult(from, to, dataDir, name = to) {
+  const was = loadResult(from), view = readViews(path.dirname(from))[path.basename(from)];
+  const gone = new Set(everyFile(was).filter(f => f.out).map(f => f.path));
+  if (gone.size) markGone(to, gone);
+  if (view) writeView(to, { ...view, groupCount: Grouping.countAt(loadResult(to, view), view.level).groups });
+  if (name !== to) { fs.renameSync(to, name); writeView(to, null); if (view) writeView(name, view); return; }
+  const chosen = readJSON(choicesPath(dataDir, from), null);
+  if (chosen) saveChoices(dataDir, to, chosen);
+  deleteResult(from); deleteChoices(dataDir, from);
 }
-const loadDeselectedGroups = (dataDir, resultFile) => paths(chosen(dataDir, 'deselected-groups.json', resultFile));
 
-function saveReviewed(dataDir, resultFile, { locked, decided }) {
-  const now = { locked: paths(locked), decided: paths(decided) };
-  choose(dataDir, 'reviewed.json', resultFile, now.locked.length || now.decided.length ? now : null);
-}
-function loadReviewed(dataDir, resultFile) {
-  const { locked = [], decided = [] } = chosen(dataDir, 'reviewed.json', resultFile) || {};
-  return { locked, decided };
-}
-
-module.exports = { saveReviewed, loadReviewed, packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups };
+module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, bringBack, dropMissing, renameIn, replaceResult, deleteResult, saveChoices, saveChoicesOf, restoreChoices, loadChoices, deleteChoices };

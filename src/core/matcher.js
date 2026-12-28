@@ -118,6 +118,16 @@ class Matcher {
   }
   close() { this.pool.close(); }
 
+  /** What is found up to now: exact copies while reading, everything after that. */
+  soFar() {
+    const same = [];
+    for (const s of this.store || []) {
+      const first = new Map();
+      s.list.forEach((f, i) => { const x = s.facts[i]; if (x && !x.error) first.has(x.md5) ? same.push([first.get(x.md5), f.path]) : first.set(x.md5, f.path); });
+    }
+    return { same, pairs: [] };
+  }
+
   /** Run a job that opens a file. If that file brings the app down, busy will know. */
   async _open(job, args) {
     if (this.busy?.blamed.has(args.file)) throw Object.assign(new Error('it made the app crash twice, so it is left out'), { code: 'CRASHES' });
@@ -194,6 +204,9 @@ class Matcher {
    */
   async compare(progress) {
     const same = [], pairs = [];
+    let items = [];
+    // What is found up to now, for looking at the results while the scan goes on
+    this.soFar = () => ({ same, pairs: pairs.concat((this.finding || []).map(([a, b, ...rest]) => [items[a], items[b], ...rest])) });
     const total = this.store.reduce((n, s) => n + s.list.length, 0);
     let before = 0;
     for (const s of this.store) {
@@ -207,7 +220,7 @@ class Matcher {
       });
       // In an order that comes from what is in the files, so names and folders can't change the outcome
       from.sort((i, j) => s.facts[i].md5 < s.facts[j].md5 ? -1 : 1);
-      const items = from.map(i => s.list[i].path);
+      items = from.map(i => s.list[i].path);
       arrange(new Uint8Array(s.views), s.frames * VIEW_BYTES, from);
       const length = items.map(p => s.seconds?.get(p) || 0);
       const about = keyOf([s.frames, LOOK, from.map(i => s.facts[i].md5), length]);
@@ -215,6 +228,7 @@ class Matcher {
       for (const [a, b, ...rest] of await this._compareItems(s, items.length, about, apart, share => progress?.(Math.round(before + share * s.list.length), total))) {
         pairs.push([items[a], items[b], ...rest]);
       }
+      this.finding = null;
       before += s.list.length;
       s.views = null;
     }
@@ -302,7 +316,7 @@ class Matcher {
       progress(0.3 * to / n);
     });
     detail.forEach(p => alike.delete(p));
-    const pairs = [];
+    const pairs = this.finding = [];
     let all = detail.size + alike.size, done = 0;
     // Sorted, so the same steps come back when a scan goes on after it broke off
     const run = (list, name, only = false) => list.sort() && inSteps(list.length, s.frames > 1 ? 4 : 200, cores, gate, async (from, to) => {

@@ -9,6 +9,7 @@
  *        all action strategies, filter operations, exports with real data.
  */
 'use strict';
+const { openResult } = require('../helpers/result');
 
 const request  = require('supertest');
 const path     = require('path');
@@ -136,7 +137,7 @@ describe('2. Full scan on real images', () => {
 
     const results = (await api.get('/api/results')).body;
     state.filename = results[0].filename;
-    state.result   = (await api.get('/api/results/' + state.filename)).body;
+    state.result   = await openResult(api, state.filename);
 
     console.log(`  Found ${state.result.groups.length} groups:`);
     for (const g of state.result.groups) {
@@ -192,73 +193,6 @@ describe('3. Smart defaults — source priority badge', () => {
       expect(si.width).toBeGreaterThanOrEqual(0);
       expect(si.height).toBeGreaterThanOrEqual(0);
     }
-  });
-});
-
-// ── Actions on real images ────────────────────────────────────────────────────
-describe('4. Actions on real images', () => {
-  test('dry run: reports moved count, no files changed', async () => {
-    const target = path.join(tmpDir, 'action_target');
-    fs.mkdirSync(target, { recursive: true });
-    const sel = {};
-    for (const g of state.result.groups) {
-      sel[g.source] = 'keep';
-      for (const m of g.matches) sel[m.path] = 'remove';
-    }
-
-    const res = await api.post('/api/results/' + state.filename + '/actions').send({
-      actionSpec: { actions:{certain:'execute_selected',probable:'execute_selected',uncertain:'execute_selected'},
-        removeTarget:target, keepTarget:null, reproduceStructure:false, selections:sel, locked:[] },
-      dryRun: true
-    });
-
-    expect(res.body.dryRun).toBe(true);
-    expect(res.body.stats.errors).toBe(0);
-    expect(res.body.stats.moved + res.body.stats.kept).toBeGreaterThan(0);
-    // No files moved
-    expect(fs.readdirSync(imgDir).length).toBe(9); // all 9 images still there
-  });
-
-  test('recycle: moves files to app trash, originals stay', async () => {
-    const trashBefore = (await api.get('/api/trash/stats')).body.count;
-    const sel = {};
-    for (const g of state.result.groups) {
-      sel[g.source] = 'keep';
-      for (const m of g.matches) sel[m.path] = 'remove';
-    }
-
-    const res = await api.post('/api/results/' + state.filename + '/actions').send({
-      actionSpec: { actions:{certain:'recycle_removed',probable:'recycle_removed',uncertain:'recycle_removed'},
-        removeTarget:null, keepTarget:null, reproduceStructure:false, selections:sel, locked:[] },
-      dryRun: false
-    });
-
-    expect(res.body.stats.errors).toBe(0);
-    const trashAfter = (await api.get('/api/trash/stats')).body.count;
-    expect(trashAfter).toBeGreaterThan(trashBefore);
-
-    // Sources still on disk
-    for (const g of state.result.groups) {
-      expect(fs.existsSync(g.source)).toBe(true);
-    }
-    // Removed files gone
-    for (const g of state.result.groups) {
-      for (const m of g.matches) {
-        const wasRemove = sel[m.path] === 'remove';
-        if (wasRemove) expect(fs.existsSync(m.path)).toBe(false);
-      }
-    }
-  });
-
-  test('empty trash removes recycled files', async () => {
-    const before = (await api.get('/api/trash/stats')).body;
-    expect(before.count).toBeGreaterThan(0);
-
-    const del = await api.delete('/api/trash');
-    expect(del.body.deleted).toBeGreaterThan(0);
-
-    const after = (await api.get('/api/trash/stats')).body;
-    expect(after.count).toBe(0);
   });
 });
 
@@ -388,44 +322,5 @@ describe('9. Config round-trip', () => {
     expect(get.folders).toHaveLength(2);
     expect(get.folders[0].path).toContain('f1');
     expect(get.folders[1].active).toBe(false);
-  });
-});
-
-// ── Filter operations ─────────────────────────────────────────────────────────
-describe('10. Filter operations on real result', () => {
-  let filterFilename;
-
-  beforeAll(async () => {
-    const cfg = (await api.get('/api/config')).body;
-    cfg.folders = [{ path:imgDir, active:true, recursive:false, index:0 }];
-    cfg.filters = { ...cfg.filters, minSizeKB:0, extensions:['jpg','png'] };
-    cfg.scan = { scanType: 'images' };
-    await api.post('/api/config').send(cfg);
-    const r = await api.post('/api/scans/start').send({});
-    await waitForScan(api, r.body.id);
-    const results = (await api.get('/api/results')).body;
-    filterFilename = results[0].filename;
-  }, 90000);
-
-  test('filter singletons — returns removed count', async () => {
-    const res = await api.post('/api/results/' + filterFilename + '/filter')
-      .send({ type:'singletons' });
-    expect(res.status).toBe(200);
-    expect(typeof res.body.removed).toBe('number');
-    expect(typeof res.body.remaining).toBe('number');
-  });
-
-  test('filter by folder — removes groups from that path', async () => {
-    const res = await api.post('/api/results/' + filterFilename + '/filter')
-      .send({ type:'folder', value: imgDir });
-    expect(res.status).toBe(200);
-    expect(typeof res.body.removed).toBe('number');
-  });
-
-  test('filter persists — result file updated on disk', async () => {
-    const r1 = (await api.get('/api/results/' + filterFilename)).body;
-    const count1 = r1.groupCount ?? r1.groups?.length ?? 0;
-    // Already filtered above so count should be <= original
-    expect(count1).toBeGreaterThanOrEqual(0);
   });
 });

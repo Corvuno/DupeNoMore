@@ -2,7 +2,7 @@
 const path = require('path');
 const fs   = require('fs');
 const os   = require('os');
-const { getResultFiles, loadResult, deleteResult, filterGroups, saveOverrides, loadOverrides } = require('../../src/core/results');
+const { getResultFiles, loadResult, deleteResult, dropMissing, saveChoices, loadChoices } = require('../../src/core/results');
 
 let tmpDir;
 beforeEach(() => { tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-res-')); });
@@ -64,78 +64,34 @@ describe('deleteResult', () => {
   });
 });
 
-describe('filterGroups', () => {
-  test('filter by folder removes matching groups', () => {
-    writeResult('duplicates_f.json', [
-      { id:'g1', source:'/keep/a.jpg', confidenceLabel:'certain', matches:[] },
-      { id:'g2', source:'/remove/b.jpg', confidenceLabel:'certain', matches:[] }
-    ]);
-    const { removed, remaining } = filterGroups(path.join(tmpDir,'duplicates_f.json'), 'folder', '/remove');
-    expect(removed).toBe(1);
-    expect(remaining).toBe(1);
+describe('choices', () => {
+  test('are kept per result', () => {
+    const chosen = { marks: { '/a.jpg': 'keep' }, own: ['/a.jpg'], locked: ['/a.jpg'] };
+    saveChoices(tmpDir, 'one.json', chosen);
+    saveChoices(tmpDir, 'two.json', { marks: { '/b.jpg': 'remove' } });
+    expect(loadChoices(tmpDir, 'one.json')).toEqual(chosen);
+    expect(loadChoices(tmpDir, 'two.json')).toEqual({ marks: { '/b.jpg': 'remove' } });
   });
-  test('filter singletons removes groups with no matches', () => {
-    writeResult('duplicates_s.json', [
-      { id:'g1', source:'/a.jpg', matches:[] },
-      { id:'g2', source:'/b.jpg', matches:[{path:'/c.jpg'}] }
-    ]);
-    const { removed } = filterGroups(path.join(tmpDir,'duplicates_s.json'), 'singletons');
-    expect(removed).toBe(1);
-  });
-  test('filter persists to disk', () => {
-    writeResult('duplicates_p.json', [
-      { id:'g1', source:'/a.jpg', matches:[] },
-      { id:'g2', source:'/b.jpg', matches:[{path:'/c.jpg'}] }
-    ]);
-    filterGroups(path.join(tmpDir,'duplicates_p.json'), 'singletons');
-    const reloaded = loadResult(path.join(tmpDir,'duplicates_p.json'));
-    expect(reloaded.groups.length).toBe(1);
-    expect(reloaded.groupCount).toBe(1);
+  test('of a version before 2.8 are still there', () => {
+    const put = (name, v) => fs.writeFileSync(path.join(tmpDir, name), JSON.stringify({ 'one.json': v }));
+    put('overrides.json', { '/a.jpg': 'keep' }); put('reviewed.json', { locked: ['/a.jpg'], decided: ['/a.jpg'] }); put('deselected-groups.json', ['/z.jpg']);
+    expect(loadChoices(tmpDir, 'one.json')).toEqual({ marks: { '/a.jpg': 'keep' }, own: ['/a.jpg'], locked: ['/a.jpg'], skipped: ['/z.jpg'] });
+    expect(loadChoices(tmpDir, 'other.json')).toMatchObject({ marks: {}, locked: [] });
   });
 });
 
-describe('saveOverrides / loadOverrides', () => {
-  test('round-trips overrides', () => {
-    const overrides = { '/a.jpg': 'keep', '/b.jpg': 'remove' };
-    saveOverrides(tmpDir, 'test.json', overrides);
-    expect(loadOverrides(tmpDir, 'test.json')).toEqual(overrides);
-  });
-  test('returns empty object for unknown result', () => {
-    expect(loadOverrides(tmpDir, 'unknown.json')).toEqual({});
-  });
-  test('multiple result files stored separately', () => {
-    saveOverrides(tmpDir, 'scan1.json', { '/a.jpg': 'keep' });
-    saveOverrides(tmpDir, 'scan2.json', { '/b.jpg': 'remove' });
-    expect(loadOverrides(tmpDir, 'scan1.json')).toEqual({ '/a.jpg': 'keep' });
-    expect(loadOverrides(tmpDir, 'scan2.json')).toEqual({ '/b.jpg': 'remove' });
-  });
-});
-
-describe('filterGroups — missing files', () => {
+// Groups of a file scan or an older version have no pairs to group by again
+test('files that are gone leave groups that never change, and those that end up with one file go', async () => {
   const touch = n => { const p = path.join(tmpDir, n); fs.writeFileSync(p, 'x'); return p; };
-
-  test('drops missing files, promotes a new source, removes groups left with one file', () => {
-    const a = touch('a.jpg'), b = touch('b.jpg'), c = touch('c.jpg'), d = touch('d.jpg');
-    const gone = path.join(tmpDir, 'gone.jpg');
-    writeResult('duplicates_m.json', [
-      { source: a, source_info: {}, matches: [{ path: b }, { path: gone }] },             // stays, loses gone
-      { source: gone, source_info: { size: 1 }, matches: [{ path: c, size: 9 }, { path: d }] }, // c promoted
-      { source: gone, source_info: {}, matches: [{ path: path.join(tmpDir, 'x.jpg') }] },  // all gone
-      { source: a, source_info: {}, matches: [{ path: gone }] },                          // only a left
-    ]);
-    const file = path.join(tmpDir, 'duplicates_m.json');
-    const r = filterGroups(file, 'missing');
-    expect(r).toEqual({ removed: 2, remaining: 2, missingFiles: 5 });
-    const saved = loadResult(file);
-    expect(saved.groups[0].matches.map(m => m.path)).toEqual([b]);
-    expect(saved.groups[1].source).toBe(c);
-    expect(saved.groups[1].source_info.size).toBe(9);
-    expect(saved.groups[1].matches.map(m => m.path)).toEqual([d]);
-  });
-
-  test('nothing missing leaves the result unchanged', () => {
-    const a = touch('a.jpg'), b = touch('b.jpg');
-    writeResult('duplicates_n.json', [{ source: a, source_info: {}, matches: [{ path: b }] }]);
-    expect(filterGroups(path.join(tmpDir, 'duplicates_n.json'), 'missing')).toEqual({ removed: 0, remaining: 1, missingFiles: 0 });
-  });
+  const a = touch('a.jpg'), b = touch('b.jpg'), c = touch('c.jpg'), d = touch('d.jpg'), gone = path.join(tmpDir, 'gone.jpg'), gone2 = path.join(tmpDir, 'gone2.jpg');
+  writeResult('duplicates_m.json', [
+    { source: a, source_info: {}, matches: [{ path: b }, { path: gone }] },
+    { source: gone, source_info: { size: 1 }, matches: [{ path: c, size: 9 }, { path: d }] },
+    { source: gone, source_info: {}, matches: [{ path: gone2 }] },
+  ]);
+  const file = path.join(tmpDir, 'duplicates_m.json');
+  expect((await dropMissing(file)).sort()).toEqual([gone, gone2]);
+  const left = loadResult(file).groups.map(g => [{ path: g.source, ...g.source_info }, ...g.matches].filter(f => !f.out).map(f => f.path)).filter(g => g.length > 1);
+  expect(left).toEqual([[a, b], [c, d]]);
+  expect(await dropMissing(file)).toEqual([]);
 });

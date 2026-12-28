@@ -20,7 +20,9 @@ function getActiveExtensions(config) {
   const exts = new Set();
   const cfgExts = config.filters?.extensions || [];
 
-  if (cfgExts.length > 0) {
+  if (config.filters?.includeImages === false && !cfgExts.length) {
+    // only videos
+  } else if (cfgExts.length > 0) {
     for (const e of cfgExts) exts.add(e.toLowerCase().replace(/^\./, ''));
   } else {
     for (const e of IMAGE_EXTENSIONS) exts.add(e);

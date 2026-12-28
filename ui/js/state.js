@@ -1,0 +1,356 @@
+'use strict';
+/* What the results page knows: the result that is open, the marks, the filters, and what a run would do.
+   Which files belong together and which is best come from grouping.js and autoselect.js. */
+const SCAN = { files: [], pairs: [], same: [], clips: [], level: Grouping.DEFAULT, checks: null, file: null };
+const DEST = { remove: 'trash', removeTo: '', keep: 'stay', keepTo: '', by: null, tree: false, protect: [] };
+const S = {
+  level: Grouping.DEFAULT, open: ['checks', 'show', 'select'], per: 50, page: 0, where: '', families: new Map(),
+  f: null, sort: 'together', size: 2, details: false, panel: true,
+  picked: new Set(), aside: [], ignored: [], known: null,
+  batch: null, portion: [], sheets: [[]], dest: { ...DEST, protect: [] },
+  runs: [], trash: { count: 0, bytes: 0 }, lastRun: null, next: null,
+};
+/* What belongs to one result: chosen and saved with it, see choices() */
+const freshChoices = () => ({ marks: {}, own: {}, ruled: {}, rule: '', locked: new Set(), out: [], done: [], left: [], history: [] });
+Object.assign(S, freshChoices());
+const emptyFilter = () => ({ kinds: new Set(), from: null, to: null, count: new Set(), text: '', state: null,
+  min: null, max: null, unit: 'MB', sizeMode: 'any', types: new Set(), typeMode: 'any', heavy: false, times: 1.5, known: 'show', only: null });
+S.f = emptyFilter();
+const copyFilter = f => ({ ...f, kinds: new Set(f.kinds), count: new Set(f.count), types: new Set(f.types) });
+
+/* Every file of the result by its path. A file can also be in a group that no slider changes, so there may be more of one */
+const fileAt = new Map();
+const EXTRA = new Map();             // files that are shown but not in this result: found by Search, in the trash
+const fileOf = p => fileAt.get(p)?.[0] || EXTRA.get(p) || { path: p };
+const fixedGroups = () => SCAN.fixed || SCAN.groups || [];
+function indexFiles() {
+  fileAt.clear();
+  const put = f => { fileAt.has(f.path) ? fileAt.get(f.path).push(f) : fileAt.set(f.path, [f]); };
+  SCAN.files.forEach(put);
+  for (const g of fixedGroups()) { g.source_info = { ...g.source_info, path: g.source }; g.alsoLike ||= []; g.clips ||= []; g.isFixed = true; put(g.source_info); g.matches.forEach(put); }
+  S.rev = (S.rev || 0) + 1;
+}
+/* Out of the results: cleaned up, gone from the disk or ignored */
+function setOut(list, out) {
+  for (const p of list) for (const f of fileAt.get(p) || []) if (out) f.out = true; else delete f.out;
+  S.rev++; _pool = null;
+}
+/* small: in rows and lists, wall: on the results page, full: to compare. at: a moment in a video */
+const imgOf = (p, size = 'small', at = 0) => '/api/thumbnail?size=' + size + (at ? '&at=' + at : '') + '&v=' + (fileOf(p).md5 || '') + '&path=' + encodeURIComponent(p);
+const cutAt = p => Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
+const base = p => p.slice(cutAt(p) + 1);
+const folder = p => p.slice(0, Math.max(0, cutAt(p)));
+const plainPath = p => p.toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '');
+const inFolder = (p, dir) => (plainPath(p) + '/').startsWith(plainPath(dir) + '/');
+const isVideo = p => /\.(mp4|mov|avi|mkv|wmv|flv|webm|m4v|mpe?g|3gp|3g2|m?ts|m2ts|vob|ogv|mxf|f4v)$/i.test(p);
+const n = (k, one, many) => k.toLocaleString('en') + ' ' + (k === 1 ? one : many || one + 's');
+const mb = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1073741824).toFixed(1) + ' GB';
+
+/* ── groups ── */
+let _groups = null, _key = '';
+function groups() {
+  const key = [S.level, JSON.stringify(SCAN.checks || 0), S.rev].join('|');
+  if (key !== _key) { SCAN.known = S.known; _groups = Grouping.groupsAt(SCAN, S.level); _groups.forEach(g => { g.files = null; g.least = undefined; }); _key = key; }
+  return _groups;
+}
+function filesOf(g) {
+  return g.files || (g.files = [{ ...g.source_info, path: g.source, isSource: true }, ...g.matches]);
+}
+const paths = g => filesOf(g).map(f => f.path);
+const isClip = g => g.confidenceLabel === 'clip';
+const isSame = g => g.confidenceLabel === 'certain';
+const kindOf = g => isClip(g) ? 'clip' : isSame(g) ? 'same' : g.isOne ? 'one' : 'alike';
+const shares = m => m.map(Grouping.percent).filter(x => x !== null);
+const least = g => g.least ??= leastOf(g), leastOf = g => { const a = shares(g.matches); return a.length ? Math.min(...a) : 100; };
+const most = g => { const a = shares(g.matches); return a.length ? Math.max(...a) : 100; };
+const canMark = g => Grouping.canRegroup(SCAN) && !g.isFixed && filesOf(g).every(f => f.md5);      // marks go by what is in a file
+const touched = g => filesOf(g).some(f => S.marks[f.path]);
+const markOf = p => S.marks[p] || 'keep';
+const keyOf = list => list.slice().sort().join('|');
+
+/* Everything of this scan that is still to do, worked out once per change */
+let _pool = null, _home = null;
+const homeOf = p => { if (!_home || _home.of !== _pool) { _home = new Map(); pool().forEach(g => paths(g).forEach(x => _home.set(x, g))); _home.of = _pool; } return _home.get(p); };
+function pool() {
+  if (_pool) return _pool;
+  const index = lists => { const m = new Map(); lists.forEach((l, i) => l.forEach(p => { if (!m.has(p)) m.set(p, []); m.get(p).push(i); })); return m; };
+  const aside = index(S.aside.map(a => a.paths)), out = index(S.out.map(o => o.paths)), done = index(S.done);
+  // in one list with at least `least` of its files
+  const held = (m, ps, least) => { if (!m.size) return false; const c = new Map(); for (const p of ps) for (const i of m.get(p) || []) { const k = (c.get(i) || 0) + 1; if (k >= least) return true; c.set(i, k); } return false; };
+  const list = groups().filter(g => { const ps = paths(g); return !held(aside, ps, 2) && !held(out, ps, ps.length) && !held(done, ps, ps.length); });
+  // What is left of a group when the rest was ignored or is gone from the disk
+  const inGroup = S.left.length ? new Set(groups().flatMap(paths)) : null;
+  for (const p of S.left) if (p && !inGroup.has(p) && fileAt.has(p) && !fileOf(p).out) { const f = { ...fileOf(p), path: p, isSource: true }; list.push({ id: 'one' + p, source: p, source_info: f, files: [f], matches: [], alsoLike: [], clips: [], confidenceLabel: 'one', isOne: true }); }
+  return _pool = list;
+}
+/* Take files out of the results, and remember which groups that leaves with one file, or with none */
+function dropFiles(gone) {
+  const g0 = new Set(gone), hit = pool().filter(g => paths(g).some(p => g0.has(p)));
+  setOut(gone, true); gone.forEach(p => S.picked.delete(p));
+  hit.forEach(g => { const rest = paths(g).filter(p => !g0.has(p)); if (rest.length < 2) S.left.push(rest[0] || null); }); _pool = null;
+}
+const leftOver = () => pool().filter(g => g.isOne).length + S.left.filter(p => !p).length;
+
+const inCount = { '1': k => k < 2, '2': k => k === 2, '3-5': k => k > 2 && k < 6, '6+': k => k > 5 };
+const states = {
+  open: ['Nothing selected', g => !touched(g), 'None'],
+  marked: ['Something selected', g => touched(g), 'Any'],
+  all: ['All kept', g => filesOf(g).every(f => S.marks[f.path] === 'keep')],
+  none: ['All removed', g => filesOf(g).every(f => S.marks[f.path] === 'remove')],
+  multi: ['Multiple kept', g => filesOf(g).filter(f => S.marks[f.path] === 'keep').length > 1],
+};
+const heavier = (g, times) => { const a = filesOf(g), px = f => (f.width || 0) * (f.height || 0);
+  return a.some(x => a.some(y => px(x) < px(y) * 0.95 && x.size > y.size * times)); };
+
+const TESTS = {
+  kinds: (g, f) => !f.kinds.size || f.kinds.has(kindOf(g)),
+  match: (g, f) => (f.from === null || least(g) >= f.from) && (f.to === null || least(g) <= f.to),
+  count: (g, f) => !f.count.size || [...f.count].some(c => inCount[c](filesOf(g).length)),
+  text: (g, f) => !f.text.trim() || paths(g).some(p => fits(p, f.text)),
+  state: (g, f) => !f.state || states[f.state][1](g),
+  size: (g, f) => { const m = f.unit === 'MB' ? 1048576 : 1024; return ReviewFilters.groupPasses(filesOf(g), { name: '', types: new Set(), sizeMin: f.min === null ? null : f.min * m, sizeMax: f.max === null ? null : f.max * m, sizeMode: f.sizeMode }); },
+  types: (g, f) => ReviewFilters.groupPasses(filesOf(g), { name: '', sizeMin: null, sizeMax: null, types: f.types, typeMode: f.typeMode }),
+  heavy: (g, f) => !f.heavy || heavier(g, f.times),
+  only: (g, f) => !f.only || f.only.has(g.source),
+  known: (g, f) => f.known === 'show' || (f.known === 'only') === !!g.variants,
+};
+/* A part of the name or of the folder, * and ? work */
+const fits = (p, text) => ReviewFilters.nameMatches(p, text) || p.toLowerCase().includes(text.trim().toLowerCase())
+  || (/[*?]/.test(text) && ReviewFilters.pathMatches(p.replace(/\\/g, '/'), text.trim().replace(/\\/g, '/')));
+const passes = (g, f, but) => Object.keys(TESTS).every(k => k === but || TESTS[k](g, f));
+const countIf = (all, but, change) => { const f = { ...S.f, ...change }; return all.filter(g => passes(g, f, but)).length; };
+
+const SORTS = {
+  together: ['Similar groups together', (a, b) => newest(b) - newest(a)],
+  default: ['Largest groups first', (a, b) => filesOf(b).length - filesOf(a).length || least(b) - least(a)],
+  close: ['Highest match first', (a, b) => least(b) - least(a)],
+  far: ['Lowest match first', (a, b) => least(a) - least(b)],
+  space: ['Most space saved first', (a, b) => spare(b) - spare(a)],
+  open: ['Not selected first', (a, b) => touched(a) - touched(b)],
+  name: ['By name', (a, b) => base(a.source).localeCompare(base(b.source))],
+};
+const madeOn = f => f.mtime ? +new Date(f.mtime) : f.mtime_fmt ? Date.parse(f.mtime_fmt) : 0;
+const newest = g => Math.max(...filesOf(g).map(madeOn));
+const spare = g => { const a = filesOf(g).map(f => f.size || 0); return a.reduce((x, y) => x + y, 0) - Math.max(...a); };
+
+/* The portion is made when a filter changes, not when a mark does: nothing jumps away under your hand */
+function refilter() {
+  _pool = null; const all = pool(), cmp = SORTS[S.sort][1];
+  families(all);
+  const list = all.filter(g => passes(g, S.f)).sort(cmp);
+  if (S.sort === 'together') {          // a family stands where its largest group would stand
+    const at = new Map(); list.forEach((g, i) => { if (!at.has(g.fam ?? g)) at.set(g.fam ?? g, i); });
+    const place = new Map(list.map((g, i) => [g, at.get(g.fam ?? g) * 1e6 + i])); list.sort((a, b) => place.get(a) - place.get(b));
+  }
+  S.portion = list; S.sheets = sheetsOf(list); S.page = Math.max(0, Math.min(S.page, S.sheets.length - 1));
+}
+/* Groups that hold pictures like those in another one: a set that got scattered */
+function families(all) {
+  const at = new Map(all.map((g, i) => [g.source, i])), up = all.map((g, i) => i), root = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  all.forEach((g, i) => { for (const x of [...g.alsoLike, ...g.clips]) { const j = at.get(x.group); if (j !== undefined) up[root(i)] = root(j); } });
+  const sets = new Map(); all.forEach((g, i) => { const r = root(i); if (!sets.has(r)) sets.set(r, []); sets.get(r).push(g); });
+  S.families = new Map(); sets.forEach((set, r) => set.forEach(g => { g.fam = set.length > 1 ? r : null; if (set.length > 1) S.families.set(r, set); }));
+}
+/* Pages of whole groups. A family stays on one page when it fits on one */
+function sheetsOf(list) {
+  if (!S.per || list.length <= S.per) return [list];
+  const out = [[]], add = set => { let page = out[out.length - 1]; if (page.length && page.length + set.length > S.per) out.push(page = []); for (const g of set) { if (page.length >= S.per) out.push(page = []); page.push(g); } };
+  for (let i = 0; i < list.length;) { let j = i + 1; if (S.sort === 'together' && list[i].fam !== null) while (j < list.length && list[j].fam === list[i].fam) j++; add(list.slice(i, j)); i = j; }
+  return out;
+}
+/* The groups on screen now */
+const onPage = () => S.batch ? shown() : S.sheets[S.page] || [];
+const pageOf = source => S.sheets.findIndex(p => p.some(g => g.source === source));
+
+/* After regrouping the same files, or a batch of picked pictures as one group */
+function shown() {
+  if (!S.batch) return S.portion;
+  const files = S.batch.filter(p => !fileOf(p).out).map((path, i) => ({ ...fileOf(path), path, isSource: i === 0 }));
+  return files.length ? [{ id: 'batch', source: files[0].path, source_info: files[0], matches: files.slice(1), files, alsoLike: [], clips: [], confidenceLabel: 'batch', isBatch: true }] : [];
+}
+
+/* ── marks: a rule (Best, Largest file) lies underneath, what you set yourself lies on top ── */
+const marksNow = () => ({ marks: { ...S.marks }, own: { ...S.own }, ruled: { ...S.ruled }, rule: S.rule });
+function remember() { S.history.push(JSON.stringify([marksNow(), [...S.locked]])); if (S.history.length > 200) S.history.shift(); }
+function stepBack() { const was = S.history.pop(); if (!was) return false; const [m, l] = JSON.parse(was); Object.assign(S, m); S.locked = new Set(l); return true; }
+/* Your own mark, or no mark: a rule that was used before never changes it. A locked file is kept, whatever is tried around it */
+function setMark(p, m) {
+  if (S.locked.has(p)) return;
+  S.own[p] = 1; if (!m) { delete S.marks[p]; return; }
+  S.marks[p] = m; const g = S.batch ? shown()[0] : homeOf(p); if (g) settle(g);
+}
+function lock(p) { setMark(p, 'keep'); S.locked.add(p); }
+const byRule = (p, m) => { if (!S.locked.has(p) && !S.own[p]) S.marks[p] = m; };
+/* The rule again, with your own marks as they are now: so it makes no difference which came first. It goes over the
+   files it was used on together. Groups that meet at a looser setting each hold on to the file they kept */
+function settle(g) {
+  if (isClip(g)) return;
+  for (const set of AutoSelect.pictures(filesOf(g))) {
+    const gone = f => S.own[f.path] && S.marks[f.path] === 'remove', mine = f => S.own[f.path] && S.marks[f.path] === 'keep', parts = new Map();
+    for (const f of set) { const r = S.ruled[f.path], key = r === 'same' ? r + f.md5 : r; if (r) parts.set(key, [...(parts.get(key) || []), f]); }
+    for (const on of parts.values()) {
+      const pick = PICK[S.ruled[on[0].path].split(':')[0]], free = on.filter(f => !gone(f));
+      let stay = pick(on); if (gone(stay)) stay = set.some(mine) || !free.length ? null : pick(free);
+      on.forEach(f => byRule(f.path, f === stay ? 'keep' : 'remove'));
+    }
+  }
+}
+let _turn = Date.now();
+function markRule(list, id) {
+  S.rule = id;
+  for (const g of list) if (!isClip(g) && !g.isOne) {
+    const turn = id + ':' + (++_turn).toString(36);
+    paths(g).forEach(p => { S.ruled[p] = turn; if (!S.marks[p]) delete S.own[p]; }); settle(g);
+  }
+}
+function markBest(list) {
+  list.flatMap(paths).forEach(p => { if (!S.marks[p]) delete S.own[p]; });
+  const out = AutoSelect.marks(list, groups().concat(list.filter(g => g.isBatch)), S.marks, filesOf); markRule(list, 'best');
+  // Clips, and copies of a clip whose longer video stays, go by the app's own rule
+  for (const g of list) if (!g.isOne) for (const set of isClip(g) ? [filesOf(g)] : AutoSelect.pictures(filesOf(g)))
+    if (isClip(g) || !set.some(f => out[f.path] === 'keep')) set.forEach(f => { delete S.ruled[f.path]; byRule(f.path, out[f.path] || 'keep'); });
+}
+const top1 = value => set => set.reduce((a, b) => value(b) > value(a) ? b : a);
+const day = madeOn, taken = f => f.exif_date ? +new Date(f.exif_date) : null;
+const RULES = [
+  ['Largest file', top1(f => f.size || 0)], ['Most pixels', top1(f => (f.width || 0) * (f.height || 0))],
+  ['Newest file', top1(day)], ['Oldest file', top1(f => -day(f))],
+  ['Photo taken last', top1(f => taken(f) ?? -1)], ['Photo taken first', top1(f => -(taken(f) ?? 9e15))],
+  ['From the folder highest in the list', top1(f => -(f.folderIndex ?? 99))], ['Shortest name', top1(f => -base(f.path).length)],
+];
+const PICK = { best: set => AutoSelect.best(set), same: set => set[0], ...Object.fromEntries(RULES.map(([, f], i) => ['r' + i, f])) };
+/* Byte for byte copies are settled from the start. After regrouping every rule goes again over what it was used on: a
+   group that fell apart could be left without a file to keep */
+function firstMarks() {
+  for (const g of groups()) {
+    if (isSame(g) && !g.isFixed && paths(g).some(p => !S.marks[p] && !S.own[p])) paths(g).forEach(p => { S.ruled[p] ??= 'same'; });
+    if (paths(g).some(p => S.ruled[p])) settle(g);
+  }
+}
+
+/* What is saved with the result, and the way back */
+const choices = () => ({ marks: S.marks, own: Object.keys(S.own), ruled: S.ruled, rule: S.rule, locked: [...S.locked], out: S.out.map(o => o.paths), done: S.done, left: S.left });
+const takeChoices = c => ({ ...freshChoices(), marks: c.marks || {}, own: Object.fromEntries((c.own || []).map(p => [p, 1])), ruled: c.ruled || {}, rule: c.rule || '', locked: new Set(c.locked), out: (c.out || []).map(paths => ({ paths })), done: c.done || [], left: c.left || [] });
+
+/* ── what a run does ── */
+const isProtected = f => S.dest.protect.some(r => r.value && (r.type === 'folder' ? inFolder(f.path, r.value) : r.type === 'elsewhere' ? !inFolder(f.path, r.value)
+  : r.type === 'name' ? ReviewFilters.nameMatches(f.path, r.value) : r.type === 'below' ? (f.size || 0) < Number(r.value) * 1048576 : (f.size || 0) > Number(r.value) * 1048576));
+/* Locked and protected files are never touched: not removed, and not moved along with the kept ones either */
+const staysPut = f => S.locked.has(f.path) || isProtected(f);
+/* A clip is safe to remove while its longer video, or a copy of that, stays */
+const longerStays = (g, p) => g.clips.some(c => c.longer && c.files.includes(p) && (homeOf(c.path) ? paths(homeOf(c.path)) : [c.path]).some(x => markOf(x) !== 'remove'));
+function plan(list) {
+  const out = { remove: [], stay: [], protect: [], none: [], untouched: 0, groups: list, by: { same: 0, alike: 0, clip: 0 } };
+  for (const g of list) {
+    const files = filesOf(g), go = files.filter(f => markOf(f.path) === 'remove'), real = go.filter(f => !isProtected(f)), gone = new Set(real);
+    if (!touched(g)) out.untouched++;
+    out.protect.push(...go.filter(f => !gone.has(f)));
+    real.forEach(f => { out.remove.push({ ...f, how: howFor(g) }); });
+    if (go.length) out.by[kindFor(g)] += real.length;
+    if (real.length === files.length && !files.every(f => longerStays(g, f.path))) out.none.push(g);
+    out.stay.push(...files.filter(f => !gone.has(f)));
+  }
+  out.bytes = out.remove.reduce((a, f) => a + (f.size || 0), 0);
+  out.acts = out.remove.filter(f => f.how !== 'nothing').length + (S.dest.keep === 'move' ? out.stay.filter(f => !staysPut(f)).length : 0);
+  return out;
+}
+const kindFor = g => g.isBatch || g.isOne ? 'alike' : kindOf(g);
+const howFor = g => S.dest.by ? S.dest.by[kindFor(g)] : S.dest.remove;
+
+/* What a run did, in words. count: { trash, move, sort, delete } */
+function runWords(count, dest = {}) {
+  const bits = [];
+  if (count.trash) bits.push(n(count.trash, 'file') + ' to the trash');
+  if (count.move) bits.push(n(count.move, 'file') + ' to ' + (dest.removeTo || 'a folder'));
+  if (count.delete) bits.push(n(count.delete, 'file') + ' deleted permanently');
+  if (count.sort) bits.push(n(count.sort, 'kept file') + ' to ' + (dest.keepTo || 'a folder'));
+  if (count.rename) bits.push(n(count.rename, 'file') + ' renamed');
+  return bits.join(', ') || 'no files moved';
+}
+const lastRun = () => { S.lastRun = S.runs.find(r => r.open) || null; };
+
+/* The groups as they stand, sent to the app, which moves exactly those files */
+async function run(list) {
+  const moves = S.dest.keep === 'move', all = list.filter(g => moves || touched(g));
+  const howOf = (g, f) => markOf(f.path) === 'remove' && !isProtected(f) ? howFor(g).replace('nothing', 'stay') : moves && !staysPut(f) ? 'sort' : 'stay';
+  const sent = all.map(g => filesOf(g).map(f => ({ path: f.path, how: howOf(g, f) }))), waiting = new Set(all.filter(g => howFor(g) === 'nothing' && filesOf(g).some(f => markOf(f.path) === 'remove')));
+  return sendRun(sent, { ...S.dest }, new Set(all.filter(g => !waiting.has(g)).map(g => keyOf(paths(g)))), new Set([...waiting].flatMap(paths)));
+}
+/* settled: the groups (by key) that are done with after this. waiting: the files whose marks wait for a later run */
+async function sendRun(sent, dest, settled, waiting = new Set()) {
+  await Saver.now();
+  const r = await API.run(SCAN.file, { groups: sent, removeTo: dest.removeTo, keepTo: dest.keepTo, tree: dest.tree, before: { ...choices(), groups: sent.map(g => g.map(f => f.path)) } });
+  const wrong = new Set(r.errors.map(e => e.path)), gone = [...r.done.map(f => f.from), ...r.missing];
+  setOut(gone, true);
+  for (const g of sent) { const list = g.map(f => f.path); if (settled.has(keyOf(list)) && !list.some(p => wrong.has(p))) S.done.push(list); }
+  // What stays starts clean: at a looser setting it can meet other files, as a new question
+  if (r.done.length) sent.flat().forEach(({ path: p }) => { if (!S.locked.has(p) && !wrong.has(p) && !waiting.has(p)) { delete S.marks[p]; delete S.own[p]; delete S.ruled[p]; } });
+  S.rule = ''; S.batch = null; S.dest.keep = 'stay';      // moving what stays is for one run, never by accident for the next
+  S.picked.clear(); S.history = [];
+  await loadRuns();
+  S.next = nextPortion(); refilter(); Saver.soon();
+  const count = { trash: 0, move: 0, sort: 0, delete: 0 }; r.done.forEach(f => { count[f.how]++; });
+  return { ...r, text: runWords(count, dest), fixed: !r.done.some(f => f.to) };
+}
+async function loadRuns() { [S.runs, S.trash] = await Promise.all([API.runs(SCAN.file), API.get('/storage').then(s => s.trash)]); lastRun(); }
+async function undoRun(id) {
+  await Saver.now();
+  const r = await API.undoRun(id, SCAN.file); await loadRuns();
+  if (!r.open) return r;
+  setOut(r.back.filter(p => !S.ignored.includes(p)), false);
+  if (r.names.length) renamed(r.names);
+  Object.assign(S, takeChoices(r.chosen)); SCAN.rev = r.chosen.rev;      // as they were, where nothing else was chosen since
+  S.next = null; refilter(); Saver.soon();
+  return r;
+}
+/* A file got another name: everything that is known of it goes along */
+function renamed(done) {
+  const to = new Map(done.map(f => [f.from, f.to])), of = p => to.get(p) || p, keys = o => Object.fromEntries(Object.entries(o).map(([p, v]) => [of(p), v]));
+  for (const [from, name] of to) for (const f of fileAt.get(from) || []) f.path = name;
+  fixedGroups().forEach(g => { g.source = of(g.source); });
+  for (const k of ['marks', 'own', 'ruled']) S[k] = keys(S[k]);
+  S.locked = new Set([...S.locked].map(of)); S.picked = new Set([...S.picked].map(of)); S.batch = S.batch && S.batch.map(of); S.history = [];
+  S.done = S.done.map(d => d.map(of)); S.left = S.left.map(p => p && of(p)); for (const list of [S.out, S.aside]) list.forEach(o => { o.paths = o.paths.map(of); });
+  indexFiles(); refilter(); Saver.soon();
+}
+
+/* ── the next portion ── */
+const STRETCHES = [[95, 100], [90, 94], [85, 89], [80, 84], [0, 79]];
+const stretchName = ([a, b]) => a === 0 ? 'Match below 80%' : a + ' to ' + Math.min(b, 99) + '% match';
+function ready() {
+  const all = pool(), out = [], put = (name, change, list) => { if (list.length) out.push({ name, change, list }); };
+  put('Identical files', { kinds: new Set(['same']) }, all.filter(isSame));
+  const alike = all.filter(g => kindOf(g) === 'alike');
+  STRETCHES.forEach(s => put(stretchName(s), { kinds: new Set(['alike']), from: s[0] || null, to: s[1] }, alike.filter(g => least(g) >= s[0] && least(g) <= s[1])));
+  put('Clips', { kinds: new Set(['clip']) }, all.filter(isClip));
+  return out;
+}
+/* Same filters, one step on: a lower stretch, or the next number of files */
+function nextPortion() {
+  _pool = null; const f = S.f, all = pool(), tryOut = (name, change) => { const g = { ...f, ...change }; const list = all.filter(x => passes(x, g)); return list.length ? { name, change, list, onTop: true } : null; };
+  if (f.from !== null || f.to !== null) {
+    const width = Math.max(4, (f.to ?? 100) - (f.from ?? 0));
+    for (let to = (f.from ?? 1) - 1; to >= 40; to -= width + 1) { const hit = tryOut((Math.max(0, to - width)) + ' to ' + to + '% match', { from: Math.max(0, to - width), to }); if (hit) return hit; }
+  }
+  if (f.count.size === 1) { const order = ['2', '3-5', '6+'], at = order.indexOf([...f.count][0]);
+    for (const c of [...order.slice(at + 1), ...order.slice(0, at)]) { const hit = tryOut(COUNT_NAMES[c] + ' per group', { count: new Set([c]) }); if (hit) return hit; } }
+  return ready()[0] || null;
+}
+const COUNT_NAMES = { '1': '0 or 1 file', '2': '2 files', '3-5': '3 to 5 files', '6+': '6 or more files' };
+function takePortion(p) { S.f = p.onTop ? { ...S.f, ...p.change } : { ...emptyFilter(), ...p.change }; S.batch = null; S.next = null; refilter(); }
+
+/* The filters that are on, as [words, how to take it off] */
+function active() {
+  const f = S.f, out = [], put = (words, off) => out.push([words, off]);
+  if (f.kinds.size) put([...f.kinds].map(k => ({ same: 'Identical files', alike: 'Similar', clip: 'Clips' })[k]).join(', '), () => f.kinds.clear());
+  if (f.from !== null || f.to !== null) put((f.from ?? 0) + ' to ' + (f.to ?? 100) + '% match', () => { f.from = f.to = null; });
+  if (f.count.size) put([...f.count].map(c => COUNT_NAMES[c]).join(', '), () => f.count.clear());
+  if (f.text.trim()) put('“' + f.text.trim() + '”', () => { f.text = ''; });
+  if (f.state) put(states[f.state][0], () => { f.state = null; });
+  if (f.min !== null || f.max !== null) put((f.min ?? 0) + (f.max === null ? ' ' + f.unit + ' and up' : ' to ' + f.max + ' ' + f.unit), () => { f.min = f.max = null; });
+  if (f.types.size) put([...f.types].join(', ').toUpperCase(), () => f.types.clear());
+  if (f.heavy) put('Fewer pixels, larger file', () => { f.heavy = false; });
+  if (f.only) put('Similar groups', () => { f.only = null; });
+  if (f.known !== 'show') put('Known variants: ' + (f.known === 'only' ? 'only' : 'hidden'), () => { f.known = 'show'; });
+  return out;
+}

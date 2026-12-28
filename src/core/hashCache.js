@@ -13,7 +13,7 @@
 const path = require('path');
 const fs = require('fs');
 const { writeSafely } = require('./safeFile');
-const { getDataDir } = require('./config');
+const { getDataDir, getCacheDir } = require('./config');
 const { VIEW_BYTES, FINGERPRINT_VERSION } = require('./fingerprint');
 const { QUALITY_VERSION } = require('./quality');
 
@@ -21,13 +21,15 @@ const WASM_PATH = path.join(__dirname, '../../node_modules/sql.js/dist/sql-wasm.
 const HEAD = 16;
 
 let db = null, dirty = false, bin = null, binEnd = 0, timer = null, ready = null, hooked = false;
-const dbPath  = () => path.join(getDataDir(), 'hash_cache.db');
-const binPath = () => path.join(getDataDir(), 'fingerprints.bin');
+const cacheDir = () => getCacheDir() || getDataDir();
+const timelinesDir = () => path.join(cacheDir(), 'timelines');      // of videos, see clips.js
+const dbPath  = () => path.join(cacheDir(), 'hash_cache.db');
+const binPath = () => path.join(cacheDir(), 'fingerprints.bin');
 
 async function init() {
   try {
     const SQL = await require('sql.js')({ locateFile: () => WASM_PATH });
-    fs.mkdirSync(getDataDir(), { recursive: true });
+    fs.mkdirSync(cacheDir(), { recursive: true });
     db = fs.existsSync(dbPath()) ? new SQL.Database(fs.readFileSync(dbPath())) : new SQL.Database();
     // Hashes of the matching method before version 2 are of no use any more
     db.run('DROP TABLE IF EXISTS file_hashes');
@@ -150,7 +152,21 @@ function close() {
 async function clear() {
   close();
   for (const p of [dbPath(), binPath()]) fs.rmSync(p, { force: true });
-  fs.rmSync(path.join(getDataDir(), 'timelines'), { recursive: true, force: true });   // of videos, see clips.js
+  fs.rmSync(timelinesDir(), { recursive: true, force: true });
+  await ensureInit();
+}
+
+/** Whether an earlier scan read this file as it is now. */
+const has = (file, mtime, size) => !!db && !!row('SELECT 1 AS yes FROM files WHERE path=? AND mtime=? AND size=?', [file, mtime, size]);
+
+/** Keep the cache in another folder from now on. save: makes the new folder the one cacheDir() gives. */
+async function moveTo(dir, save) {
+  close();
+  const from = [dbPath(), binPath(), timelinesDir()];
+  fs.mkdirSync(dir, { recursive: true });
+  for (const p of from) if (fs.existsSync(p)) fs.cpSync(p, path.join(dir, path.basename(p)), { recursive: true });
+  save();
+  for (const p of from) fs.rmSync(p, { recursive: true, force: true });
   await ensureInit();
 }
 
@@ -169,4 +185,4 @@ function stats() {
   return { count: row('SELECT COUNT(*) AS n FROM files', []).n, bytes: binEnd };
 }
 
-module.exports = { ensureInit, get, set, getQuality, setQuality, compact, clear, close, stats, codeOf, pathsOf };
+module.exports = { has, moveTo, timelinesDir, ensureInit, get, set, getQuality, setQuality, compact, clear, close, stats, codeOf, pathsOf };

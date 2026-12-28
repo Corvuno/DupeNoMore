@@ -7,27 +7,30 @@ const archiver = require('archiver');
 
 const configMgr  = require('../core/config');
 
-// ── Path safety: only serve files inside configured scan folders (or already
-// in a saved result). Prevents reading arbitrary disk paths via the file
-// endpoints, even though those are GET requests. ──────────────────────────────
-const pathMod = require('path');
+// ── Path safety: only serve files inside the scan folders, the folders of saved scans (a folder
+// can be off the list while its results are still there) and the app's trash. Prevents reading
+// arbitrary disk paths via the file endpoints, even though those are GET requests. ─────────────
+let _roots = { until: 0, list: [] };
+function allowedRoots() {
+  if (Date.now() > _roots.until) {
+    const cfg = configMgr.load();
+    const list = [...(cfg.folders || []).map(f => f.path), ...getResultFiles(configMgr.getScansDir(cfg)).flatMap(r => r.folders), ...scanManager.getAll().flatMap(s => s.folders), trashDir()];
+    _roots = { until: Date.now() + 2000, list: [...new Set(list.filter(Boolean).map(p => path.resolve(p)))] };
+  }
+  return _roots.list;
+}
 function isPathAllowed(filePath) {
   if (!filePath) return false;
-  let resolved;
-  try { resolved = pathMod.resolve(filePath); } catch { return false; }
-  const cfg = configMgr.load();
-  const roots = (cfg.folders || []).map(f => {
-    try { return pathMod.resolve(f.path); } catch { return null; }
-  }).filter(Boolean);
-  if (!roots.length) return false;
-  return roots.some(root => {
-    const rel = pathMod.relative(root, resolved);
-    return rel === '' || (!rel.startsWith('..') && !pathMod.isAbsolute(rel));
+  const resolved = path.resolve(filePath);
+  return allowedRoots().some(root => {
+    const rel = path.relative(root, resolved);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
   });
 }
 const scanManager= require('../core/scanManager');
-const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, filterGroups, saveOverrides, loadOverrides, saveDeselectedGroups, loadDeselectedGroups, saveReviewed, loadReviewed } = require('../core/results');
-const { LOOK_ONLY, mayChangeFiles, executeActions, getUndoLog, undo, getTrashStats, emptyTrash } = require('../core/actions');
+const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, dropMissing, saveChoicesOf, loadChoices, deleteChoices } = require('../core/results');
+const { LOOK_ONLY, run, undoRun, listRuns, runsAsText, rename, listTrash, emptyTrash, trashDir } = require('../core/actions');
+const { look } = require('../core/folderLook');
 const hashCache  = require('../core/hashCache');
 const ignoreList = require('../core/ignoreList');
 const relations  = require('../core/relations');
@@ -81,11 +84,60 @@ router.patch('/config', (req, res) => {
       return res.status(400).json({ error: 'Invalid config: expected JSON object' });
     if ('folders' in cfg && !Array.isArray(cfg.folders))
       return res.status(400).json({ error: 'Invalid config: folders must be array' });
+    if (cfg.settings) cfg.settings = { ...configMgr.load().settings, ...cfg.settings };
     configMgr.save(cfg);
+    _roots.until = 0;
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// What a folder holds under the given file rules, for the New scan page
+router.post('/folders/look', async (req, res) => {
+  const { path: dir, recursive, filters } = req.body || {};
+  if (!dir) return res.status(400).json({ error: 'path required' });
+  await hashCache.ensureInit();
+  res.json(await look(dir, recursive !== false, filters || {}));
+});
+
+// How much the app keeps, and where
+router.get('/storage', async (req, res) => {
+  await hashCache.ensureInit();
+  const cfg = configMgr.load(), dir = configMgr.getScansDir(cfg), list = getResultFiles(dir);
+  const cache = hashCache.stats(), trash = listTrash();
+  res.json({
+    scans: { path: dir, count: list.length, bytes: list.reduce((n, f) => { try { return n + fs.statSync(f.path).size; } catch { return n; } }, 0) },
+    cache: { path: path.dirname(hashCache.timelinesDir()), ...cache },
+    trash: { path: trashDir(), count: trash.length, bytes: trash.reduce((n, f) => n + f.size, 0) }
+  });
+});
+
+// Keep the scan results or the scan cache in another folder. What is there moves along.
+router.post('/storage', async (req, res) => {
+  const { what, path: dir } = req.body || {};
+  try {
+    if (!['scans', 'cache'].includes(what) || !dir || !path.isAbsolute(dir)) throw new Error('Give a whole path, such as D:\\DupeNoMore');
+    if (scanManager.getAll().some(s => ['running', 'paused'].includes(s.status))) throw new Error('Stop the scan first');
+    if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) throw new Error('That is a file, not a folder');
+    fs.mkdirSync(dir, { recursive: true });
+    const cfg = configMgr.load(), save = key => configMgr.saveApp({ ...cfg.settings, [key]: dir });
+    if (what === 'cache') {
+      await hashCache.ensureInit();
+      if (path.resolve(dir) !== path.resolve(path.dirname(hashCache.timelinesDir()))) await hashCache.moveTo(dir, () => save('cacheDir'));
+    } else {
+      const from = configMgr.getScansDir(cfg);
+      fs.mkdirSync(from, { recursive: true });
+      if (path.resolve(dir) !== path.resolve(from)) {
+        const names = fs.readdirSync(from).filter(f => /^((duplicates|imported|interim|filescan)_.*|views)\.json$/.test(f));
+        for (const f of names) fs.copyFileSync(path.join(from, f), path.join(dir, f));
+        save('scansDir');
+        for (const f of names) fs.rmSync(path.join(from, f), { force: true });
+      }
+    }
+    _roots.until = 0;
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 router.post('/config', (req, res) => {
@@ -160,12 +212,26 @@ router.get('/scans/:id', (req, res) => {
 router.post('/scans/:id/pause',  (req, res) => { scanManager.pause(req.params.id);   res.json({ ok: true }); });
 router.post('/scans/:id/resume', (req, res) => { scanManager.resume(req.params.id);  res.json({ ok: true }); });
 router.post('/scans/:id/abort',  (req, res) => { scanManager.abort(req.params.id);   res.json({ ok: true }); });
+// Look at what is found so far, and stop with that as the result. Both give the name of a result.
+router.post('/scans/:id/so-far', (req, res) => {
+  try { const filename = scanManager.soFar(req.params.id); filename ? res.json({ filename }) : res.status(404).json({ error: 'Nothing found yet' }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+router.post('/scans/:id/finish', (req, res) => {
+  try { const filename = scanManager.finish(req.params.id); filename ? res.json({ filename }) : res.status(404).json({ error: 'This scan is not running' }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
 router.delete('/scans/:id',      (req, res) => { scanManager.dismiss(req.params.id); res.json({ ok: true }); });
 
 // ─── Thumbnail ───────────────────────────────────────────────────────────────
 // Thumbnail cache in memory (path → jpeg buffer) — avoids re-extracting on every page load
 const _thumbCache = new Map();
-const MAX_THUMB_CACHE = 2000;
+const MAX_THUMB_BYTES = 200 * 1024 * 1024;
+let _thumbBytes = 0;
+// Always the whole picture. small: in rows and lists, wall: on the results page, full: to compare
+const SIZES = { small: [260, 72], wall: [900, 80], full: [1800, 90] };
+// What a browser can show as it is, for looking at every pixel
+const SHOWN_AS_IS = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp', '.gif': 'gif', '.avif': 'avif', '.bmp': 'bmp' };
 
 router.get('/thumbnail', async (req, res) => {
   const filePath = req.query.path;
@@ -174,8 +240,10 @@ router.get('/thumbnail', async (req, res) => {
   if (!fs.existsSync(filePath)) return res.status(404).end();
 
   // Zoomed-in and small pictures of one file are different pictures
-  const full = req.query.full === '1', second = Math.max(0, Number(req.query.at) || 0);      // at: a moment in a video
-  const key = (full ? 'full:' : '') + (second ? second + ':' : '') + filePath;
+  const size = SIZES[req.query.size] ? req.query.size : 'small', real = req.query.size === 'real', [edge, quality] = SIZES[size], second = Math.max(0, Number(req.query.at) || 0);      // at: a moment in a video
+  const mime = SHOWN_AS_IS[path.extname(filePath).toLowerCase()];
+  if (real && mime) return res.sendFile(path.resolve(filePath), { dotfiles: 'allow', headers: { 'Content-Type': 'image/' + mime } });
+  const key = [real ? 'real' : size, second, req.query.v || '', filePath].join(':');
   if (_thumbCache.has(key)) {
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -186,22 +254,18 @@ router.get('/thumbnail', async (req, res) => {
     const ffmpeg = findFfmpeg();
     let buf;
     if (isVideoFile(path.extname(filePath))) {
-      const png = ffmpeg && await frameAt(ffmpeg, filePath, second, full ? 1600 : 300);
+      const png = ffmpeg && await frameAt(ffmpeg, filePath, second, real ? 4000 : edge);
       if (!png) return res.status(204).end();
-      buf = await require('sharp')(png).jpeg({ quality: full ? 90 : 75 }).toBuffer();
+      buf = await require('sharp')(png).jpeg({ quality }).toBuffer();
     } else {
-      const small = image => (full
-        ? image.rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 })
-        : image.rotate().resize(300, 300, { fit: 'cover' }).jpeg({ quality: 75 })).toBuffer();
+      const small = image => (real ? image.rotate() : image.rotate().resize(edge, edge, { fit: 'inside', withoutEnlargement: true }))
+        .flatten({ background: '#808080' }).jpeg({ quality: real ? 95 : quality }).toBuffer();
       buf = (await withPicture(filePath, null, small, ffmpeg)).result;
     }
 
     // Cache it
-    if (_thumbCache.size >= MAX_THUMB_CACHE) {
-      const firstKey = _thumbCache.keys().next().value;
-      _thumbCache.delete(firstKey);
-    }
-    _thumbCache.set(key, buf);
+    if (buf.length < 2 * 1024 * 1024) { _thumbCache.set(key, buf); _thumbBytes += buf.length; }
+    for (const [first, old] of _thumbCache) { if (_thumbBytes <= MAX_THUMB_BYTES) break; _thumbCache.delete(first); _thumbBytes -= old.length; }
 
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -218,32 +282,30 @@ router.get('/results', (req, res) => {
   res.json(getResultFiles(configMgr.getScansDir(cfg)));
 });
 
+const nameNow = name => scanManager.nameNow(path.basename(name));
 function resultPath(filename, cfg) {
-  return path.join(configMgr.getScansDir(cfg), path.basename(filename));
+  return path.join(configMgr.getScansDir(cfg), nameNow(filename));
 }
 
 router.get('/results/:filename', (req, res) => {
   const cfg = configMgr.load();
   try {
-    const data = loadResult(resultPath(req.params.filename, cfg));
-    const overrides = loadOverrides(configMgr.getDataDir(), req.params.filename);
-    const deselectedGroups = loadDeselectedGroups(configMgr.getDataDir(), req.params.filename);
-    res.json({ ...data, overrides, deselectedGroups, ...loadReviewed(configMgr.getDataDir(), req.params.filename) });
+    const { groups, ...data } = loadResult(resultPath(req.params.filename, cfg));
+    // The page makes the groups itself, but those of a file scan or an older version it can't
+    res.json({ ...data, ...(Grouping.canRegroup(data) ? {} : { groups }), filename: nameNow(req.params.filename), chosen: loadChoices(configMgr.getDataDir(), nameNow(req.params.filename)) });
   } catch (e) { res.status(404).json({ error: e.message }); }
 });
 
 router.delete('/results/:filename', (req, res) => {
   const cfg = configMgr.load();
-  try { deleteResult(resultPath(req.params.filename, cfg)); res.json({ ok: true }); }
+  try { deleteResult(resultPath(req.params.filename, cfg)); deleteChoices(configMgr.getDataDir(), nameNow(req.params.filename)); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post('/results/:filename/filter', (req, res) => {
-  const cfg = configMgr.load();
-  try {
-    const r = filterGroups(resultPath(req.params.filename, cfg), req.body.type, req.body.value);
-    res.json(r);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+// Look on the disk which files of a result are gone, and leave them out from now on
+router.post('/results/:filename/missing', async (req, res) => {
+  try { res.json({ gone: await dropMissing(resultPath(req.params.filename, configMgr.load())) }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // Measure pictures of a result that the scan didn't, for Auto-select best
@@ -269,16 +331,13 @@ router.post('/results/:filename/view', (req, res) => {
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-router.post('/results/:filename/overrides', (req, res) => {
+router.post('/results/:filename/choices', express.json({ limit: '200mb' }), (req, res) => {
   try {
-    saveOverrides(configMgr.getDataDir(), req.params.filename, req.body.overrides);
-    if (Array.isArray(req.body.deselectedGroups)) {
-      saveDeselectedGroups(configMgr.getDataDir(), req.params.filename, req.body.deselectedGroups);
-    }
-    if (req.body.locked || req.body.decided) saveReviewed(configMgr.getDataDir(), req.params.filename, req.body);
-    res.json({ ok: true });
+    const rev = saveChoicesOf(configMgr.getDataDir(), nameNow(req.params.filename), req.body);
+    if (rev === null) return res.status(409).json({ error: 'This scan was changed in another window' });
+    res.json({ rev });
   }
-  catch (e) { res.status(500).json({ error: e.message }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ─── Export ──────────────────────────────────────────────────────────────────
@@ -355,44 +414,43 @@ router.get('/results/:filename/export/:format', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ─── Actions ─────────────────────────────────────────────────────────────────
-router.post('/results/:filename/actions', async (req, res) => {
-  const cfg = configMgr.load();
+// ─── Runs ────────────────────────────────────────────────────────────────────
+router.post('/results/:filename/run', express.json({ limit: '200mb' }), async (req, res) => {
   try {
-    const result = await executeActions(resultPath(req.params.filename, cfg), req.body.actionSpec, req.body.dryRun === true);
-    res.json(result);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+    if (!Array.isArray(req.body?.groups)) throw new Error('Nothing to run on');
+    res.json(await run(resultPath(req.params.filename, configMgr.load()), req.body));
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-router.get('/actions/undo-log', (req, res) => res.json(getUndoLog()));
-// US-070: Download action log as TXT
-router.get('/actions/undo-log/download', (req, res) => {
-  const log = getUndoLog();
-  const lines = ['DupeNoMore Action Log', '=' .repeat(40), ''];
-  log.forEach((e,i) => {
-    lines.push(`[${new Date(e.ts).toISOString()}] ${e.action.toUpperCase()}`);
-    lines.push(`  From: ${e.from}`);
-    if (e.to) lines.push(`  To:   ${e.to}`);
-    lines.push('');
-  });
-  if (!lines.length) lines.push('No actions in log.');
-  res.setHeader('Content-Disposition', 'attachment; filename="action-log.txt"');
-  res.setHeader('Content-Type', 'text/plain');
-  res.send(lines.join('\n'));
+const isOpen = open => name => !!open && nameNow(name) === nameNow(open);
+router.get('/runs', (req, res) => res.json(listRuns(isOpen(req.query.open))));
+router.get('/runs/text', (req, res) => {
+  res.setHeader('Content-Disposition', 'attachment; filename="dupenomore-runs.txt"');
+  res.type('text/plain').send(runsAsText());
 });
-router.post('/actions/undo/:index', (req, res) => {
-  try { res.json({ ok: true, restored: undo(parseInt(req.params.index, 10)) }); }
+router.post('/runs/:id/undo', async (req, res) => {
+  const cfg = configMgr.load();
+  try { 
+    const r = await undoRun(req.params.id, name => { const file = resultPath(name, cfg); return fs.existsSync(file) ? file : null; });
+    res.json({ ...r, open: !!r.result && isOpen(req.body?.open)(r.result) });
+  }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+router.post('/rename', (req, res) => {
+  const { result, list } = req.body || {};
+  if (!Array.isArray(list) || !list.every(f => f?.path && f?.name)) return res.status(400).json({ error: 'list of path and name required' });
+  try { res.json(rename(result ? resultPath(result, configMgr.load()) : null, list)); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ─── App trash ───────────────────────────────────────────────────────────────
-router.get('/trash/stats', (req, res) => res.json(getTrashStats()));
+router.get('/trash', (req, res) => res.json(listTrash()));
 router.delete('/trash', (req, res) => {
   try { res.json(emptyTrash()); } catch (e) { res.status(403).json({ error: e.message }); }
 });
 
 // ─── Cache & system ───────────────────────────────────────────────────────────
-router.get('/cache/stats', (req, res) => res.json(hashCache.stats()));
 router.delete('/cache', async (req, res) => {
   try {
     await hashCache.clear();
@@ -426,36 +484,6 @@ router.delete('/checkpoints/:checkpointId', (req, res) => {
   res.json({ ok: true });
 });
 
-// Save interim data as a result file (US-046)
-router.post('/results/save-interim', (req, res) => {
-  try {
-    const data   = req.body;
-    if (!data || !Array.isArray(data.groups)) return res.status(400).json({ error: 'Invalid interim data' });
-    const ts     = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const fn     = `interim_${ts}.json`;
-    const scansD = configMgr.getScansDir(configMgr.load());
-    if (!fs.existsSync(scansD)) fs.mkdirSync(scansD, { recursive: true });
-    fs.writeFileSync(path.join(scansD, fn), JSON.stringify(data, null, 2));
-    res.json({ filename: fn });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Interim results for a running scan (US-046)
-router.get('/scans/:id/interim', (req, res) => {
-  const scan = scanManager.get(req.params.id);
-  if (!scan) return res.status(404).json({ error: 'Scan not found' });
-  if (!scan.interimFile || !fs.existsSync(scan.interimFile))
-    return res.status(404).json({ error: 'No interim results yet' });
-  try {
-    const data = JSON.parse(fs.readFileSync(scan.interimFile, 'utf8'));
-    res.json(data);
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
 router.post('/restart', (req, res) => {
   res.json({ ok: true, message: 'Restarting…' });
   // Exit after response is sent — start.bat restart loop will relaunch
@@ -472,6 +500,12 @@ router.post('/ignore', (req, res) => {
   const groups = req.body.groups;
   if (!Array.isArray(groups) || !groups.every(g => Array.isArray(g?.paths))) return res.status(400).json({ error: 'Provide groups, each with its paths' });
   res.json({ ok: true, ...ignoreList.add(configMgr.getDataDir(), groups) });
+});
+
+router.post('/ignore/restore', (req, res) => {
+  const groups = req.body.groups;
+  if (!Array.isArray(groups) || !groups.every(g => Array.isArray(g?.paths))) return res.status(400).json({ error: 'Provide groups, each with its paths' });
+  res.json({ ok: true, total: ignoreList.restore(configMgr.getDataDir(), groups.map(g => g.paths)).length });
 });
 
 router.delete('/ignore', (req, res) => {
@@ -513,7 +547,7 @@ router.get('/relations', async (req, res) => {
 
 router.post('/relations', (req, res) => {
   const { kind, a, b, result } = req.body;
-  try { res.json({ known: knownIn(relations.mark(configMgr.getDataDir(), kind, a, b), result) }); }
+  try { const all = relations.mark(configMgr.getDataDir(), kind, a, b); res.json({ id: all.marks[all.marks.length - 1]?.id, known: knownIn(all, result) }); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -557,29 +591,6 @@ router.get('/stream', (req, res) => {
       'Accept-Ranges': 'bytes'
     });
     fs.createReadStream(filePath, { start: 0, end }).pipe(res);
-  }
-});
-
-// ─── Rename file (keep same directory, change filename) ──────────────────────
-router.post('/rename', (req, res) => {
-  const { filePath, newName } = req.body;
-  if (!filePath || !newName) return res.status(400).json({ error: 'filePath and newName required' });
-  if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
-
-  // Sanitize newName: no path separators, no dangerous chars
-  const safeName = newName.replace(/[/\\:*?"<>|]/g, '_');
-  const dir      = path.dirname(filePath);
-  const newPath  = path.join(dir, safeName);
-
-  if (fs.existsSync(newPath)) return res.status(409).json({ error: 'A file with that name already exists in the folder' });
-
-  try {
-    mayChangeFiles();
-    fs.renameSync(filePath, newPath);
-    console.log('[rename]', path.basename(filePath), '→', safeName);
-    res.json({ ok: true, oldPath: filePath, newPath });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
   }
 });
 
@@ -656,58 +667,6 @@ router.post('/scans/incremental', async (req, res) => {
     const id = await scanManager.start(cfg);
     res.json({ ok: true, id, message: 'Incremental scan started — existing hashes will be reused' });
   } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-
-// ─── US-073/074: Non-image file scan ─────────────────────────────────────────
-const fileScanJobs = new Map();
-
-router.post('/file-scan/start', async (req, res) => {
-  try {
-    const cfg = configMgr.load();
-    const spec = {
-      folders: cfg.folders,
-      extensions: req.body.extensions || [],
-      minSizeKB: req.body.minSizeKB || 0,
-      maxSizeMB: req.body.maxSizeMB || 0,
-      useMd5: req.body.useMd5 !== false,
-      useNameSimilarity: req.body.useNameSimilarity === true,
-      nameSimilarityThreshold: req.body.nameSimilarityThreshold || 80
-    };
-    const id = 'fs_' + Date.now();
-    const job = { id, status:'running', log:[], groupCount:0, result:null };
-    fileScanJobs.set(id, job);
-
-    const { scanFiles } = require('../core/fileScan');
-    scanFiles({ ...spec, onProgress:(phase,done,total,msg) => {
-      job.log.push({ ts: Date.now(), message: msg });
-    }}).then(r => {
-      job.status = 'done';
-      job.result = r;
-      job.groupCount = r.groups.length;
-      job.log.push({ ts: Date.now(), message: `Done: ${r.groups.length} groups found in ${r.totalFiles} files` });
-      // Save result
-      const scansDir = configMgr.getScansDir(cfg);
-      if (!fs.existsSync(scansDir)) fs.mkdirSync(scansDir, { recursive: true });
-      const fn = `filescan_${new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)}.json`;
-      fs.writeFileSync(path.join(scansDir, fn), JSON.stringify({
-        version:'1.0.0', scannedAt: new Date().toISOString(), isFileScan:true,
-        groupCount: r.groups.length, groups: r.groups
-      }, null, 2));
-      job.filename = fn;
-    }).catch(e => {
-      job.status = 'error'; job.error = e.message;
-      job.log.push({ ts: Date.now(), message: 'Error: ' + e.message });
-    });
-
-    res.json({ ok:true, id });
-  } catch(e) { res.status(500).json({ error: e.message }); }
-});
-
-router.get('/file-scan/:id', (req, res) => {
-  const job = fileScanJobs.get(req.params.id);
-  if (!job) return res.status(404).json({ error:'Job not found' });
-  res.json(job);
 });
 
 

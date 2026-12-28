@@ -75,10 +75,10 @@ describe('Choices', () => {
     expect(readJSON(file, {})).toEqual({ b: 1 });
   });
   test('a save without choices never wipes the ones that are there', () => {
-    const { saveOverrides, loadOverrides } = require('../../src/core/results');
-    saveOverrides(dir, 'r.json', { '/a': 'remove' });
-    expect(() => saveOverrides(dir, 'r.json', undefined)).toThrow();
-    expect(loadOverrides(dir, 'r.json')).toEqual({ '/a': 'remove' });
+    const { saveChoices, loadChoices } = require('../../src/core/results');
+    saveChoices(dir, 'r.json', { marks: { '/a': 'remove' } });
+    expect(() => saveChoices(dir, 'r.json', undefined)).toThrow();
+    expect(loadChoices(dir, 'r.json')).toEqual({ marks: { '/a': 'remove' } });
   });
 });
 

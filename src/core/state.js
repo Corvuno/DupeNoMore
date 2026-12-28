@@ -22,7 +22,8 @@ async function exportState(res) {
   // Add data/ files (config, cache, profiles, trash contents)
   if (fs.existsSync(dataDir)) {
     // Fingerprints are big and are simply taken again when missing
-    archive.directory(dataDir, 'data', entry => entry.name === 'fingerprints.bin' ? false : entry);
+    // Nor does the user's own: the trash holds pictures
+    archive.directory(dataDir, 'data', entry => entry.name === 'fingerprints.bin' || /^(\.trash|timelines)[\\/]/.test(entry.name) ? false : entry);
   }
 
   // Add scan result files
