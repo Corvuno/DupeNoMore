@@ -106,22 +106,34 @@ describe('Auto-select best', () => {
   });
 });
 
+test('the likeliest longer video is always looked at, others only when much points to them', () => {
+  const { worthChecking } = require('../../src/core/clips');
+  const g = (video, weight) => ({ video, start: 0, weight });
+  expect(worthChecking([g(4, 169), g(7, 160), g(4, 61)])).toEqual([g(4, 169), g(4, 61)]);
+  expect(worthChecking([g(4, 9000), g(7, 812), g(9, 299)])).toEqual([g(4, 9000), g(7, 812)]);
+  expect(worthChecking([])).toEqual([]);
+});
+
 // Needs ffmpeg, like the feature. The large test on real videos is tests/proof/clips.js.
-(findFfmpeg() ? test : test.skip)('finds a clip that was made smaller and mirrored, and not one from another film', async () => {
-  const { Matcher } = require('../../src/core/matcher');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-film-')), at = n => path.join(dir, n);
-  const ff = (...args) => execFileSync(findFfmpeg(), ['-nostdin', '-loglevel', 'error', ...args]);
+/** Two films of six drawings with a moving camera, and a smaller, mirrored part of the first from second 7 on. */
+function films(dir) {
+  const at = n => path.join(dir, n), ff = (...args) => execFileSync(findFfmpeg(), ['-nostdin', '-loglevel', 'error', ...args]);
   const art = path.join(__dirname, '../fixtures/genneration/images'), shots = fs.readdirSync(art).sort();
-  // Two films of six shots, the camera moving over a drawing in each
   const film = (name, from) => {
     const own = shots.slice(from, from + 6);
     ff(...own.flatMap(n => ['-i', path.join(art, n)]), '-filter_complex',
       own.map((_, k) => `[${k}]scale=640:-2,crop=640:360,setsar=1,zoompan=z='1+0.004*on':x='on*${2 + k % 3}':y=on:d=60:s=320x180:fps=15,setsar=1[s${k}]`).join(';') + ';' + own.map((_, k) => `[s${k}]`).join('') + `concat=n=${own.length}`, at(name));
   };
+  film('film.mp4', 0); film('other.mp4', shots.length - 6);
+  ff('-ss', '7', '-i', at('film.mp4'), '-t', '6', '-vf', 'hflip,scale=240:-2', at('part.mp4'));
+}
+
+(findFfmpeg() ? test : test.skip)('finds a clip that was made smaller and mirrored, and not one from another film', async () => {
+  const { Matcher } = require('../../src/core/matcher');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-film-')), at = n => path.join(dir, n);
   let matcher;
   try {
-    film('film.mp4', 0); film('other.mp4', shots.length - 6);
-    ff('-ss', '7', '-i', at('film.mp4'), '-t', '6', '-vf', 'hflip,scale=240:-2', at('part.mp4'));
+    films(dir);
     const list = ['film.mp4', 'other.mp4', 'part.mp4'].map(n => ({ path: at(n), size: 1, mtime: 1, video: true }));
     matcher = new Matcher();
     await matcher.read(list, null);
@@ -134,6 +146,49 @@ describe('Auto-select best', () => {
     expect(G.scoreOf(c)).toBeGreaterThanOrEqual(0.9);
     expect(pairs.filter(p => p.includes(at('part.mp4')))).toEqual([]);
   } finally { matcher?.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+(findFfmpeg() ? test : test.skip)('a scan stopped between its clips goes on without checking them again, and its bar never goes back', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-clipscan-')), at = path.join(dir, 'films');
+  fs.mkdirSync(at);
+  const fresh = () => {
+    jest.resetModules();
+    jest.doMock('../../src/core/config', () => ({ ...jest.requireActual('../../src/core/config'), getScansDir: () => path.join(dir, 'scans'), getDataDir: () => dir }));
+    return require('../../src/core/scanManager');
+  };
+  /** Run until done, or until stopAt(progress); every step of the bar on the way. */
+  const run = (m, start, stopAt) => new Promise((resolve, reject) => {
+    const bar = [], seen = ({ id, state: s }) => {
+      if (s.phase === 'compare' && s.status === 'running') bar.push({ ...s.progress });
+      const hit = stopAt?.(s.progress);
+      if (!hit && !['done', 'error'].includes(s.status)) return;
+      m.off('scan:any', seen);
+      if (hit) m.abort(id);
+      resolve({ id, s, bar });
+    };
+    m.on('scan:any', seen);
+    start().catch(reject);
+  });
+  try {
+    films(at);
+    const config = { folders: [{ path: at, active: true, recursive: true }], filters: { minSizeKB: 0, extensions: [], includeVideos: true }, settings: {}, scan: { scanType: 'images' } };
+    let m = fresh();
+    const first = await run(m, () => m.start(config), p => p.part === 'clips' && p.current === 1);
+    const { total } = first.bar.at(-1);
+    expect(total).toBe(2);
+    require('../../src/core/hashCache').close();
+
+    m = fresh();
+    m.restore();
+    const { s, bar } = await run(m, () => m.start(config, first.id));
+    expect(s.error).toBeNull();
+    expect(s.log.map(l => l.message)).toContain('2 places where a clip may come from, 1 of them already checked');
+    const parts = bar.filter(p => p.part === 'clips'), percents = bar.map(p => p.percent);
+    expect([parts[0].current, parts.at(-1).current]).toEqual([0, total]);
+    expect(percents).toEqual([...percents].sort((a, b) => a - b));
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'scans', path.basename(s.resultFile)), 'utf8')).clips).toHaveLength(1);
+    require('../../src/core/hashCache').close();
+  } finally { jest.dontMock('../../src/core/config'); jest.resetModules(); fs.rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
 (findFfmpeg() ? test : test.skip)('going through a video once gives the very pictures that jumping to them gives', async () => {

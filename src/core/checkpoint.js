@@ -77,6 +77,7 @@ class Steps {
     fs.ftruncateSync(this.fd, this.end);
     this.saved = Date.now();
   }
+  has(name) { return this.known.has(name); }
   async do(name, work) {
     if (this.known.has(name)) { const found = this.known.get(name); this.known.delete(name); return found; }
     const found = await work();

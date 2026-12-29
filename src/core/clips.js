@@ -300,6 +300,15 @@ function guesses(index, q, timeline) {
   return found.sort((x, y) => y.weight - x.weight).filter(g => g.weight >= Math.max(LEAST, most * FAINT)).slice(0, GUESSES).map(({ video, start, weight }) => ({ video, start, weight }));
 }
 
+const STRONG = 300;          // votes from which a place is looked at also when another one is likelier
+/**
+ * The guesses that are worth the time of verify(), which opens both videos again and again.
+ * The likeliest longer video always is. Of the others most are chance: among 24,212 pairs of a
+ * scan of 4,070 videos 137 were clips, and none of those had fewer votes than 812 unless it was
+ * the likeliest.
+ */
+const worthChecking = found => found.filter(g => g.video === found[0].video || g.weight >= STRONG);
+
 // ── Verify ───────────────────────────────────────────────────────────────────
 
 const PLACES = 8;            // moments of the clip that are held against the longer video
@@ -463,4 +472,4 @@ async function verify(bin, clip, long, start, length, again = true) {
     c: { look: mean('look'), detail: mean('detail'), spots: mean('spots'), colours: mean('colours'), partI: mean('partI'), partJ: mean('partJ'), turn, mirrored } };
 }
 
-module.exports = { isShorter, keptIn, keep, lookThrough, timelineOf, buildIndex, fillTable, guesses, verify, moment, TABLES };
+module.exports = { isShorter, keptIn, keep, lookThrough, timelineOf, buildIndex, fillTable, guesses, worthChecking, verify, moment, TABLES };

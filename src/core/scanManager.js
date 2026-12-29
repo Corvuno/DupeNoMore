@@ -338,6 +338,8 @@ class ScanManager extends EventEmitter {
       const had = before.reached || new Set((loadFiles(dataDir, state.id) || []).map(f => f.folderPath));
       const away = [...had].find(p => p && !fs.existsSync(p));
       if (away) throw new Error(missing(away));
+      // It first runs through what is known, so the bar starts there: where it was before would look stuck
+      state.progress = { phase: state.phase = 'collect', percent: 0, current: 0, total: 0 };
       this._log(state, 'Going on where the scan was');
     }
     state.reached = before?.reached || state.reached || folders.map(f => f.path).filter(p => fs.existsSync(p));
@@ -463,27 +465,39 @@ class ScanManager extends EventEmitter {
         this._log(state, `Looked through the videos in ${fmtDur(Date.now() - began)}`);
       }
 
-      clearInterval(ticker);
       state.time = null;
 
       // ── Phase 3: Compare ────────────────────────────────────────────────────
       this._setPhase(state, 'compare', `Comparing ${files.length - missed} files...`);
-      const from = Date.now();
+      const from = Date.now(), clips = videos > 1 && matcher.ffmpeg;
+      // The parts of comparing share one bar, so it never goes back. Clips take by far the longest
+      const upTo = clips ? [0, 25, 95, 100] : [0, 90, 90, 100];
+      const share = (part, done, total) => Math.round(upTo[part] + (upTo[part + 1] - upTo[part]) * (total ? done / total : 0));
       found = await matcher.compare((current, total) => {
-        this._setProgress(state, 'compare', Math.round(current / total * 100), current, total);
+        this._setProgress(state, 'compare', share(0, current, total), current, total);
         this._countSoFar(state);
         this._emit(state, 'progress');
       });
       this._log(state, `Compared in ${fmtDur(Date.now() - from)} (${matcher.compared || 0} pairs looked at closely)`);
 
       // ── Phase 4: Clips ──────────────────────────────────────────────────────
-      if (videos > 1 && matcher.ffmpeg) {
-        this._setPhase(state, 'compare', 'Looking for short clips inside longer videos...');
+      if (clips) {
+        this._log(state, 'Looking for short clips inside longer videos...');
+        this._setProgress(state, 'compare', share(1, 0, 1), 0, 0);
+        this._emit(state, 'progress');
         const began = Date.now();
-        found = { ...found, ...await matcher.clips((current, total) => {
-          this._setProgress(state, 'compare', Math.round(current / total * 100), Math.round(current / total * videos), videos);
+        found = { ...found, ...await matcher.clips((current, total, saved) => {
+          if (!current) {
+            this._log(state, `${total} places where a clip may come from${saved ? `, ${saved} of them already checked` : ''}`);
+            state.time = this._clock(state);
+            for (let k = saved + 1; k <= total; k++) state.time.add(k, {});      // each counts the same
+          }
+          state.time.done(current);
+          this._setProgress(state, 'compare', share(1, current, total), current, total);
+          state.progress.part = 'clips';
           this._emit(state, 'progress');
         }) };
+        state.time = null;
         this._log(state, `Found ${found.clips.length} clip${found.clips.length === 1 ? '' : 's'} of longer videos in ${fmtDur(Date.now() - began)}`);
       }
       found = this._wanted(state, files, found);
@@ -494,9 +508,9 @@ class ScanManager extends EventEmitter {
       const near = new Set([...found.same, ...found.pairs.filter(([, , ...p]) => Grouping.scoreOf([0, 0, ...p]) >= Grouping.FLOOR)].flatMap(([a, b]) => [a, b]));
       const alike = files.filter(f => near.has(f.path) && !f.video);
       if (alike.length) {
-        this._setPhase(state, 'compare', `Measuring the quality of ${alike.length} pictures that have a lookalike`);
+        this._log(state, `Measuring the quality of ${alike.length} pictures that have a lookalike`);
         const quality = await matcher.measure(alike, hashCache, (current, total) => {
-          this._setProgress(state, 'compare', Math.round(current / total * 100), current, total);
+          this._setProgress(state, 'compare', share(2, current, total), current, total);
           if (current % 25 === 0) this._emit(state, 'progress');
         });
         alike.forEach(f => { f.quality = quality.get(f.md5) || null; });
@@ -676,7 +690,7 @@ class ScanManager extends EventEmitter {
 
   /** The work ahead in reading: files no scan read before, and known videos that were never looked through. */
   _timeLeft(state, files, look) {
-    const time = new TimeLeft(() => (state.pausedAt || Date.now()) - (state.pausedFor || 0));
+    const time = this._clock(state);
     const kept = look ? keptIn(hashCache.timelinesDir()) : null;
     for (const f of files) {
       const code = hashCache.knows(f.path, f.mtime, f.size);
@@ -685,6 +699,7 @@ class ScanManager extends EventEmitter {
     }
     return time;
   }
+  _clock(state) { return new TimeLeft(() => (state.pausedAt || Date.now()) - (state.pausedFor || 0)); }
   _tellTime(state) { if (state.time) Object.assign(state.progress, state.time.look()); }
 
   _setProgress(state, phase, percent, current, total) {
