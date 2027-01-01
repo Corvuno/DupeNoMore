@@ -89,7 +89,7 @@ function buildPanel() {
 }
 /* One file per group stays: the best one, or by another rule. What you set yourself stays as it is */
 async function keepByRule(name, i) {
-  const list = shown(); if (!list.length) return;
+  const list = inSight(); if (!list.length) return;
   if (i === undefined && !await measured(list)) return;
   const mine = list.flatMap(paths).filter(p => S.own[p] && S.marks[p]).length;
   doMarks(() => i === undefined ? markBest(list) : markRule(list, 'r' + i), (i === undefined ? 'Best' : name) + ' kept' + (mine ? '. ' + n(mine, 'file') + ' you set yourself not changed' : ''));
@@ -112,27 +112,32 @@ function fitPanes() {
 }
 
 /* ── select: rules for each group, or a verb on a folder, a name, or everything ── */
-const targets = () => { const w = S.where.trim(), all = shown().flatMap(paths); if (!w) return all; const known = folderCounts().some(([d]) => d === w); return all.filter(p => known ? inFolder(p, w) : fits(p, w)); };
-function folderCounts() { const c = new Map(); for (const g of shown()) for (const p of paths(g)) { const d = folder(p); c.set(d, (c.get(d) || 0) + 1); } return [...c].sort((a, b) => b[1] - a[1]); }
+const targets = () => meant(inSight().flatMap(paths), S.where);
+function folderCounts() { const c = new Map(); for (const g of inSight()) for (const p of paths(g)) { const d = folder(p); c.set(d, (c.get(d) || 0) + 1); } return [...c].sort((a, b) => b[1] - a[1]); }
 function foldersMenu(b) {
   const set = v => () => { S.where = v; drawSelect(); $('#s-where').focus(); }, list = folderCounts();
-  menu(b, ['Which files in this portion', ['All of them', set(''), { on: !S.where, note: String(shown().reduce((a, g) => a + filesOf(g).length, 0)) }], null, ...list.slice(0, 40).map(([d, k]) => [d, set(d), { on: S.where === d, note: String(k) }])], { wide: true });
+  menu(b, ['Which files in this portion', ['All of them', set(''), { on: !S.where, note: String(inSight().reduce((a, g) => a + filesOf(g).length, 0)) }], null, ...list.slice(0, 40).map(([d, k]) => [d, set(d), { on: S.where === d, note: String(k) }])], { wide: true });
 }
 function verb(v) {
   const list = targets(), where = S.where.trim(); if (!list.length) return toast(where ? 'No file here fits ' + where + '.' : 'No files here.');
   if (v === 'lock') { const those = where ? list : list.filter(p => S.marks[p] === 'keep'); if (!those.length) return toast('No kept files to lock.'); return doMarks(() => those.forEach(lock), n(those.length, 'file') + ' kept and locked'); }
   if (v === 'unlock') { const those = list.filter(p => S.locked.has(p)); return doMarks(() => those.forEach(p => S.locked.delete(p)), n(those.length, 'file') + ' unlocked'); }
-  const free = list.filter(p => !S.locked.has(p)), words = { keep: 'Keep', remove: 'Remove', off: 'Unselected', turn: 'Inverted' };
-  doMarks(() => free.forEach(p => setMark(p, v === 'off' ? null : v === 'turn' ? (markOf(p) === 'keep' ? 'remove' : 'keep') : v)), words[v] + ': ' + n(free.length, 'file') + (free.length < list.length ? ', ' + (list.length - free.length) + ' locked, not changed' : ''));
+  const free = list.filter(p => !S.locked.has(p)), held = free.length < list.length ? ', ' + (list.length - free.length) + ' locked, not changed' : '', words = { keep: 'Keep', remove: 'Remove', off: 'Unselected', turn: 'Inverted' };
+  if (v === 'keep') {
+    const these = new Set(list), others = [...new Set(inSight().flatMap(paths))].filter(p => !these.has(p) && S.marks[p] === 'keep');
+    doMarks(() => keepThese(free)); const k = others.filter(p => S.marks[p] !== 'keep').length;
+    return saidMarks('Keep: ' + n(free.length, 'file') + held + (k ? '. ' + n(k, 'other file') + ' in these groups changed to Remove' : ''));
+  }
+  doMarks(() => free.forEach(p => setMark(p, v === 'off' ? null : v === 'turn' ? (markOf(p) === 'keep' ? 'remove' : 'keep') : v)), words[v] + ': ' + n(free.length, 'file') + held);
 }
 function drawSelect() {
-  const inp = $('#s-where'), list = targets(), locked = list.filter(p => S.locked.has(p)).length, where = S.where.trim(), dates = shown().some(g => filesOf(g).some(f => f.exif_date));
-  if (inp.value !== S.where) inp.value = S.where; inp.placeholder = 'all ' + list.length.toLocaleString('en') + ' files, or folder / name'; inp.title = where ? n(list.length, 'file') : '';
+  const inp = $('#s-where'), list = targets(), locked = list.filter(p => S.locked.has(p)).length, where = S.where.trim(), dates = inSight().some(g => filesOf(g).some(f => f.exif_date));
+  if (inp.value !== S.where) inp.value = S.where; inp.placeholder = 'all ' + list.length.toLocaleString('en') + ' files, or folder / name'; inp.title = (where ? n(list.length, 'file') + '. ' : '') + 'A folder means that folder only; add \\* for the folders in it too. * and ? work in names and folders.';
   $('.where span').textContent = where ? list.length : 'In'; $('.where').classList.toggle('set', !!where);
   $$('#rules button, #verbs button').forEach(b => { b.disabled = !list.length; });
-  $$('#rules button').slice(0, 9).forEach((b, i) => { const on = S.rule === (i ? 'r' + RULE_KEYS[i][1] : 'best'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.disabled = !shown().length || (i > 6 && !dates); if (i > 6) b.title = dates ? '' : 'None of these files has a camera date'; });
+  $$('#rules button').slice(0, 9).forEach((b, i) => { const on = S.rule === (i ? 'r' + RULE_KEYS[i][1] : 'best'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.disabled = !inSight().length || (i > 6 && !dates); if (i > 6) b.title = dates ? '' : 'None of these files has a camera date'; });
   const u = $('[data-v=unlock]'); u.textContent = locked ? 'Unlock ' + locked : 'Unlock'; u.disabled = !locked;
-  const all = shown().reduce((a, g) => { for (const p of paths(g)) { if (S.marks[p]) a[0]++; if (S.locked.has(p)) a[1]++; } return a; }, [0, 0]);
+  const all = inSight().reduce((a, g) => { for (const p of paths(g)) { if (S.marks[p]) a[0]++; if (S.locked.has(p)) a[1]++; } return a; }, [0, 0]);
   $('[data-pane=select] span').textContent = all[1] ? all[0] + ' selected, ' + all[1] + ' locked' : all[0] ? all[0] + ' selected' : 'nothing selected';
 }
 
@@ -199,16 +204,16 @@ function drawPanel() {
 const onPages = k => !S.batch && k > 1 && S.sheets.length > 1 ? ' on ' + S.sheets.length + ' pages' : '';
 const thePortion = k => S.batch ? 'these ' + n(S.batch.length, 'file') : k === 1 ? 'this group' : 'these ' + k.toLocaleString('en') + ' groups';
 function drawFoot() {
-  const list = shown(), all = pool(), files = list.reduce((a, g) => a + filesOf(g).length, 0), p = plan(list), on = active();
+  const whole = shown(), list = inSight(), shut = whole.length - list.length, all = pool(), files = whole.reduce((a, g) => a + filesOf(g).length, 0), p = plan(list), on = active();
   const foot = $('#foot'), k = list.length, moves = S.dest.keep === 'move', ripe = !p.untouched || moves, set = k - p.untouched, L = x => x.toLocaleString('en');
   const same = all.filter(isSame), spareSame = plan(same).remove.length;
   const dest = 'removed, ' + (S.dest.by ? 'set per match type' : { trash: 'to the trash', move: 'to ' + esc(S.dest.removeTo), delete: 'deleted permanently', nothing: 'not moved' }[S.dest.remove]);
   const mine = new Set(list), hidden = plan(all.filter(g => !mine.has(g))).remove.length;
   const note = p.none.length ? '<button data-do="none" class="warn">' + n(p.none.length, 'group') + ' with all files removed. Show</button>'
-    : [p.protect.length ? n(p.protect.length, 'file') + ' protected' : '', p.untouched && p.untouched < k && !moves ? n(p.untouched, 'group') + ' without selection not included' : ''].filter(Boolean).join(', ');
+    : [p.protect.length ? n(p.protect.length, 'file') + ' protected' : '', p.untouched && p.untouched < k && !moves ? n(p.untouched, 'group') + ' without selection not included' : '', shut ? n(shut, 'collapsed group') + ' not included' : ''].filter(Boolean).join(', ');
   const trashButton = '<button data-do="runs" aria-haspopup="menu">Trash ' + L(S.trash.count) + icon('down') + '</button>';
   foot.innerHTML = `
-  <div class="count"><h2>${S.batch ? n(files, 'file') : k === all.length ? L(k) + (k === 1 ? ' group' : ' groups') : L(k) + ' of ' + L(all.length) + ' groups'}</h2><span>${S.batch ? 'viewed separately' : on.length ? '' : L(files) + ' files'}</span>
+  <div class="count"><h2>${S.batch ? n(files, 'file') : whole.length === all.length ? L(whole.length) + (whole.length === 1 ? ' group' : ' groups') : L(whole.length) + ' of ' + L(all.length) + ' groups'}</h2><span>${S.batch ? 'viewed separately' : on.length ? '' : L(files) + ' files'}</span>
     <div class="count-b">${S.batch ? '' : on.length ? '<button data-do="all">Show all</button>' : ''}<button data-do="groups" aria-haspopup="menu">${S.batch ? 'Files' : 'Groups'}${icon('down')}</button></div></div>
   <div class="chips">${on.length && !S.batch ? on.map(([w], i) => '<button data-off="' + i + '" title="Clear this filter">' + esc(w) + icon('cross') + '</button>').join('') : '<span>' + (S.batch ? 'Group view' : 'No filters') + '</span>'}</div>
   <div class="deed">
@@ -229,7 +234,8 @@ function drawFoot() {
       same: () => tryRun(same, { dest: { remove: 'trash', keep: 'stay', by: null } }) })[b.dataset.do]?.();
   };
 }
-function doMarks(fn, words) { remember(); fn(); paint(); drawPanel(); Saver.soon(); if (words) toast(words + '.', 'Undo', () => { stepBack(); paint(); drawPanel(); Saver.soon(); }); }
+function doMarks(fn, words) { remember(); fn(); paint(); drawPanel(); Saver.soon(); if (words) saidMarks(words); }
+const saidMarks = words => toast(words + '.', 'Undo', () => { stepBack(); paint(); drawPanel(); Saver.soon(); });
 function takeNext() { if (!S.next) return; S.page = 0; takePortion(S.next); draw(true); Saver.soon(); }
 const runText = r => runWords(r.count, r);
 const undoLast = () => S.lastRun && undoThis(S.lastRun);
@@ -333,12 +339,12 @@ function renameFiles(list, words) {
 }
 function renameList() {
   const rows = [];
-  for (const g of shown()) if (!isClip(g) && !g.isOne && touched(g)) for (const set of AutoSelect.pictures(filesOf(g))) {
+  for (const g of inSight()) if (!isClip(g) && !g.isOne && touched(g)) for (const set of AutoSelect.pictures(filesOf(g))) {
     const stays = set.find(f => S.marks[f.path] === 'keep'); if (!stays) continue;
     const own = stemOf(base(stays.path)), names = [...new Set(set.filter(f => f !== stays).map(f => stemOf(base(f.path))))].filter(x => x !== own), to = Names.better(own, names);
     if (to !== null) rows.push({ kept: stays, names, to, on: !S.locked.has(stays.path) });      // a locked file only when you tick it
   }
-  if (!rows.length) return toast(shown().some(touched) ? 'No better names found for the kept files.' : 'Select which files to keep first.');
+  if (!rows.length) return toast(inSight().some(touched) ? 'No better names found for the kept files.' : 'Select which files to keep first.');
   const d = $('#ask'), count = () => { const k = rows.filter(r => r.on).length, y = $('[value=yes]', d); y.textContent = 'Rename ' + n(k, 'file'); y.disabled = !k; };
   ask({ title: 'Auto-rename', yes: 'Rename', body: '<div class="ren-top"><span>Kept files that can get a better name from a removed file</span><button type="button" data-all="1">Select all</button><button type="button" data-all="">Select none</button></div><ol class="ren">' + rows.map((r, i) => '<li><input type="checkbox"' + (r.on ? ' checked' : '') + ' data-i="' + i + '" aria-label="Rename ' + esc(base(r.kept.path)) + '"><img alt="" loading="lazy" src="' + imgOf(r.kept.path) + '"><span class="old" title="' + esc(r.kept.path) + '">' + (S.locked.has(r.kept.path) ? icon('lock') : '') + esc(base(r.kept.path)) + '</span>' + icon('right') + '<select data-n="' + i + '" aria-label="New name">' + r.names.map(x => '<option' + (x === r.to ? ' selected' : '') + ' value="' + esc(x) + '">' + esc(x + extOf(base(r.kept.path))) + '</option>').join('') + '</select></li>').join('') + '</ol>',
     wire: () => { d.classList.add('wide'); count(); $$('[data-i]', d).forEach(x => x.onchange = () => { rows[x.dataset.i].on = x.checked; count(); }); $$('[data-n]', d).forEach(x => x.onchange = () => { rows[x.dataset.n].to = x.value; });

@@ -26,11 +26,14 @@ const ReviewFilters = (() => {
   // The folder a file is in, whichever slash its path uses
   const folderOf = path => String(path || '').replace(/[\\/][^\\/]*$/, '');
 
-  // A path that starts with the text, or fits it as a whole with * and ? as wildcards
+  // A path that starts with the text, or with * and ? as wildcards: the folder fits it, or the folder with the name.
+  // The text may begin at any folder in the path. It has to end where the folder ends: *\Trips is not *\Trips\2019.
   function pathMatches(path, text) {
+    [path, text] = [path, text].map(x => x.replace(/\\/g, '/'));
     if (path.startsWith(text)) return true;
     const re = text.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-    return new RegExp('^' + re + '$', 'i').test(path);
+    const fits = new RegExp('(^|/)' + re.replace(/^\/|\/$/g, '') + '$', 'i');
+    return fits.test(path) || fits.test(folderOf(path));
   }
 
   function emptyFilters() {
