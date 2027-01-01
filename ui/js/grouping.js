@@ -346,6 +346,22 @@ const Grouping = (() => {
   }
   const fixedOf = result => ((canRegroup(result) ? result.fixed : result.groups) || []).map(withoutGone).filter(Boolean);
 
+  // What a file (node `other`) is next to the one its group is shown around, or null when that was never found
+  function beside(near, node, other, own, file) {
+    if (other === node) return { md5_match: true, score: 1 };
+    const pair = near.get(node)?.get(other); if (!pair) return null;
+    const first = pair.p[0] === node;
+    return { md5_match: false, score: pair.score, found: CHECKS.map(c => pair.p[c.at]),
+      overlap: first ? [pair.p[PART_B], pair.p[PART_A]] : [pair.p[PART_A], pair.p[PART_B]], differs: explain(pair.p, first, own, file) };
+  }
+
+  /** To show files next to another one than the first of their group: (own, file) => what file is next to own, or null. */
+  function viewer(result) {
+    const { near, copyOf } = read(result), at = new Map(result.files.map((f, i) => [f.path, i]));
+    const node = f => { const i = at.get(f.path); return copyOf.get(i) ?? i; };
+    return (own, file) => beside(near, node(own), node(file), own, file);
+  }
+
   /** The groups at a level, as the results page and the exports use them. */
   function groupsAt(result, level) {
     if (!canRegroup(result)) return fixedOf(result);
@@ -361,10 +377,8 @@ const Grouping = (() => {
       const matches = rest.map(i => {
         const { out: gone, ...file } = result.files[i], other = nodeOf(i);
         home.set(i, path);
-        if (other === node) return { ...file, ...which(i), md5_match: true, score: 1 };
-        const pair = near.get(node)?.get(other);
-        if (pair) return { ...file, ...which(i), md5_match: false, score: pair.score, found: CHECKS.map(c => pair.p[c.at]),
-          overlap: pair.p[0] === node ? [pair.p[PART_B], pair.p[PART_A]] : [pair.p[PART_A], pair.p[PART_B]], differs: explain(pair.p, pair.p[0] === node, source_info, file) };
+        const seen = beside(near, node, other, source_info, file);
+        if (seen) return { ...file, ...which(i), ...seen };
         // Joined by a mark, so perhaps only like another one in the group
         const like = nodes.filter(k => near.get(k)?.get(other)).sort((x, y) => near.get(y).get(other).score - near.get(x).get(other).score)[0];
         return { ...file, ...which(i), md5_match: false, score: like === undefined ? null : near.get(like).get(other).score,
@@ -430,7 +444,7 @@ const Grouping = (() => {
     return old.length ? Math.max(0, Math.round((1 - Math.min(...old) / 64) * 100)) : null;
   }
 
-  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, CHECKS, STANDARD, tidy, isStandard, numberAt, needFor, worthSaving, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, likeness, percent };
+  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, CHECKS, STANDARD, tidy, isStandard, numberAt, needFor, worthSaving, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, viewer, likeness, percent };
 })();
 
 if (typeof module !== 'undefined') module.exports = Grouping;

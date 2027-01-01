@@ -6,7 +6,7 @@ const { pair } = require('../helpers/pairs');
 
 // The page loads these as plain scripts that share their names
 const source = ['relations', 'grouping', 'autoselect', 'reviewFilters', 'names', 'state'].map(n => fs.readFileSync(path.join(__dirname, '../../ui/js', n + '.js'), 'utf8').replace("'use strict';", '')).join('\n');
-const page = () => new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, lock, markRule, markBest, stepBack, remember, plan, passes, emptyFilter, choices, takeChoices, dropFiles, leftOver, firstMarks };')(undefined);
+const page = () => new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, lock, markRule, markBest, stepBack, remember, plan, passes, emptyFilter, choices, takeChoices, dropFiles, leftOver, firstMarks, paths, wholeOf, leftOut };')(undefined);
 
 // a to d are one group; a is the largest, d the newest
 const sizes = { a: 40, b: 30, c: 20, d: 10 };
@@ -129,4 +129,42 @@ test('identical copies that you unselect stay that way, until you use a rule', (
   Object.assign(ui.S, ui.takeChoices(JSON.parse(JSON.stringify(ui.choices()))));
   ui.firstMarks(); expect(marks()).toBe('----');
   ui.markRule([g], NEWEST); expect(marks()).toBe('RRRK');
+});
+
+describe('the match filter goes by file', () => {
+  // a is the first. b and c are close to it, d is further away
+  const open = pairs => {
+    Object.assign(ui.SCAN, { pairs, live: true }); ui.S.level = 0.8; ui.S.rev++; ui.refilter();
+  };
+  const shown = (from, to = null) => { ui.S.f = { ...ui.emptyFilter(), from, to }; ui.refilter(); return ui.S.portion.map(x => ui.paths(x)); };
+  const apart = [pair(0, 1, 0.97), pair(0, 2, 0.95), pair(0, 3, 0.85), pair(1, 2, 0.95), pair(1, 3, 0.85), pair(2, 3, 0.85)];
+
+  test('a file outside the percentages is left out, and its group stays', () => {
+    open(apart);
+    expect(shown(null)).toEqual([[A, B, C, D]]);
+    expect(shown(90)).toEqual([[A, B, C]]);
+    expect(ui.leftOut(ui.S.portion[0])).toBe(1); expect(ui.paths(ui.wholeOf(ui.S.portion[0]))).toEqual([A, B, C, D]);
+    expect(shown(80, 89)).toEqual([[A, D]]);
+    expect(shown(98)).toEqual([]);
+    expect(shown(80)).toEqual([[A, B, C, D]]); expect(ui.leftOut(ui.S.portion[0])).toBe(0);
+  });
+
+  test('files that are like each other but not like the first are still shown', () => {
+    open([pair(0, 1, 0.97), pair(0, 2, 0.85), pair(0, 3, 0.85), pair(1, 2, 0.85), pair(1, 3, 0.85), pair(2, 3, 0.98)]);
+    expect(shown(90).sort()).toEqual([[A, B], [C, D]]);
+    expect(ui.S.portion.find(x => x.source === C).matches[0].score).toBeCloseTo(0.98);
+  });
+
+  test('a rule and a run take only the files that are shown', () => {
+    open(apart); shown(90);
+    ui.markRule(ui.S.portion, LARGEST); expect(marks()).toBe('KRR-');
+    expect(ui.plan(ui.S.portion).remove.map(f => f.path)).toEqual([B, C]);
+    shown(null); ui.setMark(D, 'remove'); shown(90);
+    expect(ui.plan(ui.S.portion).remove.map(f => f.path)).toEqual([B, C]);
+  });
+
+  test('the other filters look at what is left of a group', () => {
+    open(apart); ui.S.f = { ...ui.emptyFilter(), from: 90, count: new Set(['3-5']) }; ui.refilter(); expect(ui.S.portion).toHaveLength(1);
+    ui.S.f.count = new Set(['2']); ui.refilter(); expect(ui.S.portion).toHaveLength(0);
+  });
 });

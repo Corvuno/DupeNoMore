@@ -267,7 +267,8 @@ The way of working: filter to a portion of the groups, decide what to do with th
 ### US-041: Narrowing down
 
 **Acceptance Criteria:**
-- Filters on kind (identical files, similar, clips), lowest match, number of files, name or folder (* and ? work), size, type, known variants, and large files with few pixels
+- Filters on kind (identical files, similar, clips), match, number of files, name or folder (* and ? work), size, type, known variants, and large files with few pixels
+- The match filter goes by file: a file outside the percentages is left out, and the group stays with its other files as long as two are left. Files that are like each other but not like the first go on as a group of their own. The group says how many files are left out and can show them. What is left out is never in a run; ignoring or removing a group is about all of it
 - Filters on what is selected: nothing, anything, all kept, all removed, more than one kept
 - Every filter shows how many groups it would leave, and what is on can be taken off one by one or all together
 - Marking a file doesn't make its group disappear; the portion changes when a filter does
