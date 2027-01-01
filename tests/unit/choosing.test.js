@@ -6,7 +6,7 @@ const { pair } = require('../helpers/pairs');
 
 // The page loads these as plain scripts that share their names
 const source = ['relations', 'grouping', 'autoselect', 'reviewFilters', 'names', 'state'].map(n => fs.readFileSync(path.join(__dirname, '../../ui/js', n + '.js'), 'utf8').replace("'use strict';", '')).join('\n');
-const page = () => new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, lock, markRule, markBest, keepThese, meant, stepBack, remember, plan, passes, emptyFilter, choices, takeChoices, dropFiles, leftOver, firstMarks, paths, wholeOf, leftOut, viewOnly, leaveOnly };')(undefined);
+const page = () => new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, lock, markRule, markBest, keepThese, meant, stepBack, remember, plan, passes, emptyFilter, choices, takeChoices, dropFiles, firstMarks, paths, wholeOf, leftOut, viewOnly, leaveOnly, setOff, setOut, leftOver, gone, clearLeft, pairs, takePair, leavePair };')(undefined);
 
 // a to d are one group; a is the largest, d the newest
 const sizes = { a: 40, b: 30, c: 20, d: 10 };
@@ -228,4 +228,72 @@ test('after only the similar groups, the filters are as they were', () => {
 test('similar groups left open by an older version: only that filter goes', () => {
   ui.S.f.only = new Set(['gone']); ui.S.f.text = 'one'; ui.refilter(); expect(ui.S.portion).toEqual([]);
   ui.leaveOnly(); expect(ui.S.portion).toEqual([g]); expect(ui.S.f.text).toBe('one');
+});
+
+describe('folders that are off', () => {
+  // a and b are in /one, c and d in /two; e and f are another group, in /one/deep and /three
+  const open = () => {
+    ui = page();
+    const files = ['/one/a', '/one/b', '/two/c', '/two/d', '/one/deep/e', '/three/f'].map((p, i) => ({ path: p + '.jpg', md5: 'm' + i, size: 100 - i, mtime: 1000 + i }));
+    Object.assign(ui.SCAN, { files, pairs: [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3], [4, 5]].map(([i, j]) => pair(i, j, 0.98)), same: [], clips: [], scanConfig: { folders: ['/one', '/two', '/three'].map(path => ({ path, active: true })) } });
+    ui.indexFiles(); ui.refilter();
+  };
+  const seen = () => ui.S.portion.map(g => [g.source, ...g.matches.map(m => m.path)].map(p => p.slice(-5, -4)).join('') + (g.away ? '+' + g.away : ''));
+  const off = (...d) => { ui.setOff(d); ui.refilter(); };
+  beforeEach(open);
+
+  test('their files are out of the results, and a group with one file left says how many it has there', () => {
+    expect(seen().sort()).toEqual(['abcd', 'ef']);
+    off('/two'); expect(seen().sort()).toEqual(['ab+2', 'ef']);
+    off('/one'); expect(seen()).toEqual(['cd+2', 'f+1']);              // one file left comes last
+    off('/one', '/three'); expect(seen()).toEqual(['cd+2']);           // nothing in the folders that are on: not there
+    off(); expect(seen().sort()).toEqual(['abcd', 'ef']);
+  });
+
+  test('a folder in a scanned folder belongs to it', () => {
+    ui.S.f.where = 'diff'; ui.refilter(); expect(seen().sort()).toEqual(['abcd', 'ef']);
+    off('/two', '/three'); expect(seen()).toEqual([]);
+    ui.S.f.where = 'same'; ui.refilter(); expect(seen()).toEqual(['ab+2']);
+  });
+
+  test('a rule and a run only know the files that are there, and each scope keeps one', () => {
+    ui.markRule(ui.pool(), LARGEST); expect([ui.S.marks[A], ui.S.marks['/two/c.jpg']]).toEqual(['keep', 'remove']);
+    off('/one'); expect([ui.S.marks['/two/c.jpg'], ui.S.marks['/two/d.jpg'], ui.S.marks['/three/f.jpg']]).toEqual(['keep', 'remove', 'keep']);
+    expect(ui.plan(ui.S.portion).remove.map(f => f.path)).toEqual(['/two/d.jpg']);
+    off(); expect([ui.S.marks[A], ui.S.marks['/two/c.jpg']]).toEqual(['keep', 'remove']);
+  });
+
+  test('one-file groups: all go, or only those without files in folders that are off', () => {
+    ui.dropFiles([A, '/one/b.jpg', '/two/c.jpg']); off('/three'); expect(ui.leftOver()).toBe(2); expect(ui.gone()).toBe(1);
+    let back = ui.clearLeft(false); ui.refilter(); expect(seen()).toEqual(['e+1']); back(); ui.refilter(); expect(ui.leftOver()).toBe(2);
+    back = ui.clearLeft(true); off(); expect(seen()).toEqual([]);      // taken out as a whole
+    back(); ui.refilter(); expect(seen().sort()).toEqual(['d', 'ef']);
+  });
+
+  test('files that are gone from the disk are noticed in folders that are off too', () => {
+    off('/three'); ui.dropFiles(['/three/f.jpg']); off(); expect(seen().sort()).toEqual(['abcd', 'e']);
+  });
+
+  test('what a run finished in these folders is done here, and comes back with the other folders', () => {
+    off('/one'); ui.setMark('/two/d.jpg', 'remove'); ui.setOut?.(['/two/d.jpg'], true); ui.S.done.push(['/two/c.jpg', '/two/d.jpg']); ui.refilter();
+    expect(seen()).toEqual(['f+1']); off(); expect(seen().sort()).toEqual(['abc', 'ef']);
+  });
+
+  test('a picked file goes out of hand with its folder', () => {
+    ui.S.picked.add(A); ui.S.picked.add('/two/c.jpg'); off('/one'); expect([...ui.S.picked]).toEqual(['/two/c.jpg']);
+  });
+
+  test('undo never leaves a group with its kept file out of sight', () => {
+    ui.markRule(ui.pool(), LARGEST); ui.remember(); ui.setMark('/two/d.jpg', 'remove');
+    off('/one'); ui.stepBack(); expect([ui.S.marks['/two/c.jpg'], ui.S.marks['/two/d.jpg']]).toEqual(['keep', 'remove']);
+    off(); expect([ui.S.marks[A], ui.S.marks['/two/c.jpg']]).toEqual(['keep', 'remove']);
+  });
+
+  test('two folders against each other, and the way back', () => {
+    const all = ui.pairs().map(x => [x.a, x.b, x.list.length]); expect(all).toEqual([['/one', '/one', 1], ['/one', '/two', 1], ['/one', '/three', 1], ['/two', '/two', 1]]);
+    ui.S.f.text = 'e'; off('/two'); const [x] = ui.pairs().filter(x => x.b === '/three');
+    ui.takePair(x); expect(seen()).toEqual(['ef']); expect([...ui.S.off]).toEqual(['/two']);
+    ui.takePair({ a: '/one', b: '/one' }); expect(seen()).toEqual(['ab+2']);
+    ui.leavePair(); expect([[...ui.S.off], ui.S.f.text, ui.S.f.where, ui.S.pair]).toEqual([['/two'], 'e', null, null]);
+  });
 });

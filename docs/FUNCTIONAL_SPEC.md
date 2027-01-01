@@ -264,12 +264,18 @@ The way of working: filter to a portion of the groups, decide what to do with th
 - 25, 50, 100 or 250 groups a page, or all
 - A video shows a still and its length. A clip shows the moment it has in the longer video
 - "View group" shows one group alone, and the button on similar groups shows only those. Both have "Back to all groups" at the top, and Esc; the filters are as they were before
+- With several scanned folders, each group says which folder it is in or how many, and each picture says in which. Subfolders count as part of the folder that was scanned
+- The button on similar groups opens a box with those groups in it. There they can be viewed together, marked, or compared. Similar files that are in no group, and clips, have their own row
 
 ### US-041: Narrowing down
 
 **Acceptance Criteria:**
 - Filters on kind (identical files, similar, clips), match, number of files, name or folder (* and ? work), size, type, known variants, and large files with few pixels
 - The match filter goes by file: a file outside the percentages is left out, and the group stays with its other files as long as two are left. Files that are like each other but not like the first go on as a group of their own. The group says how many files are left out and can show them. What is left out is never in a run; ignoring or removing a group is about all of it
+- The kinds, "Same folder" and "Different folders" are always in sight. The other filters and the checks open beside the panel, so they push nothing away
+- The scanned folders are listed in the panel and can be folded away. Turning one off takes its files out of the results: they are not shown, counted, selected or in a run. The selection they had comes back with the folder
+- A group that has files in a folder that is off says how many and where. Groups with one file left because of that stand at the end
+- "Overview" shows how many groups each two folders share, and how many lie within one folder. A number opens those groups, with the next pair one click away, and the way back leaves filters and folders as they were
 - Filters on what is selected: nothing, anything, all kept, all removed, more than one kept
 - Every filter shows how many groups it would leave, and what is on can be taken off one by one or all together
 - Marking a file doesn't make its group disappear; the portion changes when a filter does
@@ -309,7 +315,8 @@ The way of working: filter to a portion of the groups, decide what to do with th
 ### US-045: Taking groups out of a scan
 
 **Acceptance Criteria:**
-- Remove empty and one-file groups; remove a group, a folder or all groups shown from this scan. They are listed under Exceptions and can be restored
+- Empty and one-file groups: the panel counts them and removes them in one go, and each has its own "Remove group". When some have files in folders that are off it says so first, and I choose: remove all, or skip those
+- Remove a group, a folder or all groups shown from this scan. They are listed under Exceptions and can be restored
 - "Check files on disk" takes out files that were deleted or moved outside the app. When a whole drive is missing it changes nothing and says so
 
 ---

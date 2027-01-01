@@ -41,7 +41,7 @@ const Places = (() => {
     const wall = $('#wall'), line = wall.getBoundingClientRect().top, top = $$('.sheet', wall).find(x => x.getBoundingClientRect().bottom > line + 20), all = kept.get('dnm-places', {});
     delete all[SCAN.file];                                   // the latest one goes last
     all[SCAN.file] = {
-      f: pack(S.f), before: S.f.only && S.before ? { ...S.before, f: pack(S.before.f) } : null, sort: S.sort, collapsed: [...collapsed], batch: S.batch,
+      f: pack(S.f), off: [...S.off], pair: S.pair && { ...S.pair, from: { off: S.pair.from.off, f: pack(S.pair.from.f) } }, before: S.f.only && S.before ? { ...S.before, f: pack(S.before.f) } : null, sort: S.sort, collapsed: [...collapsed], batch: S.batch,
       group: top?.dataset.g || null, offset: top ? Math.round(top.getBoundingClientRect().top - line) : 0,
     };
     for (const old of Object.keys(all).slice(0, -30)) delete all[old];
@@ -53,6 +53,7 @@ const Places = (() => {
   function use(file) {
     const was = kept.get('dnm-places', {})[file]; collapsed.clear(); if (!was?.f) return () => {};
     S.f = unpack(was.f); S.before = was.before ? { ...was.before, f: unpack(was.before.f) } : null;
+    setOff(was.off || []); S.pair = was.pair ? { ...was.pair, from: { off: was.pair.from.off, f: unpack(was.pair.from.f) } } : null;
     S.sort = SORTS[was.sort] ? was.sort : S.sort; (was.collapsed || []).forEach(g => collapsed.add(g));
     S.batch = was.batch?.every(p => fileAt.has(p) && !fileOf(p).out) ? was.batch : null; hold = true;
     return () => {
@@ -90,14 +91,14 @@ const Scans = {
     const [r, aside] = await Promise.all([API.getResult(file), API.get('/ignore')]);
     if (SCAN.file) Places.save();
     for (const k of Object.keys(SCAN)) delete SCAN[k];
-    const { known, chosen, level, checks, filename, ...rest } = r, was = S.f, before = S.before;
+    const { known, chosen, level, checks, filename, ...rest } = r, was = S.f, before = S.before, off = S.off;
     Object.assign(SCAN, { files: [], pairs: [], same: [], clips: [] }, rest, { file: filename, rev: chosen.rev || 0, checks: Grouping.isStandard(checks) ? null : checks, live: Grouping.canRegroup(r) });
     if (!SCAN.live) { delete SCAN.pairs; delete SCAN.files; SCAN.files = []; }
-    Object.assign(S, takeChoices(chosen), { level: level ?? Grouping.DEFAULT, known: known || null, f: emptyFilter(), page: 0, batch: null, before: null, where: '', next: null, picked: new Set(), dest: { ...S.dest, keep: 'stay' } });
+    Object.assign(S, takeChoices(chosen), { level: level ?? Grouping.DEFAULT, known: known || null, f: emptyFilter(), page: 0, batch: null, before: null, off: new Set(), grid: false, pair: null, where: '', next: null, picked: new Set(), dest: { ...S.dest, keep: 'stay' } });
     tiles.clear(); _key = ''; _pool = null; indexFiles(); takeAside(aside); firstMarks();
     // Versions before 2.8 could leave a group out of the run by its first file
     if (chosen.skipped?.length) { const left = new Set(chosen.skipped); S.out.push(...groups().filter(g => paths(g).some(p => left.has(p))).map(g => ({ paths: paths(g) }))); _pool = null; }
-    if (quiet && was) { S.f = was; S.before = before; }
+    if (quiet && was) { S.f = was; S.before = before; setOff(off); }
     const back = Places.use(filename); await loadRuns(); refilter(); Saver.opened(); Scan.seen(filename);
     await this.load(); go('results', quiet); back(); lookMissing(filename);
   },

@@ -4,9 +4,10 @@
 const SCAN = { files: [], pairs: [], same: [], clips: [], level: Grouping.DEFAULT, checks: null, file: null };
 const DEST = { remove: 'trash', removeTo: '', keep: 'stay', keepTo: '', by: null, tree: false, protect: [] };
 const S = {
-  level: Grouping.DEFAULT, open: ['checks', 'show', 'select'], per: 50, page: 0, where: '', families: new Map(),
+  level: Grouping.DEFAULT, folders: true, per: 50, page: 0, where: '', families: new Map(),
   f: null, sort: 'together', size: 2, details: false, panel: true,
   picked: new Set(), aside: [], ignored: [], known: null,
+  off: new Set(), grid: false, pair: null,
   batch: null, before: null, portion: [], sheets: [[]], dest: { ...DEST, protect: [] },
   runs: [], trash: { count: 0, bytes: 0 }, lastRun: null, next: null,
 };
@@ -14,7 +15,7 @@ const S = {
 const freshChoices = () => ({ marks: {}, own: {}, ruled: {}, rule: '', locked: new Set(), out: [], done: [], left: [], history: [] });
 Object.assign(S, freshChoices());
 const emptyFilter = () => ({ kinds: new Set(), from: null, to: null, count: new Set(), text: '', state: null,
-  min: null, max: null, unit: 'MB', sizeMode: 'any', types: new Set(), typeMode: 'any', heavy: false, times: 1.5, known: 'show', only: null });
+  min: null, max: null, unit: 'MB', sizeMode: 'any', types: new Set(), typeMode: 'any', heavy: false, times: 1.5, known: 'show', where: null, only: null });
 S.f = emptyFilter();
 const copyFilter = f => ({ ...f, kinds: new Set(f.kinds), count: new Set(f.count), types: new Set(f.types) });
 
@@ -24,7 +25,7 @@ const EXTRA = new Map();             // files that are shown but not in this res
 const fileOf = p => fileAt.get(p)?.[0] || EXTRA.get(p) || { path: p };
 const fixedGroups = () => SCAN.fixed || SCAN.groups || [];
 function indexFiles() {
-  fileAt.clear();
+  fileAt.clear(); _dirs = null;
   const put = f => { fileAt.has(f.path) ? fileAt.get(f.path).push(f) : fileAt.set(f.path, [f]); };
   SCAN.files.forEach(put);
   for (const g of fixedGroups()) { g.source_info = { ...g.source_info, path: g.source }; g.alsoLike ||= []; g.clips ||= []; g.isFixed = true; put(g.source_info); g.matches.forEach(put); }
@@ -68,11 +69,53 @@ const touched = g => filesOf(g).some(f => S.marks[f.path]);
 const markOf = p => S.marks[p] || 'keep';
 const keyOf = list => list.slice().sort().join('|');
 
+/* ── the folders that were scanned. A folder in one of them belongs to it ── */
+let _dirs = null;
+function dirs() {
+  if (!_dirs) { const list = [...new Set((SCAN.scanConfig?.folders || []).filter(f => f?.active !== false).map(f => f?.path || f).filter(p => typeof p === 'string'))]; _dirs = { list, near: list.map(d => [plainPath(d) + '/', d]).sort((a, b) => b[0].length - a[0].length), at: new Map() }; }
+  return _dirs.list;
+}
+/* The scanned folder a file is in: the nearest one, when one scanned folder lies in another */
+function dirOf(p) {
+  dirs(); let d = _dirs.at.get(p); if (d === undefined) { const x = plainPath(p); _dirs.at.set(p, d = _dirs.near.find(([start]) => x.startsWith(start))?.[1] || ''); } return d;
+}
+const dirsOf = g => [...new Set(paths(g).map(dirOf))];
+/* Its short name: the last part, with the one above it when two are called the same */
+function dirName(d) {
+  const part = (x, k) => x.split(/[\\/]/).filter(Boolean).slice(-k).join(x.includes('\\') ? '\\' : '/'), same = dirs().filter(x => x !== d);
+  for (let k = 1; k < 9; k++) if (!same.some(x => part(x, k).toLowerCase() === part(d, k).toLowerCase())) return part(d, k) || d; return d;
+}
+
 /* Everything of this scan that is still to do, worked out once per change */
-let _pool = null, _home = null;
+let _pool = null, _all = null, _home = null;
 const homeOf = p => { if (!_home || _home.of !== _pool) { _home = new Map(); pool().forEach(g => paths(g).forEach(x => _home.set(x, g))); _home.of = _pool; } return _home.get(p); };
 function pool() {
   if (_pool) return _pool;
+  _all = everything(); return _pool = S.off.size ? within(_all, p => !S.off.has(dirOf(p))) : _all;
+}
+/* With the folders that are off as well */
+const inAll = () => { pool(); return _all; };
+/* Only the files in some folders. A group without any is not there; one with a single file left is, and it knows how many
+   it has elsewhere (away). full: the group as it is in all folders */
+const doneLists = () => { const at = new Map(); S.done.forEach((d, i) => d.forEach(p => at.has(p) ? at.get(p).push(i) : at.set(p, [i]))); return at; };
+function within(list, sees, done = doneLists()) {
+  const now = new Map(), out = [];
+  for (const g of list) {
+    const files = filesOf(g), stay = files.filter(f => sees(f.path)), near = g.alsoLike.length + g.clips.length; if (!stay.length) continue;
+    let v = g; const away = files.length - stay.length;
+    if (away && done.get(stay[0].path)?.some(i => stay.every(f => done.get(f.path)?.includes(i)))) continue;      // dealt with here, the rest is for another time
+    if (away || near) v = { ...g, full: g, away };
+    if (away) Object.assign(v, { source: stay[0].path, source_info: stay[0], matches: stay.slice(1), files: null, least: undefined }, stay.length < 2 ? { isOne: true, confidenceLabel: 'one' } : {});
+    now.set(g.source, v); out.push(v);
+  }
+  for (const v of out) if (v.full) {
+    const mine = new Set(paths(v)), link = x => ({ ...x, group: x.group && now.get(x.group)?.source });
+    v.alsoLike = v.alsoLike.filter(x => sees(x.path)).map(x => ({ ...link(x), like: mine.has(x.like) ? x.like : v.source }));
+    v.clips = v.clips.filter(x => sees(x.path)).map(x => ({ ...link(x), of: mine.has(x.of) ? x.of : v.source }));
+  }
+  return out;
+}
+function everything() {
   const index = lists => { const m = new Map(); lists.forEach((l, i) => l.forEach(p => { if (!m.has(p)) m.set(p, []); m.get(p).push(i); })); return m; };
   const aside = index(S.aside.map(a => a.paths)), out = index(S.out.map(o => o.paths)), done = index(S.done);
   // in one list with at least `least` of its files
@@ -81,15 +124,27 @@ function pool() {
   // What is left of a group when the rest was ignored or is gone from the disk
   const inGroup = S.left.length ? new Set(groups().flatMap(paths)) : null;
   for (const p of S.left) if (p && !inGroup.has(p) && fileAt.has(p) && !fileOf(p).out) { const f = { ...fileOf(p), path: p, isSource: true }; list.push({ id: 'one' + p, source: p, source_info: f, files: [f], matches: [], alsoLike: [], clips: [], confidenceLabel: 'one', isOne: true }); }
-  return _pool = list;
+  return list;
 }
 /* Take files out of the results, and remember which groups that leaves with one file, or with none */
 function dropFiles(gone) {
-  const g0 = new Set(gone), hit = pool().filter(g => paths(g).some(p => g0.has(p)));
+  const g0 = new Set(gone), hit = inAll().filter(g => paths(g).some(p => g0.has(p)));
   setOut(gone, true); gone.forEach(p => S.picked.delete(p));
   hit.forEach(g => { const rest = paths(g).filter(p => !g0.has(p)); if (rest.length < 2) S.left.push(rest[0] || null); }); _pool = null;
 }
-const leftOver = () => pool().filter(g => g.isOne).length + S.left.filter(p => !p).length;
+/* Groups with one file left, or none. Of some the other files are only in folders that are off */
+const isAway = g => !!g.isOne && !!g.away;
+const gone = () => pool().filter(g => g.isOne && !g.away).length + S.left.filter(p => !p).length;
+const leftOver = () => gone() + pool().filter(isAway).length;
+/* Takes them out; with all, also those with files in folders that are off, as a whole. Gives the way back */
+function clearLeft(all) {
+  const left = S.left, more = all ? pool().filter(isAway).map(g => ({ paths: paths(wholeOf(g)) })) : [];
+  S.left = left.filter(p => p && S.off.has(dirOf(p))); S.out.unshift(...more);
+  return () => { S.left = left; S.out = S.out.filter(o => !more.includes(o)); };
+}
+/* Which folders are on. What a rule keeps is worked out again over the files that are there now, and a picked file goes
+   out of hand with its folder */
+function setOff(off, stay) { S.off = new Set([...off].filter(d => dirs().includes(d))); S.picked = new Set([...S.picked].filter(p => !S.off.has(dirOf(p)))); if (!stay) S.pair = null; _pool = null; firstMarks(); }
 
 const inCount = { '1': k => k < 2, '2': k => k === 2, '3-5': k => k > 2 && k < 6, '6+': k => k > 5 };
 const states = {
@@ -133,7 +188,7 @@ function cutGroup(g, from, to, view) {
   }
   return out;
 }
-const wholeOf = g => g.whole || g;
+const wholeOf = g => { const w = g.whole || g; return w.full || w; };
 const leftOut = g => g.whole ? filesOf(g.whole).length - filesOf(g).length : 0;
 /* All groups of a list that pass, cut to the files that do */
 const passing = (all, f) => cut(all, f).filter(g => passes(g, f));
@@ -146,7 +201,8 @@ const TESTS = {
   size: (g, f) => { const m = f.unit === 'MB' ? 1048576 : 1024; return ReviewFilters.groupPasses(filesOf(g), { name: '', types: new Set(), sizeMin: f.min === null ? null : f.min * m, sizeMax: f.max === null ? null : f.max * m, sizeMode: f.sizeMode }); },
   types: (g, f) => ReviewFilters.groupPasses(filesOf(g), { name: '', sizeMin: null, sizeMax: null, types: f.types, typeMode: f.typeMode }),
   heavy: (g, f) => !f.heavy || heavier(g, f.times),
-  only: (g, f) => !f.only || f.only.has(g.source),
+  where: (g, f) => !f.where || (!g.isOne && (f.where === 'same') === (dirsOf(g).length < 2)),
+  only: (g, f) => !f.only || f.only.has(wholeOf(g).source),
   known: (g, f) => f.known === 'show' || (f.known === 'only') === !!g.variants,
 };
 /* A part of the name or of the folder, * and ? work */
@@ -182,6 +238,7 @@ function refilter() {
     const at = new Map(); list.forEach((g, i) => { if (!at.has(g.fam ?? g)) at.set(g.fam ?? g, i); });
     const place = new Map(list.map((g, i) => [g, at.get(g.fam ?? g) * 1e6 + i])); list.sort((a, b) => place.get(a) - place.get(b));
   }
+  if (S.off.size) list.sort((a, b) => isAway(a) - isAway(b));       // what is left of groups with files in folders that are off comes last
   S.portion = list; S.sheets = sheetsOf(list); S.page = Math.max(0, Math.min(S.page, S.sheets.length - 1));
 }
 /* Groups that hold pictures like those in another one: a set that got scattered */
@@ -211,8 +268,10 @@ function shown() {
 
 /* ── marks: a rule (Best, Largest file) lies underneath, what you set yourself lies on top ── */
 const marksNow = () => ({ marks: { ...S.marks }, own: { ...S.own }, ruled: { ...S.ruled }, rule: S.rule });
-function remember() { S.history.push(JSON.stringify([marksNow(), [...S.locked]])); if (S.history.length > 200) S.history.shift(); }
-function stepBack() { const was = S.history.pop(); if (!was) return false; const [m, l] = JSON.parse(was); Object.assign(S, m); S.locked = new Set(l); return true; }
+function remember() { S.history.push(JSON.stringify([marksNow(), [...S.locked], [...S.off]])); if (S.history.length > 200) S.history.shift(); }
+function stepBack() { const was = S.history.pop(); if (!was) return false; const [m, l, off] = JSON.parse(was); Object.assign(S, m); S.locked = new Set(l);
+  if (String(off) !== String([...S.off])) firstMarks();      // other folders were on then: a kept file can be out of sight now
+  return true; }
 /* Your own mark, or no mark: on this file alone, and a rule that was used before never changes it.
    A locked file is kept, whatever is tried around it */
 function setMark(p, m) {
@@ -287,7 +346,7 @@ const PICK = { best: set => AutoSelect.best(set), same: set => AutoSelect.named(
 /* Byte for byte copies are settled from the start. After regrouping every rule goes again over what it was used on: a
    group that fell apart could be left without a file to keep */
 function firstMarks() {
-  for (const g of groups()) {
+  for (const g of S.off.size ? within(groups(), p => !S.off.has(dirOf(p))) : groups()) {
     if (isSame(g) && !g.isFixed && paths(g).some(p => !S.marks[p] && !S.own[p])) paths(g).forEach(p => { S.ruled[p] ??= 'same'; });
     if (paths(g).some(p => S.ruled[p])) settle(g);
   }
@@ -364,7 +423,7 @@ async function undoRun(id) {
   if (!r.open) return r;
   setOut(r.back.filter(p => !S.ignored.includes(p)), false);
   if (r.names.length) renamed(r.names);
-  Object.assign(S, takeChoices(r.chosen)); SCAN.rev = r.chosen.rev;      // as they were, where nothing else was chosen since
+  Object.assign(S, takeChoices(r.chosen)); SCAN.rev = r.chosen.rev; firstMarks();      // as they were, where nothing else was chosen since
   S.next = null; refilter(); Saver.soon();
   return r;
 }
@@ -407,12 +466,34 @@ function takePortion(p) { S.f = p.onTop ? { ...S.f, ...p.change } : { ...emptyFi
 /* Only the groups that resemble each other, and the way back to the filters as they were */
 function viewOnly(list, from) {
   if (!S.f.only) S.before = { f: copyFilter(S.f), group: from.source };
-  S.f = { ...emptyFilter(), only: new Set(list.map(g => g.source)) }; S.batch = null; S.page = 0; refilter();
+  S.f = { ...emptyFilter(), only: new Set(list.map(g => wholeOf(g).source)) }; S.batch = null; S.page = 0; refilter();
 }
 function leaveOnly() {
   const was = S.before; S.before = null; S.f = was ? was.f : { ...S.f, only: null }; refilter();
   const at = was ? pageOf(was.group) : -1; S.page = Math.max(0, at); return at < 0 ? null : onPage().find(g => g.source === was.group);
 }
+
+/* ── folders against each other: which two hold the same pictures. Each group counts once for every two it is in ── */
+function pairs() {
+  const off = S.pair ? new Set(S.pair.from.off) : S.off, list = dirs().filter(d => !off.has(d)), at = new Map(list.map((d, i) => [d, i])), out = new Map(), done = doneLists();
+  for (const g of inAll()) {
+    const has = new Map(); for (const p of paths(g)) { const i = at.get(dirOf(p)); if (i !== undefined) has.set(i, (has.get(i) || 0) + 1); }
+    const here = [...has.keys()].sort((a, b) => a - b);
+    here.forEach((i, k) => here.slice(k).forEach(j => {
+      if (i === j && has.get(i) < 2) return; const a = list[i], b = list[j];
+      if (!within([g], p => { const d = dirOf(p); return d === a || d === b; }, done).length) return;
+      const key = i + ' ' + j; if (!out.has(key)) out.set(key, { a, b, list: [] }); out.get(key).list.push(g);
+    }));
+  }
+  return [...out.values()].sort((x, y) => y.list.length - x.list.length || dirs().indexOf(x.a) - dirs().indexOf(y.a));
+}
+/* One pair: only those two folders, and the groups that are in both. from: the folders and filters as they were */
+function takePair({ a, b }) {
+  const from = S.pair?.from || { off: [...S.off], f: copyFilter(S.f) };
+  setOff(dirs().filter(d => d !== a && d !== b), true); S.pair = { a, b, from };
+  S.f = { ...emptyFilter(), where: a === b ? 'same' : 'diff' }; S.batch = null; S.next = null; S.page = 0; refilter();
+}
+function leavePair() { const was = S.pair.from; S.f = copyFilter(was.f); setOff(was.off); S.batch = null; S.page = 0; refilter(); }
 
 /* The filters that are on, as [words, how to take it off] */
 function active() {
@@ -425,6 +506,7 @@ function active() {
   if (f.min !== null || f.max !== null) put((f.min ?? 0) + (f.max === null ? ' ' + f.unit + ' and up' : ' to ' + f.max + ' ' + f.unit), () => { f.min = f.max = null; });
   if (f.types.size) put([...f.types].join(', ').toUpperCase(), () => f.types.clear());
   if (f.heavy) put('Fewer pixels, larger file', () => { f.heavy = false; });
+  if (f.where) put(f.where === 'same' ? 'Same folder' : 'Different folders', () => { f.where = null; });
   if (f.only) put('Similar groups', () => { f.only = null; });
   if (f.known !== 'show') put('Known variants: ' + (f.known === 'only' ? 'only' : 'hidden'), () => { f.known = 'show'; });
   return out;

@@ -30,6 +30,8 @@ function drawWall(top) {
   const wall = $('#wall'), list = onPage(), at = wall.scrollTop, had = document.activeElement?.dataset?.p, W = wall.clientWidth - 24;
   if (tiles.size > 3000) tiles.clear();
   _see?.disconnect(); _see = new IntersectionObserver(es => { const rows = es.filter(e => e.isIntersecting).map(e => e.target); rows.forEach(fill); if (rows.length) paint(); }, { root: wall, rootMargin: '900px 0px' });
+  for (const x of [$('#p-select'), $('#foot')]) x.inert = S.grid;
+  if (S.grid) return drawGrid(wall);
   if (!list.length) { wall.replaceChildren(emptyScreen()); wall.scrollTop = 0; return; }
   const out = document.createDocumentFragment(), byFam = S.sort === 'together' && !S.batch;
   for (let i = 0; i < list.length;) {
@@ -117,9 +119,11 @@ const relearn = async () => { const file = SCAN.file; if (file) knowNow((await A
 function sheet(g, rows) {
   const s = document.createElement('section'), files = filesOf(g), a = shares(g.matches), lo = Math.min(...a), hi = Math.max(...a);
   s.className = 'sheet'; s.dataset.g = g.source;
-  const how = g.isBatch ? 'viewed separately' : isClip(g) ? 'Clips and their longer video' : isSame(g) ? 'Identical files' : a.length ? (!lo ? 'Up to ' + hi : lo === hi ? lo : lo + ' to ' + hi) + '% match' : g.isOne ? 'the other files are gone' : 'Merged manually';
-  const near = g.alsoLike.length + g.clips.length, can = canMark(g), here = files.length > 1 && new Set(files.map(f => plainPath(folder(f.path)))).size === 1, B = (d, w, t = '') => '<button data-g-do="' + d + '"' + (t ? ' title="' + t + '"' : '') + '>' + w + '</button>';
-  s.innerHTML = '<header><span class="how">' + files.length + (files.length === 1 ? (isClip(g) ? ' video' : ' file') : isClip(g) ? ' videos' : ' files') + '<em>' + how + '</em>' + (g.variants ? '<em>' + n(g.variants, 'variant') + '</em>' : '') + (here ? '<em title="' + esc(folder(files[0].path)) + '">same folder</em>' : '') + '</span>'
+  const how = g.isBatch ? 'viewed separately' : isClip(g) ? 'Clips and their longer video' : isSame(g) ? 'Identical files' : a.length ? (!lo ? 'Up to ' + hi : lo === hi ? lo : lo + ' to ' + hi) + '% match' : g.isOne ? (g.away ? '' : 'the other files are gone') : 'Merged manually';
+  const near = g.alsoLike.length + g.clips.length, can = canMark(g), inDirs = dirsOf(g), off = g.away ? dirsOf(g.full).filter(d => S.off.has(d)) : [], several = inDirs.length > 1, here = files.length > 1 && dirs().length > 1 && !several, B = (d, w, t = '') => '<button data-g-do="' + d + '"' + (t ? ' title="' + t + '"' : '') + '>' + w + '</button>';
+  s.innerHTML = '<header><span class="how">' + files.length + (files.length === 1 ? (isClip(g) ? ' video' : ' file') : isClip(g) ? ' videos' : ' files') + '<em>' + how + '</em>' + (g.variants ? '<em>' + n(g.variants, 'variant') + '</em>' : '') + (here ? '<em title="' + esc(inDirs[0]) + '">' + esc(dirName(inDirs[0])) + '</em>' : several ? '<em class="apart" title="' + esc(inDirs.join('\n')) + '">' + inDirs.length + ' folders</em>' : '') + '</span>'
+    + (g.away ? '<span class="away" title="' + esc(off.join('\n')) + '">' + 'Off: ' + g.away + ' more in ' + (off.length === 1 ? esc(dirName(off[0])) : off.length + ' folders') + '</span>' : '')
+    + (g.isOne ? '<button class="rm1" data-g-do="drop" title="Take this group out of this scan. The file stays where it is">Remove group</button>' : '')
     + (leftOut(g) ? '<button class="like" data-g-do="whole" title="Files the match filter leaves out. Show the whole group">' + leftOut(g) + ' more in this group</button>' : '')
     + (near ? '<button class="like" data-g-do="like">' + near + ' similar elsewhere</button>' : '')
     + (g.isBatch ? '' : '<span class="g-tools">' + B('best', 'Best') + B('off', 'Unselect') + B('later', 'Ignore group', 'Hide this group. Restore it under Exceptions') + B('only', 'View group', 'Show only this group') + (can && files.length > 1 ? '<i></i><span>Mark all as</span><button class="as" data-g-do="as" aria-haspopup="menu">Mark all as' + icon('down') + '</button>' + B('duplicate', 'Duplicates', 'Mark all as duplicates, in every scan') + B('variant', 'Variants', 'Mark all as variants, in every scan') + B('unrelated', 'Not related', 'Mark all as not related, in every scan') : '') + '<button class="icon" data-g-do="more" aria-haspopup="menu" title="More" aria-label="More for this group">' + icon('dots') + '</button></span>') + '</header>';
@@ -136,7 +140,7 @@ function sheet(g, rows) {
         : [...(f.width ? ['<span class="' + differs(px, px[i]) + '">' + f.width + '×' + f.height + '</span>'] : []), '<span class="' + differs(sizes, sizes[i]) + '">' + mb(f.size) + '</span>', ...(worth[i] && w > 200 ? ['<span class="' + (worth[i] === 'best quality' ? 'more' : 'less') + '">' + worth[i] + '</span>'] : [])];
       const A = (d, ic, word, tip, cls = '') => '<button data-do="' + d + '" tabindex="-1" class="' + cls + '" title="' + tip + '" aria-label="' + tip + '">' + icon(ic) + '<span>' + word + '</span></button>';
       $('figcaption', t).innerHTML = '<div class="c1"><button class="mk" data-do="mark" tabindex="-1"></button>' + longName(f.path) + '</div>'
-        + '<div class="c2">' + (f.picture ? '<span class="var">Variant ' + f.picture + '</span>' : '') + facts.join('') + '</div>'
+        + '<div class="c2">' + (f.picture ? '<span class="var">Variant ' + f.picture + '</span>' : '') + facts.join('') + ((several || g.isOne && dirs().length > 1) && !S.details ? '<span class="dir" title="' + esc(folder(f.path)) + '">' + esc(dirName(dirOf(f.path))) + '</span>' : '') + '</div>'
         + (S.details ? '<div class="c3"><span>' + esc(folder(f.path)) + '</span><span>' + (!i ? 'first of the group' : g.isFixed && f.reason ? esc(f.reason) : alike === null ? 'merged manually' : alike + '% match' + (f.differs ? ', ' + f.differs : '')) + '</span><span' + (odd ? ' class="odd" title="The file date and the camera date are more than 30 days apart"' : '') + '>' + date + (takenOn ? ', taken ' + takenOn : '') + (odd ? ' (dates differ)' : '') + '</span><span>' + (f.found ? Grouping.CHECKS.map((c, k) => c.name.split(' ').pop().toLowerCase() + ' ' + (f.found[k] < 0 ? '–' : f.found[k])).join(', ') : '&nbsp;') + '</span></div>' : '')
         + '<div class="acts">' + A('lock', 'lock', 'Lock', 'Keep and lock', 'a-lock') + A('open', 'open', 'Open', 'Open in viewer') + A('folder', 'folder', 'Folder', 'Show in folder') + A('name', 'name', 'Name', 'Use this name for the kept file') + A('hide', 'hide', 'Ignore', 'Ignore this picture in every scan') + '<i></i><button data-do="off" tabindex="-1" class="a-off" title="Unselect" aria-label="Unselect">' + icon('off') + '</button><button data-do="more" tabindex="-1" class="a-more" aria-haspopup="menu" title="More" aria-label="More for this picture">' + icon('dots') + '</button><button class="tickbox" data-do="pick" tabindex="-1" role="checkbox" title="Pick" aria-label="Pick this picture">' + icon('tick') + '</button></div>';
       r.append(t);
@@ -169,19 +173,20 @@ const pageNumbers = (k, at) => { const s = new Set([0, k - 1, at - 1, at, at + 1
 function pager() { const k = S.sheets.length; if (k < 2 || S.batch) return ''; return '<button class="icon" data-pg="' + (S.page - 1) + '"' + (S.page ? '' : ' disabled') + ' aria-label="Previous page" title="Previous page ( [ )">' + icon('left') + '</button>' + pageNumbers(k, S.page).map(i => i === null ? '<span>…</span>' : '<button data-pg="' + i + '"' + (i === S.page ? ' class="on" aria-current="page"' : '') + '>' + (i + 1) + '</button>').join('') + '<button class="icon" data-pg="' + (S.page + 1) + '"' + (S.page < k - 1 ? '' : ' disabled') + ' aria-label="Next page" title="Next page ( ] )">' + icon('right') + '</button>'; }
 function toPage(i) { if (i < 0 || i >= S.sheets.length || i === S.page) return false; S.page = i; drawHead(); drawWall(true); return true; }
 /* How the results are shown, the same for every scan */
-const saveLook = () => kept.set('dnm-view', { size: S.size, per: S.per, details: S.details, panel: S.panel });
+const saveLook = () => kept.set('dnm-view', { size: S.size, per: S.per, details: S.details, panel: S.panel, folders: S.folders });
 const SIZES = ['', 'Largest', 'Large', 'Medium', 'Small'];
 function leaveGroup() {
+  if (S.grid) return closeGrid();
   if (!S.batch) { const g = leaveOnly(); draw(true); if (g) toGroup(g); return Places.soon(); }
   const p = S.batch?.[0]; S.batch = null; draw(); const g = p && groupOf(p); if (g) toGroup(g);
 }
 function drawHead() {
-  const apart = S.batch || S.f.only, h = $('#wall-head'), k = shown().length, before = S.sheets.slice(0, S.page).reduce((a, p) => a + p.length, 0), here = onPage().length, L = x => x.toLocaleString('en');
+  const apart = S.batch || S.f.only || S.grid, h = $('#wall-head'), k = shown().length, before = S.sheets.slice(0, S.page).reduce((a, p) => a + p.length, 0), here = onPage().length, L = x => x.toLocaleString('en');
   $('#results').classList.toggle('closed', !S.panel);
-  h.innerHTML = '<button id="t-panel" title="Filters open or shut (F)">' + icon('panel') + (S.panel ? 'Hide' : 'Filters' + (active().length ? ' (' + active().length + ' on)' : '')) + '</button>' + (apart ? '<button id="t-back" title="Back (Esc)">' + icon('left') + (S.batch && S.f.only ? 'Back to similar groups' : 'Back to all groups') + '</button>' : '<button id="t-scan" aria-haspopup="dialog" title="Open, continue or delete a scan"></button>') + '<span class="wh-c">' + (S.batch ? 'Only ' + n(S.batch.length, 'picture') : !k ? '' : S.sheets.length > 1 ? 'Group ' + L(before + 1) + ' to ' + L(before + here) + ' of ' + L(k) : 'All ' + L(k) + ' on one page') + '</span><div class="pager">' + pager() + '</div>'
+  h.innerHTML = '<button id="t-panel" title="Filters open or shut (F)">' + icon('panel') + (S.panel ? 'Hide' : 'Filters' + (active().length + !!S.off.size ? ' (' + (active().length + !!S.off.size) + ' on)' : '')) + '</button>' + (apart ? '<button id="t-back" title="Back (Esc)">' + icon('left') + (S.batch && S.f.only ? 'Back to similar groups' : 'Back to all groups') + '</button>' : '<button id="t-scan" aria-haspopup="dialog" title="Open, continue or delete a scan"></button>') + '<span class="wh-c">' + (S.grid ? '' : S.batch ? 'Only ' + n(S.batch.length, 'picture') : !k ? '' : S.sheets.length > 1 ? 'Group ' + L(before + 1) + ' to ' + L(before + here) + ' of ' + L(k) : 'All ' + L(k) + ' on one page') + '</span><div class="pager">' + pager() + '</div>'
     + (S.batch ? '' : '<button id="t-per" aria-haspopup="menu">' + (S.per ? S.per + ' a page' : 'All on one page') + icon('down') + '</button>') + '<i></i><button id="t-sort" aria-haspopup="menu">' + SORTS[S.sort][0] + icon('down') + '</button><div class="seg" id="t-size" role="group" aria-label="Picture size">' + [4, 3, 2, 1].map(v => '<button data-v="' + v + '" title="' + SIZES[v] + ' pictures" aria-label="' + SIZES[v] + ' pictures"><s style="width:' + (18 - v * 3) + 'px;height:' + (18 - v * 3) + 'px"></s></button>').join('') + '</div><button id="t-details" class="' + (S.details ? 'on' : '') + '" aria-pressed="' + S.details + '">Details</button><button id="t-keys" aria-haspopup="dialog">Shortcuts</button>';
-  segOn('t-size', S.size);
-  $('#t-panel').onclick = () => { S.panel = !S.panel; saveLook(); draw(); }; $('#t-details').onclick = () => { S.details = !S.details; saveLook(); draw(); };
+  segOn('t-size', S.size); drawPair(); h.classList.toggle('grid', S.grid);
+  $('#t-panel').onclick = () => { openSide(null); S.panel = !S.panel; saveLook(); draw(); }; $('#t-details').onclick = () => { S.details = !S.details; saveLook(); draw(); };
   if (apart) $('#t-back').onclick = leaveGroup; else { $('#t-scan').onclick = e => scanPicker(e.currentTarget); drawScanName(); }
   if (!S.batch) $('#t-per').onclick = e => menu(e.currentTarget, ['Groups on a page', ...[25, 50, 100, 250, 0].map(v => [v ? String(v) : 'All', () => { const g = onPage()[0]; S.per = v; saveLook(); refilter(); S.page = Math.max(0, g ? pageOf(g.source) : 0); draw(true); }, { on: S.per === v }])]);
   $('#t-sort').onclick = e => menu(e.currentTarget, Object.entries(SORTS).map(([v, [w]]) => [w, () => { S.sort = v; S.page = 0; refilter(); draw(true); Places.soon(); }, { on: S.sort === v }]));
@@ -209,14 +214,42 @@ async function lookMissing(file) {
   SCAN.missing = new Set(r.gone); SCAN.away = r.away; $$('.nopic').forEach(s => { if (SCAN.missing.has(s.dataset.p)) notThere(s); }); if (r.gone.length) drawGone();
 }
 function emptyScreen() {
-  const d = document.createElement('div'); d.className = 'empty'; const all = pool(), on = active();
+  const d = document.createElement('div'); d.className = 'empty'; const all = pool(), on = active(), off = S.off.size && !all.length && inAll().length;
   const done = S.lastRun && S.next, rows = done && S.next.onTop ? [S.next, ...ready()] : ready();
-  d.innerHTML = '<header><h1>' + (!all.length ? (groups().length || S.lastRun ? 'All groups done' : Scan.busy() && Scan.mine() ? 'Nothing found yet' : 'No duplicates found') : done ? 'These groups are done' : 'No groups found') + '</h1><p>' + (done || (S.lastRun && !all.length) ? 'Last run: ' + esc(runText(S.lastRun)) + '. ' : on.length ? 'Filters: ' + esc(on.map(x => x[0]).join(', ')) + '. ' : '')
-    + (all.length ? n(all.length, 'group') + ' left.' : '') + '</p>' + (done && S.lastRun.can ? '<button data-e="undo">' + icon('undo') + 'Undo run</button>' : '') + (on.length && !done ? '<button data-e="all">Clear filters</button>' : '') + '</header>'
+  d.innerHTML = '<header><h1>' + (off ? (S.off.size === dirs().length ? 'All folders are off' : 'No groups left in these folders') : !all.length ? (groups().length || S.lastRun ? 'All groups done' : Scan.busy() && Scan.mine() ? 'Nothing found yet' : 'No duplicates found') : done ? 'These groups are done' : 'No groups found') + '</h1><p>' + (done || (S.lastRun && !all.length) ? 'Last run: ' + esc(runText(S.lastRun)) + '. ' : on.length ? 'Filters: ' + esc(on.map(x => x[0]).join(', ')) + '. ' : '')
+    + (all.length ? n(all.length, 'group') + ' left.' : '') + '</p>' + (done && S.lastRun.can ? '<button data-e="undo">' + icon('undo') + 'Undo run</button>' : '') + (off ? '<button data-e="dirs">Show all folders</button>' : on.length && !done ? '<button data-e="all">Clear filters</button>' : '') + '</header>'
     + '<ol class="portions">' + rows.map((r, i) => '<li><button data-r="' + i + '"><span><b>' + (done && !i ? 'Next: ' : '') + esc(r.name) + '</b><em>' + n(r.list.length, 'group') + ', ' + n(r.list.reduce((a, g) => a + filesOf(g).length, 0), 'file') + '</em></span><span class="strip">' + r.list.slice(0, 9).map(g => '<img alt="" src="' + imgOf(g.source) + '">').join('') + '</span></button></li>').join('') + '</ol>';
   d.onclick = e => { const r = e.target.closest('[data-r]'), x = e.target.closest('[data-e]');
-    if (r) { S.page = 0; takePortion(rows[r.dataset.r]); draw(true); } else if (x?.dataset.e === 'undo') undoLast(); else if (x) { S.f = emptyFilter(); refilter(); draw(true); } };
+    if (r) { S.page = 0; takePortion(rows[r.dataset.r]); draw(true); } else if (x?.dataset.e === 'undo') undoLast(); else if (x?.dataset.e === 'dirs') { setOff([]); refilter(); draw(true); Saver.soon(); } else if (x) { S.f = emptyFilter(); refilter(); draw(true); } };
   return d;
+}
+
+/* ── folders against each other: a screen of its own, only when asked for ── */
+const pairName = ({ a, b }) => a === b ? 'Within ' + dirName(a) : dirName(a) + ' and ' + dirName(b);
+function openGrid() { if (S.pair) leavePair(); S.batch = null; S.grid = true; draw(true); Places.soon(); }
+function closeGrid() { S.grid = false; draw(true); }
+function goPair(x) { takePair(x); S.grid = false; draw(true); Saver.soon(); }
+function drawGrid(wall) {
+  const all = pairs(), list = dirs().filter(d => !S.off.has(d)), most = Math.max(1, ...all.map(x => x.list.length)), get = new Map(all.flatMap((x, i) => [[x.a + '|' + x.b, i], [x.b + '|' + x.a, i]]));
+  const cell = (a, b) => { const i = get.get(a + '|' + b), k = i === undefined ? 0 : all[i].list.length; return '<td' + (a === b ? ' class="self"' : '') + '>' + (k ? '<button data-p="' + i + '" style="--p:' + Math.round(k / most * 100) + '%" title="' + esc(pairName(all[i])) + ': ' + n(k, 'group') + '">' + k.toLocaleString('en') + '</button>' : '') + '</td>'; };
+  const box = document.createElement('div'); box.className = 'over' + (list.length > 12 ? ' many' : '');
+  box.innerHTML = !all.length ? '<p>' + (list.length ? 'These folders have no groups.' : 'All folders are off.') + '</p>'
+    : '<section><table class="mx"><tr><td class="all"></td>' + list.map(d => '<th class="c" scope="col" title="' + esc(d) + '"><span>' + esc(dirName(d)) + '</span></th>').join('') + '</tr>' + list.map(a => '<tr><th class="row" scope="row" title="' + esc(a) + '"><b>' + esc(lastPart(a)) + '</b><em>' + esc(parentOf(a)) + '</em></th>' + list.map(b => cell(a, b)).join('') + '</tr>').join('') + '</table><p>Each number is how many groups have files in both folders. Outlined: groups with two or more files in that folder itself.</p></section>'
+    + '<section><ol class="portions">' + all.slice(0, 60).map((x, i) => '<li><button data-p="' + i + '"><span><b>' + esc(pairName(x)) + '</b><em>' + n(x.list.length, 'group') + '</em></span><span class="strip">' + x.list.slice(0, 6).map(g => '<img alt="" loading="lazy" src="' + imgOf(filesOf(g).find(f => [x.a, x.b].includes(dirOf(f.path))).path) + '">').join('') + '</span></button></li>').join('') + '</ol></section>';
+  box.onclick = e => { const b = e.target.closest('[data-p]'); if (b) goPair(all[b.dataset.p]); };
+  wall.replaceChildren(box); wall.scrollTop = 0;
+}
+/* The line above the pictures of two folders: which two, and on to the next */
+function drawPair() {
+  const line = $('#pairline'); line.hidden = !S.pair || S.grid || !!S.batch; if (line.hidden) return;
+  const all = pairs(), at = all.findIndex(x => x.a === S.pair.a && x.b === S.pair.b), step = (d, html, name) => { const x = all[at + d]; return '<button data-to="' + (at + d) + '"' + (x ? ' title="' + esc(pairName(x)) + '"' : ' disabled') + ' aria-label="' + name + '">' + html + '</button>'; };
+  line.innerHTML = '<button data-back>' + icon('left') + 'Overview</button><b>' + esc(pairName(S.pair)) + '</b><span>' + n(shown().length, 'group') + '</span><i></i>' + step(-1, icon('left'), 'Previous folders') + (at < 0 ? '' : '<span>' + (at + 1) + ' of ' + all.length + '</span>') + step(1, 'Next' + icon('right'), 'Next folders');
+  line.onclick = e => { const b = e.target.closest('button'); if (!b) return; 'back' in b.dataset ? openGrid() : goPair(all[b.dataset.to]); };
+}
+/* A group with one file left goes with one click */
+function dropOne(g) {
+  if (g.away) return takeOut([g]);
+  const was = S.left; S.left = S.left.filter(p => p !== g.source); keepPortion(); Saver.soon(); toast('Group removed from this scan.', 'Undo', () => { S.left = was; keepPortion(); Saver.soon(); });
 }
 
 /* ── what you have in hand ── */
@@ -264,7 +297,7 @@ function giveName(p) {
   return renameFiles([[stays.path, stemOf(base(p)) + extOf(base(stays.path))]], done => 'Kept file renamed to ' + base(done[0].to) + '.');
 }
 const inViewer = p => attempt(() => API.get('/open-image?path=' + encodeURIComponent(p))), inExplorer = p => attempt(() => API.get('/open-file?path=' + encodeURIComponent(p)));
-const groupDo = (what, g, b) => ({ best: async () => { if (await measured([g])) doMarks(() => markBest([g])); }, off: () => doMarks(() => paths(g).forEach(p => setMark(p, null))), later: () => setAside([g]), only: () => { S.batch = paths(g); draw(true); }, whole: () => { S.batch = paths(wholeOf(g)); draw(true); }, more: () => groupMenu(b, g), like: () => likeMenu(b, g), as: () => menu(b, ['Mark all as, in every scan', ...Object.entries(KIND).map(([k, w]) => [w, () => mark(k, paths(g))])]) })[what]?.() ?? (KIND[what] && mark(what, paths(g)));
+const groupDo = (what, g, b) => ({ best: async () => { if (await measured([g])) doMarks(() => markBest([g])); }, off: () => doMarks(() => paths(g).forEach(p => setMark(p, null))), later: () => setAside([g]), only: () => { S.batch = paths(g); draw(true); }, whole: () => { S.batch = paths(g.whole); draw(true); }, drop: () => dropOne(g), more: () => groupMenu(b, g), like: () => likeMenu(b, g), as: () => menu(b, ['Mark all as, in every scan', ...Object.entries(KIND).map(([k, w]) => [w, () => mark(k, paths(g))])]) })[what]?.() ?? (KIND[what] && mark(what, paths(g)));
 function wireWall() {
   const wall = $('#wall');
   $('#wall-wrap').addEventListener('click', e => { const p = e.target.closest('[data-pg]'); if (p) toPage(Number(p.dataset.pg)); });
@@ -297,12 +330,20 @@ function groupMenu(b, g) {
 function pictureMenu(b, p) {
   const dir = folder(p), hit = new Set(filesInFolder(dir)), here = pool().filter(g => paths(g).some(x => hit.has(x)));
   menu(b, [['Keep only this one', () => onlyThis(p), { off: S.locked.has(p) }], ['Unselect', () => doMarks(() => setMark(p, null)), { off: !S.marks[p] || S.locked.has(p) }], ['Move to a folder…', () => moveFiles([p])], null,
-    'Folder ' + dir, ['Select files in this folder', () => { S.where = dir; S.open = [...S.open.filter(x => x !== 'select'), 'select']; S.panel = true; draw(); }], ['Show only groups with files in it', () => { S.f.text = dir; S.page = 0; refilter(); draw(true); }], ['Remove those groups from this scan', () => takeOut(here), { note: String(here.length) }], null,
+    'Folder ' + dir, ['Select files in this folder', () => { S.where = dir; S.panel = true; draw(); }], ['Show only groups with files in it', () => { S.f.text = dir; S.page = 0; refilter(); draw(true); }], ['Remove those groups from this scan', () => takeOut(here), { note: String(here.length) }], null,
     ['Open in viewer', () => inViewer(p)], ['Show in folder', () => inExplorer(p)], ['Use this name for the kept file', () => giveName(p)], ['Ignore in every scan', () => ignore(p)]], { right: true });
 }
 const filesInFolder = dir => shown().flatMap(paths).filter(p => inFolder(p, dir));
+/* What resembles this group: the other groups with their pictures, and all of it together as the main thing to do */
 function likeMenu(b, g) {
-  const seen = new Set(), rows = [...g.alsoLike.map(x => ({ path: x.path, mine: x.like, group: x.group, words: x.group ? 'in another group' : 'not in a group' })), ...g.clips.map(x => ({ path: x.path, mine: x.of, group: x.group, words: x.longer ? 'the longer video' : 'a clip of it' }))].filter(r => !seen.has(r.path) && seen.add(r.path)), find = r => r.group && pool().find(x => x.source === r.group);
-  pop(b, '<div class="likes">' + rows.slice(0, 40).map((r, i) => '<div><img alt="" src="' + imgOf(r.path) + '"><span>' + longName(r.path) + '<em>' + r.words + '</em><span class="l-b"><button data-c="' + i + '">Compare</button><button data-j="duplicate" data-i="' + i + '">Duplicate</button><button data-j="variant" data-i="' + i + '">Variant</button><button data-j="unrelated" data-i="' + i + '">Not related</button></span></span></div>').join('') + '</div>', m => {
-    m.onclick = e => { const x = e.target.closest('button'); if (!x) return; closeMenu(); const r = rows[x.dataset.c ?? x.dataset.i]; if (x.dataset.c) return Compare.open([r.mine, r.path], r.path); const other = find(r); other ? together(x.dataset.j, [g, other]) : mark(x.dataset.j, [r.path], paths(g)); }; });
+  const sets = new Map(), put = (x, mine, words) => { const o = x.group && pool().find(y => y.source === x.group), key = o ? o.source : x.path; if (!sets.has(key)) sets.set(key, { o, mine, path: x.path, words, list: o ? paths(o) : [x.path] }); };
+  g.alsoLike.forEach(x => put(x, x.like, '')); g.clips.forEach(x => put(x, x.of, x.longer ? 'the longer video' : 'a clip of it'));
+  const rows = [...sets.values()], all = [...new Set([...paths(g), ...rows.flatMap(r => r.list)])], inGroups = rows.filter(r => r.o).length, B = (w, i, name) => '<button data-s="' + w + '" data-i="' + i + '">' + name + '</button>';
+  const pics = list => '<div class="sp">' + list.slice(0, 6).map(p => '<img alt="' + esc(base(p)) + '" title="' + esc(p) + '" src="' + imgOf(p) + '">').join('') + (list.length > 6 ? '<span>+' + (list.length - 6) + '</span>' : '') + '</div>';
+  const where = list => { const d = [...new Set(list.map(dirOf))]; return dirs().length < 2 ? '' : '<em title="' + esc(d.join('\n')) + '">' + (d.length > 1 ? d.length + ' folders' : esc(dirName(d[0]))) + '</em>'; };
+  pop(b, '<div class="sim"><header><b>' + (inGroups === rows.length ? n(rows.length, 'similar group') : inGroups ? n(inGroups, 'similar group') + ', ' + n(rows.length - inGroups, 'single file') : n(rows.length, 'similar file')) + '</b><button class="go" data-s="all">View ' + (rows.length > 1 ? 'all together' : 'both together') + '</button></header>'
+    + '<section class="me"><h5><b>This group</b>' + n(paths(g).length, 'file') + where(paths(g)) + '</h5>' + pics(paths(g)) + '</section>'
+    + rows.map((r, i) => '<section><h5>' + (r.o ? n(r.list.length, 'file') : 'Not in a group') + (r.words ? '<em>' + r.words + '</em>' : '') + where(r.list) + '<span>Mark as</span>' + B('duplicate', i, 'Duplicates') + B('variant', i, 'Variants') + B('unrelated', i, 'Not related') + B('compare', i, 'Compare') + '</h5>' + pics(r.list) + '</section>').join('') + '</div>', m => {
+    m.onclick = e => { const x = e.target.closest('[data-s]'); if (!x) return; closeMenu(); const r = rows[x.dataset.i], w = x.dataset.s;
+      if (w === 'all') { S.batch = all; return draw(true); } if (w === 'compare') return Compare.open([r.mine, r.path], r.path); r.o ? together(w, [g, r.o]) : mark(w, r.list, paths(g)); }; });
 }
