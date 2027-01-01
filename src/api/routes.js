@@ -197,7 +197,7 @@ router.get('/pick-folder', (req, res) => {
 router.post('/scans/start', async (req, res) => {
   try {
     const config = configMgr.load(); // always fresh from disk
-    const started = await scanManager.add(config);     // waits its turn while another scan is going on
+    const started = await scanManager.add(config, null, !!req.body?.now);     // waits its turn while another scan is going on
     if (config.filters.readAgain) configMgr.saveFilters({ ...config.filters, readAgain: false });
     res.json(started);
   } catch (e) {
@@ -212,6 +212,10 @@ router.get('/scans', (req, res) => {
 // The scans that wait for their turn
 router.get('/queue', (req, res) => { res.json(scanManager.queue()); });
 router.post('/queue/start', (req, res) => { scanManager.startQueue(); res.json({ ok: true }); });
+router.post('/queue/:id/now', (req, res) => {
+  try { scanManager.startNow(req.params.id); res.json({ ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+router.post('/scans/background', (req, res) => { scanManager.setBackground(!!req.body?.on); res.json({ ok: true }); });
 router.post('/queue/order', (req, res) => {
   const { ids } = req.body || {};
   if (!Array.isArray(ids)) return res.status(400).json({ error: 'ids required' });
@@ -227,15 +231,11 @@ router.get('/scans/:id', (req, res) => {
 
 router.post('/scans/:id/pause',  (req, res) => { scanManager.pause(req.params.id);   res.json({ ok: true }); });
 router.post('/scans/:id/resume', (req, res) => { scanManager.resume(req.params.id);  res.json({ ok: true }); });
-router.post('/scans/:id/abort',  (req, res) => { scanManager.abort(req.params.id);   res.json({ ok: true }); });
-// Look at what is found so far, and stop with that as the result. Both give the name of a result.
+router.post('/scans/:id/abort',  (req, res) => { scanManager.abort(req.params.id);   res.json({ ok: true, saved: !!scanManager.get(req.params.id)?.interimFile }); });
+// Save what is found so far. Gives the name of that result.
 router.post('/scans/:id/so-far', (req, res) => {
   try { const filename = scanManager.soFar(req.params.id); filename ? res.json({ filename }) : res.status(404).json({ error: 'Nothing found yet' }); }
   catch (e) { res.status(500).json({ error: e.message }); }
-});
-router.post('/scans/:id/finish', (req, res) => {
-  try { const filename = scanManager.finish(req.params.id); filename ? res.json({ filename }) : res.status(404).json({ error: 'This scan is not running' }); }
-  catch (e) { res.status(400).json({ error: e.message }); }
 });
 router.delete('/scans/:id',      (req, res) => { scanManager.dismiss(req.params.id); res.json({ ok: true }); });
 
@@ -666,7 +666,7 @@ router.get('/open-image', (req, res) => {
   const filePath = req.query.path;
   if (!isPathAllowed(filePath)) return res.status(403).json({ error: 'Path not allowed' });
   if (filePath && process.platform === 'win32') {
-    exec(`start "" "${filePath.replace(/"/g, '')}"`, () => {});
+    exec(`start "" /normal "${filePath.replace(/"/g, '')}"`, () => {});
   } else if (filePath && process.platform === 'linux') {
     exec(`xdg-open "${filePath.replace(/"/g, '')}"`, () => {});
   } else if (filePath && process.platform === 'darwin') {

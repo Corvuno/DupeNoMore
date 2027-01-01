@@ -56,7 +56,11 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - A run is undone as a whole, and takes exactly the files the page showed: the page sends them. The server only refuses: a locked file, or the last copy when the file to keep is gone from the disk.
 
-- One scan runs at a time, because each uses the whole processor; others wait in a queue and start by themselves, for a user who is away. A failed scan stays with its reason and the next one starts. A pause, "Stop and continue later" and a closed app hold the queue, so nothing starts behind the user's back. Letting a waiting scan go first in the middle of a running one was left out: not needed (src/core/scanManager.js, tests/unit/queue.test.js).
+- One scan runs at a time, because each uses the whole processor; others wait in a queue and start by themselves, for a user who is away. A failed scan stays with its reason and the next one starts. A pause, a stop and a closed app hold the queue, so nothing starts behind the user's back. A waiting or new scan can go first, for a quick look at something in between large ones: the running one is stopped and put right behind it, which frees its memory too, and goes on by itself (src/core/scanManager.js, tests/unit/queue.test.js).
+
+- Being continuable is a state a scan is in, not a way of ending it: there is one Stop, which saves the results so far to work in, and Continue stays.
+
+- A scan can run in the background, for someone who uses the computer meanwhile (video calls, a browser). Processor priority alone is not enough, because reading fills the disk and memory: so fewer files at once, and on Windows low disk and memory priority too (src/core/background.js, tested on Windows by GitHub).
 
 - Saved scans are managed on a page of their own (ui/js/manage.js), because one set of folders is scanned in many combinations and the list fills up; the list above the results is for opening one quickly. The page checks by itself which files are still on the disk and changes no result by looking. Empty means nothing left to do; files on a drive that isn't connected never count as gone. Scanned again means a later finished scan covers all its folders with the same kind of files (src/core/scanCheck.js). Deleting a scan asks nothing, because it can be brought back for 30 days (src/core/deleted.js). A click on a scan gives its results, also while it runs.
 

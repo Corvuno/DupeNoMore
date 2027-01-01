@@ -13,6 +13,7 @@ const Grouping           = require('../../ui/js/grouping');
 const relations          = require('./relations');
 const hashCache          = require('./hashCache');
 const configMgr          = require('./config');
+const { setBackground }  = require('./background');
 const { writeJSON, readJSON } = require('./safeFile');
 const { saveCheckpoint, loadCheckpoint, saveFiles, loadFiles, deleteCheckpoint, listCheckpoints, Steps } = require('./checkpoint');
 
@@ -26,6 +27,7 @@ class ScanManager extends EventEmitter {
     super();
     this.scans = new Map();
     this.waiting = [];           // scans that start by themselves, one after another: { id, config, reached, at }
+    this.background = null;      // other programs go first; read from the settings when it is first needed
     this.held = null;            // why none starts now: the scan that has to go on first, or 'closed' after the app was
   }
 
@@ -70,7 +72,7 @@ class ScanManager extends EventEmitter {
     if (this.scans.has(c.scanId)) return;
     const progress = c.progress || { phase: c.phase || 'hash', percent: 0, current: 0, total: c.fileCount };
     this.scans.set(c.scanId, {
-      id: c.scanId, status: c.error ? 'error' : 'interrupted', inLine: !!c.inLine, phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, found: c.found || 0,
+      id: c.scanId, status: c.error ? 'error' : 'interrupted', inLine: !!c.inLine, phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, soFarSize: c.soFarSize || 0, soFarGroups: c.soFarGroups || 0, found: c.found || 0,
       startedAt: c.startedAt || Date.parse(c.savedAt) || Date.now(), finishedAt: Date.parse(c.savedAt) || Date.now(),
       groupCount: 0, error: c.error || null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
     });
@@ -89,6 +91,7 @@ class ScanManager extends EventEmitter {
   queue() {
     return {
       held:    !!this.held,
+      background: this._inBackground(),
       waiting: this.waiting.map(w => {
         const config = w.config || this.scans.get(w.id)?.config || {};
         return { id: w.id, folders: (config.folders || []).filter(f => f.active !== false).map(f => f.path), filters: config.filters || {}, goesOn: !w.config };
@@ -96,8 +99,9 @@ class ScanManager extends EventEmitter {
     };
   }
 
-  /** Start a scan, or let it wait while another one is going on. resumeId: go on with that one. */
-  async add(config, resumeId = null) {
+  /** Start a scan, or let it wait while another one is going on. resumeId: go on with that one.
+      now: the one that is going on steps aside for it. */
+  async add(config, resumeId = null, now = false) {
     if (!this._live()) return { id: await this.start(config, resumeId), queued: false };
     const id = resumeId || uuidv4();
     if (resumeId && ['running', 'paused'].includes(this.scans.get(resumeId)?.status)) throw new Error('This scan is already running');
@@ -108,9 +112,19 @@ class ScanManager extends EventEmitter {
     }
     const live = this._live();
     if (!live.inLine) { this._newLine(); live.inLine = true; this._remember(live, true); }
+    if (now) { this.startNow(id); return { id, queued: false }; }
     this.held = null;            // who adds to the queue wants it to run
     this._queueChanged();
     return { id, queued: true };
+  }
+
+  /** Let a waiting scan go first. The one that is going on comes right after it, also when it was paused. */
+  startNow(id) {
+    const w = this.waiting.find(x => x.id === id), live = this._live();
+    if (!w) throw new Error('This scan is not in the queue');
+    if (live) this.abort(live.id);
+    this.waiting = [w, ...(live ? [{ id: live.id, at: Date.now() }] : []), ...this.waiting.filter(x => x !== w && x.id !== live?.id)];
+    this.startQueue();
   }
 
   /** How the scans of an earlier queue ended is no longer shown with the queue. */
@@ -144,7 +158,31 @@ class ScanManager extends EventEmitter {
     const after = this.held || this._live()?.id || null;
     try { if (this.waiting.length || fs.existsSync(queueFile())) writeJSON(queueFile(), { after, waiting: this.waiting }); }
     catch (e) { console.warn('[queue] Could not save the queue:', e.message); }
+    this._pace();
     this.emit('queue', this.queue());
+  }
+
+  // ── Full speed, or in the background ─────────────────────────────────────────
+  _inBackground() { return this.background ??= !!configMgr.load().settings?.background; }
+  setBackground(on) {
+    configMgr.saveApp({ ...configMgr.load().settings, background: !!on });
+    this.background = !!on;
+    const live = this._live();
+    live?.matcher?.pace(this.background);
+    if (live) this._log(live, on ? 'Going on in the background: other programs go first, and fewer files are read at once' : 'Going on at full speed');
+    this._queueChanged();
+  }
+  // Without a scan the app has its normal priority, so looking at results is never slowed down
+  _pace() {
+    clearTimeout(this.pacing);           // between two scans it stays as it is
+    this.pacing = setTimeout(() => this._setPace(), 100);
+    this.pacing.unref();
+  }
+  _setPace() {
+    const low = this._inBackground() && !!this._live();
+    if (low === !!this.low) return;
+    this.low = low;
+    setBackground(low).then(fine => { const live = this._live(); if (!fine && low && live) this._log(live, '⚠ The disk and memory priority could not be lowered; fewer files at once still helps'); });
   }
 
   /** The app is about to close on purpose. */
@@ -173,7 +211,9 @@ class ScanManager extends EventEmitter {
       log:         [],
       resultFile:  null,
       interimFile: existing?.interimFile || null,
-      found:       0,
+      soFarSize:   existing?.soFarSize || 0,
+      found:       existing?.found || 0,
+      soFarGroups: existing?.soFarGroups || 0,
       startedAt:   Date.now(),
       finishedAt:  null,
       groupCount:  0,
@@ -225,10 +265,13 @@ class ScanManager extends EventEmitter {
       this._emit(s, 'resumed');
     }
   }
-  abort(id)   {
+  /** Stop a scan. What it found is saved, and it can go on later. keep: false when it is given up. */
+  abort(id, keep = true) {
     const s = this.scans.get(id);
-    if (s) {
+    if (s && s.status !== 'done') {           // it can be done just before the user stops it
+      if (keep && s === this._live()) try { this.soFar(id, true); } catch (e) { this._log(s, `⚠ The results so far could not be saved: ${e.message}`); }
       if (s === this._live()) this.held = this.held || id;      // what waits must not start behind the user's back
+      if (s.wasAt && ahead(s.wasAt, s.progress) > 0) { s.progress = s.wasAt; s.phase = s.wasAt.phase; }      // stopped again before it was back where it was
       s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now(); s.stopped = true;
       this._remember(s, true);
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
@@ -241,7 +284,7 @@ class ScanManager extends EventEmitter {
   /** Take a scan off the list. One that could still go on is given up with that. */
   dismiss(id) {
     const s = this.scans.get(id);
-    if (s && (s.status === 'running' || s.status === 'paused')) this.abort(id);
+    if (s && (s.status === 'running' || s.status === 'paused')) this.abort(id, false);
     if (s && s.status !== 'running' && s.status !== 'paused' && s.status !== 'done') {
       if (s.saved) this._forget(s);
       if (s.interimFile) { fs.rmSync(inScans(s.interimFile), { force: true }); deleteChoices(configMgr.getDataDir(), s.interimFile); }
@@ -261,35 +304,21 @@ class ScanManager extends EventEmitter {
     return { version: '2.0.0', scannedAt: new Date().toISOString(), scanConfig: s.config, totalFiles: files.length, readFiles: known.length, ...packResult(known, found) };
   }
   /** Save what is found up to now as a result of its own, and return its file name. Later ones take its place. */
-  soFar(id) {
+  soFar(id, onlyIfAny = false) {
     const s = this.scans.get(id), name = `interim_${id}.json`, file = inScans(name);
     if (!s) return null;
     const result = this._packSoFar(s);
-    if (!result) return s.interimFile && fs.existsSync(file) ? name : null;
+    const size = result ? result.same.length + result.pairs.length : 0;
+    // Shortly after going on, less is found again than what was saved before
+    if (!result || size < (s.soFarSize || 0) || (onlyIfAny && !size)) return s.interimFile && fs.existsSync(file) ? name : null;
     if (s.interimFile && fs.existsSync(file)) {
       writeJSON(file + '.next', result);
       replaceResult(file, file + '.next', configMgr.getDataDir(), file);
     } else writeJSON(file, result);
-    s.interimFile = name;
+    s.interimFile = name; s.soFarSize = size;
+    s.found = s.soFarGroups = Grouping.countAt(result, Grouping.DEFAULT).groups;
     this._remember(s, true);
     return name;
-  }
-  /** Stop for good, with what is found up to now as the result. */
-  finish(id) {
-    const s = this.scans.get(id);
-    if (!s || (s.status !== 'running' && s.status !== 'paused')) return null;
-    const result = this._packSoFar(s);
-    if (!result) throw new Error('Nothing is read yet, so there is nothing to save');
-    const { held } = this;
-    this.abort(id);
-    this._forget(s);
-    this._publish(s, result);
-    s.stopped = true;
-    this._log(s, `Stopped. ${s.groupCount} groups found up to here are saved`);
-    this._emit(s, 'done');
-    this.held = held;
-    this._next();
-    return path.basename(s.resultFile);
   }
   /** Write the result of a scan. What was chosen meanwhile in the results so far goes along. */
   _publish(s, result) {
@@ -308,19 +337,20 @@ class ScanManager extends EventEmitter {
     const now = Date.now();
     if (now < (s.countAgain || 0)) return;
     const { same, pairs } = s.matcher.soFar();
-    s.found = Grouping.countAt(packResult(s.files.filter(f => f.md5), { same, pairs }), Grouping.DEFAULT).groups;
+    // Those that were saved before the scan went on are still there to look at
+    s.found = Math.max(s.soFarGroups || 0, Grouping.countAt(packResult(s.files.filter(f => f.md5), { same, pairs }), Grouping.DEFAULT).groups);
     s.countAgain = Date.now() + Math.max(2000, (Date.now() - now) * 30);
   }
 
   // ── Being able to go on later ────────────────────────────────────────────────
   // How far it is, every few seconds
   _remember(s, now = false) {
-    if (!s.saved || (!now && Date.now() - s.rememberedAt < 3000)) return;
+    if (!s.saved || this.scans.get(s.id) !== s || (!now && Date.now() - s.rememberedAt < 3000)) return;
     s.rememberedAt = Date.now(); s.rememberedPhase = s.progress.phase; s.savedAt = new Date().toISOString();
     try {
       saveCheckpoint(configMgr.getDataDir(), s.id, {
         config: s.config, progress: s.progress, phase: s.phase, startedAt: s.startedAt, savedAt: s.savedAt,
-        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, found: s.found, error: s.error, inLine: !!s.inLine
+        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, soFarSize: s.soFarSize, soFarGroups: s.soFarGroups, found: s.found, error: s.error, inLine: !!s.inLine
       });
     } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
   }
@@ -339,6 +369,7 @@ class ScanManager extends EventEmitter {
     state.steps = new Steps(dataDir, state.id);
     state.saved = true;
     if (before) {
+      state.wasAt = before.progress || null;
       if (before.progress) { state.progress = before.progress; state.phase = before.phase || before.progress.phase; }
       state.found = before.found || 0;
       // Without this, a drive that is not connected would look like everything on it was deleted.
@@ -419,6 +450,7 @@ class ScanManager extends EventEmitter {
 
     const gate = async () => { await this._checkPause(state); if (state.aborted) throw new Error('Stopped'); };
     const matcher = state.matcher = new Matcher({ gate, steps: state.steps });
+    matcher.pace(this._inBackground());
     let found, ticker;
     try {
       // ── Phase 2: Read ───────────────────────────────────────────────────────
@@ -691,7 +723,9 @@ class ScanManager extends EventEmitter {
     await state.pausePromise;
   }
 
+  // What was under way when a scan was stopped still comes in, and no longer says where the scan is
   _setPhase(state, phase, message) {
+    if (state.aborted) return;
     state.phase = phase;
     this._setProgress(state, phase, 0, 0, 0);
     this._log(state, message);
@@ -720,6 +754,7 @@ class ScanManager extends EventEmitter {
   _tellTime(state) { if (state.time) Object.assign(state.progress, state.time.look()); }
 
   _setProgress(state, phase, percent, current, total) {
+    if (state.aborted) return;
     state.progress = { phase, percent, current, total };
     this._tellTime(state);
     this._remember(state, state.rememberedPhase !== phase);
@@ -736,6 +771,7 @@ class ScanManager extends EventEmitter {
   }
 
   _emit(state, event) {
+    if (this.scans.get(state.id) !== state) return;      // what is left of a scan that was stopped and goes on again
     this.emit('scan:' + event, { id: state.id, state: this.publicState(state) });
     this.emit('scan:any',      { id: state.id, event, state: this.publicState(state) });
   }
@@ -749,6 +785,8 @@ function newResult() {
   const name = `duplicates_${stamp()}`;
   for (let k = 1; ; k++) { const file = inScans(name + (k > 1 ? `x${k}` : '') + '.json'); if (!fs.existsSync(file)) return file; }
 }
+const STEPS = ['collect', 'hash', 'compare', 'save'];
+const ahead = (a, b) => STEPS.indexOf(a.phase) - STEPS.indexOf(b.phase) || a.percent - b.percent;
 const lookAt = f => 'look ' + f.path;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 

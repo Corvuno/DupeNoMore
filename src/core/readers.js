@@ -15,6 +15,7 @@ const TRIES = 2, IDLE = 30000;
 class Readers {
   constructor(size, worker = path.join(__dirname, 'readWorker.js')) {
     this.size = size; this.worker = worker; this.waiting = []; this.all = new Set(); this.idle = []; this.closed = false;
+    this.pace = { files: size, videos: size };       // how many at once, see Matcher.pace()
   }
 
   /**
@@ -39,7 +40,7 @@ class Readers {
   }
 
   _pump() {
-    while (this.waiting.length && (this.idle.length || this.all.size < this.size)) {
+    while (this.waiting.length && (this.idle.length || this.all.size < this.size) && this._room(this.waiting[0])) {
       let r;
       try { r = this.idle.pop() || this._open(); }
       catch (e) {                                // Windows has no room for another process: the ones there are go on
@@ -49,6 +50,11 @@ class Readers {
       }
       this._give(r, this.waiting.shift());
     }
+  }
+
+  _room(call) {
+    const calls = [...this.all].map(r => r.call).filter(Boolean);
+    return calls.length < this.pace.files && (!call.args.video || calls.filter(c => c.args.video).length < this.pace.videos);
   }
 
   _open() {

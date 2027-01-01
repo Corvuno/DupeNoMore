@@ -194,8 +194,8 @@ Terms are explained in plain language on first use. Technical terms that appear 
 
 **Acceptance Criteria:**
 - Pause and resume
-- "Stop and save results" ends it with what was found up to now
-- "Stop and continue later" keeps it for later
+- "Stop" saves what was found up to now as results I can work in. The scan can be continued whenever I like
+- "In the background" lets other programs go first, for the processor, the disk and memory, and reads fewer files at once. It can be changed during a scan and is remembered. Without a scan the application has its normal priority
 - "Discard" deletes the scan and its results, after a question
 
 ---
@@ -207,8 +207,9 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Acceptance Criteria:**
 - While a scan runs or is paused, New scan adds to the queue. The scan keeps the folders and rules it was given then
 - The page of the running scan shows what waits and how the scans before it ended. Waiting scans can be dragged into another order or removed
-- When a scan is done, fails, is discarded or is stopped with its results saved, the next one starts by itself. A failed one stays in sight with its reason and Continue
-- Nothing starts while a scan is paused, after "Stop and continue later", or when the application was closed: continuing a scan, adding to the queue, or "Start queue" sets it going again. Starting another scan meanwhile doesn't
+- When a scan is done, fails or is discarded, the next one starts by itself. A failed one stays in sight with its reason and Continue
+- Nothing starts while a scan is paused, after "Stop", or when the application was closed: continuing a scan, adding to the queue, or "Start queue" sets it going again. Starting another scan meanwhile doesn't
+- "Start now" on a waiting scan, or "Scan now" for a new one, lets it go first. The running scan, paused or not, steps aside with its progress and results saved, and goes on right after it
 - A scan whose folder was there when it was queued and is away when its turn comes fails, and can be continued when the folder is back
 
 **Solution:**

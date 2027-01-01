@@ -79,7 +79,7 @@ const Scans = {
   now: null,
   get(id) { return this.list.find(s => s.id === id); },
   /* What Review opens when no result is open: the one that was, else the newest, else what the running scan has found so far */
-  last() { return this.list.find(s => s.file && s.file === Where.get().file) || this.list.find(s => s.file && !s.scan) || (Scan.live()?.found ? {} : null); },
+  last() { return this.list.find(s => s.file && s.file === Where.get().file) || this.list.find(s => s.file && !s.scan) || this.list.find(s => s.file && !Scan.isLive(s.scan)) || (Scan.live()?.found ? {} : null); },
   async load() {
     const saved = (await API.getResults()).map(r => ({ id: r.filename, file: r.filename, name: r.scannedAt ? when(r.scannedAt) : r.filename, dirs: r.folders, deep: r.deep, kind: r.kind, partial: r.partial, opened: r.opened, groups: r.groupCount, sample: r.sample, at: Date.parse(r.scannedAt) || 0 }));
     const open = [...Scan.all.values()].filter(s => Scan.isLive(s) || s.canContinue).map(s => ({ id: s.id, file: s.interimFile, name: when(s.startedAt), dirs: s.folders, groups: s.found, sample: [], at: s.startedAt, scan: s }));
@@ -107,7 +107,7 @@ const Scans = {
   /* A scan in the list gives its results, also while it runs or when it broke off. The scan page is for one without any yet */
   view(s) {
     if (s === this.now) return go('results');
-    if (s.scan && Scan.isLive(s.scan) && s.scan.found) return Scan.look();
+    if (s.scan && Scan.isLive(s.scan) && (s.scan.found || s.file)) return Scan.look();
     if (s.file && !(s.scan && Scan.isLive(s.scan))) return attempt(() => this.open(s.file));
     Scan.shown = s.scan.id; go('run');
   },
@@ -182,7 +182,7 @@ const Scan = {
   redraw() { if (this.frame) return; this.frame = requestAnimationFrame(() => { this.frame = 0; drawBar(); if (HERE === 'scans') MANAGE.live(); if (HERE === 'run') PAGES.run().live(); if (HERE === 'new') NEW.button(); if (HERE === 'results') drawGrow(); }); },
 
   /* While a scan is going on, another one waits its turn, and you stay where you are to add more */
-  start() { if (this.asked) return; this.asked = true; return attempt(async () => { await NEW.saved(); const { queued } = await API.startScan(); NEW.file.readAgain = false; if (queued) { Queue.said(); return HERE === 'new' && rebuild('.newp'); } this.shown = null; go('run'); }).finally(() => { this.asked = false; }); },
+  start(now = false) { if (this.asked) return; this.asked = true; return attempt(async () => { await NEW.saved(); const { queued } = await API.startScan(now); NEW.file.readAgain = false; if (queued) { Queue.said(); return HERE === 'new' && rebuild('.newp'); } this.shown = null; go('run'); }).finally(() => { this.asked = false; }); },
   resume(id) { return attempt(async () => { const { queued } = await API.continueScan(id); if (queued) return Queue.said(); this.shown = id; go('run'); }); },
   pause() { const s = this.live(); return s && attempt(() => API.tellScan(s.id, s.status === 'paused' ? 'resume' : 'pause')); },
   /* The results so far, as a result of their own. Again gives what was found since */
@@ -190,11 +190,10 @@ const Scan = {
     const s = this.now, file = this.fileOf(s);
     return attempt(async () => { const at = !this.isLive(s) && file ? file : (await API.tellScan(s.id, 'so-far')).filename; if (this.isLive(s)) { this.taken = s.found; s.interimFile = at; } await Scans.open(at, { quiet: HERE === 'results' && this.mine(s) }); });
   },
-  finish() { const s = this.live(); return s && attempt(async () => { await Saver.quietly(); const { filename } = await API.tellScan(s.id, 'finish'); await Scans.open(filename); toast('Scan stopped. ' + n(pool().length, 'group') + ' saved.'); }); },
-  later() { const s = this.live(); return s && attempt(async () => { await API.tellScan(s.id, 'abort'); toast('Scan stopped. Continue it from this page or the scan list.' + (Queue.waiting.length ? ' The queue waits.' : '')); }); },
+  stop() { const s = this.live(); return s && attempt(async () => { await Saver.quietly(); const { saved } = await API.tellScan(s.id, 'abort'); toast((saved ? 'Scan stopped, results saved.' : 'Scan stopped.') + ' Continue it from this page or the scan list.' + (Queue.waiting.length ? ' The queue waits.' : '')); }); },
   discard(s = this.now) {
     ask({ title: 'Discard this scan?', body: '<p>Its progress and results are deleted. Your files are not changed.</p>', yes: 'Discard scan', danger: true, then: () => attempt(async () => {
-      const mine = this.mine(s), more = Queue.waiting.length; if (this.isLive(s)) await API.tellScan(s.id, 'abort'); await API.dismissScan(s.id); this.all.delete(s.id); if (mine) closeResult();
+      const mine = this.mine(s), more = Queue.waiting.length; await API.dismissScan(s.id); this.all.delete(s.id); if (mine) closeResult();
       await Scans.load(); const next = Scans.list.find(x => x.file && !x.scan); toast('Scan discarded.');
       if (HERE === 'new') go('new', true); else if (more || (HERE === 'run' && this.busy())) go('run'); else if (SCAN.file) go('results'); else if (next) await Scans.open(next.file); else go('new');
     }) });
@@ -206,17 +205,17 @@ const Scan = {
 };
 /* ── the scans that wait for their turn, and how those before them ended ── */
 const Queue = {
-  waiting: [], held: false, from: null,
-  set(q) { Object.assign(this, { waiting: q?.waiting || [], held: !!q?.held }); Scan.redraw(); },
+  waiting: [], held: false, background: false, from: null,
+  set(q) { Object.assign(this, { waiting: q?.waiting || [], held: !!q?.held, background: !!q?.background }); Scan.redraw(); },
   said() { toast('Added to the queue.', HERE === 'run' ? null : 'View queue', () => go('run')); },
   has(id) { return this.waiting.some(w => w.id === id); },
   ended() { return [...Scan.all.values()].filter(s => s.inLine && !this.has(s.id) && s !== Scan.now && !Scan.isLive(s)).sort((a, b) => b.finishedAt - a.finishedAt); },
   html() {
-    const ended = this.ended(), s = Scan.now, live = s && Scan.isLive(s), wait = this.waiting; if (!ended.length && !wait.length) return '';
+    const ended = this.ended(), s = Scan.now, live = s && Scan.isLive(s), wait = this.waiting.filter(w => !live || w.id !== s.id); if (!ended.length && !wait.length) return '';
     const note = !wait.length ? '' : live ? (this.held ? 'Waits until you start it' : s.status === 'paused' ? 'Waits while this scan is paused' : 'The next scan starts when this one ends') : s?.canContinue ? 'Waits until you continue this scan' : 'Waiting to be started';
     const row = (folders, words, tools, more = '', bad) => '<li ' + more + '><div title="' + esc(folders.join(', ')) + '"><b>' + esc(folders.map(lastPart).join(', ')) + '</b><em class="' + (bad ? 'bad' : '') + '" title="' + esc(words) + '">' + esc(words) + '</em></div>' + tools + '</li>';
     return '<header><h2>Queue</h2><span>' + note + '</span>' + (wait.length && (!live || this.held) && !Scan.down ? '<button data-q="start">Start queue</button>' : '') + '</header><ol>'
-      + wait.map(w => row(w.folders, (w.goesOn ? 'Continues where it was. ' : '') + fileWords({ ...PLAIN, ...w.filters }), '<button class="icon" data-q="cut" data-id="' + w.id + '" aria-label="Remove from queue" title="Remove from queue">' + icon('cross') + '</button>', 'draggable="true" data-w="' + w.id + '"').replace('><div', '><span class="grip" title="Drag to change the order">' + icon('grip') + '</span><div')).join('')
+      + wait.map(w => row(w.folders, (w.goesOn ? 'Continues at ' + Math.round(Scan.part(Scan.all.get(w.id) || {}) * 100) + '%. ' : '') + fileWords({ ...PLAIN, ...w.filters }), '<button data-q="now" data-id="' + w.id + '"' + (live ? ' title="The scan that is going on continues after it"' : '') + '>Start now</button><button class="icon" data-q="cut" data-id="' + w.id + '" aria-label="Remove from queue" title="Remove from queue">' + icon('cross') + '</button>', 'draggable="true" data-w="' + w.id + '"').replace('><div', '><span class="grip" title="Drag to change the order">' + icon('grip') + '</span><div')).join('')
       + ended.map(e => e.status === 'done' ? row(e.folders, e.groupCount ? 'Done, ' + n(e.groupCount, 'group') : 'Done, no duplicates found', e.groupCount && Scans.list.some(x => x.file === Scan.fileOf(e)) ? '<button data-q="view" data-id="' + e.id + '">View</button>' : '', 'class="was"')
         : row(e.folders, e.status === 'error' ? 'Failed: ' + e.error : (e.status === 'aborted' ? 'Stopped, ' : 'Interrupted, ') + Math.round(Scan.part(e) * 100) + '% done', e.canContinue ? '<button data-q="again" data-id="' + e.id + '">Continue</button><button data-q="discard" data-id="' + e.id + '">Discard</button>' : '', 'class="was"', e.status === 'error')).join('') + '</ol>';
   },
@@ -227,8 +226,9 @@ const Queue = {
     const at = e => { const li = e.target.closest('[data-w]'); return li ? li.dataset.w : null; };
     box.ondragstart = e => { this.from = at(e); }; box.ondragover = e => { if (this.from !== null) e.preventDefault(); }; box.ondragend = () => { this.from = null; this.draw(); };
     box.ondrop = e => { const to = at(e), from = this.from; this.from = null; if (to === null || from === null || to === from) return; e.preventDefault(); const at_ = id => this.waiting.findIndex(w => w.id === id), i = at_(from), k = at_(to); if (i < 0 || k < 0) return this.draw(); this.waiting.splice(k, 0, this.waiting.splice(i, 1)[0]); this.draw(); attempt(() => API.tellQueue('order', { ids: this.waiting.map(w => w.id) })); };
-    box.onclick = e => { const b = e.target.closest('[data-q]'); if (!b) return; const { q, id } = b.dataset, s = Scan.all.get(id);
-      if (q === 'start') attempt(() => API.tellQueue('start')); else if (q === 'cut') attempt(async () => { await API.unqueue(id); toast('Removed from the queue.'); }); else if (q === 'view') attempt(() => Scans.open(Scan.fileOf(s))); else if (q === 'again') Scan.resume(id); else Scan.discard(s); };
+    // The rows move after a click, so a second one that comes right behind it would hit another scan
+    box.onclick = e => { const b = e.target.closest('[data-q]'); if (!b || Date.now() - (this.clicked || 0) < 700) return; this.clicked = Date.now(); const { q, id } = b.dataset, s = Scan.all.get(id);
+      if (q === 'start') attempt(() => API.tellQueue('start')); else if (q === 'now') attempt(async () => { const was = Scan.busy(); await Saver.quietly(); await API.tellQueue(id + '/now'); if (was) toast('Started. The other scan continues after it.'); }); else if (q === 'cut') attempt(async () => { await API.unqueue(id); toast('Removed from the queue.'); }); else if (q === 'view') attempt(() => Scans.open(Scan.fileOf(s))); else if (q === 'again') Scan.resume(id); else Scan.discard(s); };
   },
 };
 WS.on('queue', m => Queue.set(m.queue)); WS.on('init', m => Queue.set(m.queue));
@@ -246,7 +246,7 @@ async function scanPicker(b, at) {
   const fill = (m, { find = '', top = 0 } = {}) => {
     const rows = Scans.list.map(s => { const f = MANAGE.facts(s), short = f.bare, mine = s === Scans.now;
       return '<li data-id="' + esc(s.id) + '" class="' + (mine ? 'on' : '') + (short ? ' e' : '') + '" title="' + esc(s.dirs.join('\n')) + '"><button class="s-open" data-o="' + esc(s.id) + '"><span><b>' + esc(s.name) + '</b><em>' + esc(s.dirs.map(lastPart).join(', ') + ', ' + f.words) + '</em></span>' + (short ? '' : '<span class="strip whole">' + MANAGE.strip(s, 8) + '</span>') + '</button>'
-        + (f.state === 'unfinished' ? '<button class="go" data-c="' + s.scan.id + '">Continue</button>' : '') + (s.scan ? '' : '<button class="icon" data-m="' + esc(s.id) + '" aria-label="Export and more" title="Export and more">' + icon('dots') + '</button>') + (f.state === 'running' ? '' : '<button class="icon" data-d="' + esc(s.id) + '" aria-label="Delete this scan" title="Delete this scan">' + icon('trash') + '</button>') + '</li>'; }).join('');
+        + (f.state === 'unfinished' ? '<button class="go" data-c="' + s.scan.id + '">Continue</button>' : '') + (f.state === 'running' || !s.file ? '' : '<button class="icon" data-m="' + esc(s.id) + '" aria-label="Export and more" title="Export and more">' + icon('dots') + '</button>') + (f.state === 'running' ? '' : '<button class="icon" data-d="' + esc(s.id) + '" aria-label="Delete this scan" title="Delete this scan">' + icon('trash') + '</button>') + '</li>'; }).join('');
     m.innerHTML = '<input class="find" type="search" placeholder="Search scans by folder, file or date" aria-label="Search scans" spellcheck="false"><ol class="picker">' + rows + '</ol><footer class="p-foot"><button class="wide-b" data-n>' + icon('plus') + 'New scan</button><button class="wide-b" data-all>Manage scans</button></footer>';
     const input = $('.find', m), search = () => { const w = input.value.trim().toLowerCase(); $$('li', m).forEach(li => { li.hidden = !MANAGE.says(Scans.get(li.dataset.id)).includes(w); }); };
     input.value = find; input.oninput = search; search(); $('ol', m).scrollTop = top;

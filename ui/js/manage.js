@@ -127,8 +127,9 @@ PAGES.scans = () => {
     const list = $('ol', r); if (list) list.onclick = e => { const b = e.target.closest('button'), li = e.target.closest('li'); if (!b || !li) return; const s = Scans.get(li.dataset.id); if (!s) return;
       if (b.classList.contains('tick')) return M.tick(s.id, e.shiftKey);
       const d = b.dataset.do;
+      const f = MANAGE.facts(s);
       if (d === 'open') Scans.view(s); else if (d === 'continue') Scan.resume(s.scan.id);
-      else menu(b, [s.name, ...(s.scan ? [['Open', () => Scans.view(s)], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }], ['Delete scan', () => attempt(() => Scans.remove([s.id])), { danger: true }]] : Scans.rows(s))], { right: true }); };
+      else menu(b, [s.name, ...(s.scan ? [['Open', () => Scans.view(s)], ...(s.file && f.state !== 'running' ? Scans.rows(s) : [['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]]), ['Delete scan', () => attempt(() => Scans.remove([s.id])), { danger: true }]] : Scans.rows(s))], { right: true }); };
     M.paint();
   } };
 };

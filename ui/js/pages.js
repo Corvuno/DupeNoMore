@@ -38,7 +38,7 @@ const NEW = {
     const on = this.folders.filter(f => f.active), seen = on.map(f => this.at(f)), files = seen.reduce((a, c) => a + (c?.count || 0), 0), fresh = files - seen.reduce((a, c) => a + (c?.known || 0), 0);
     return !on.length ? 'No active folders' : n(on.length, 'folder') + (files ? ', ' + n(files, 'file') + (seen.includes(undefined) ? ' and counting' : fresh ? ', ' + num(fresh) + ' new' : ', no new files') : '');
   },
-  button() { const b = $('[data-start]'); if (b) b.textContent = Scan.busy() ? 'Add to queue' : 'Start scan'; },
+  button() { const b = $('[data-start]'); if (b) { b.textContent = Scan.busy() ? 'Add to queue' : 'Start scan'; $('[data-now]').hidden = !Scan.busy(); } },
   /* Only the numbers and previews change, so nothing you are typing is lost */
   show() { if (HERE !== 'new') return; $$('.folders li[data-i]').forEach(li => { const f = this.folders[li.dataset.i]; if (!f) return; $('.f-t em', li).textContent = this.words(f); const html = this.pics(f), s = $('.strip', li); if (s._html !== html) { s._html = html; s.innerHTML = html; } }); $('#new-total').textContent = this.total(); },
 };
@@ -69,7 +69,7 @@ const PAGES = {
         <div class="field"><span>Date of the</span><div><div class="seg" id="r-of"><button data-v="file">File</button><button data-v="exif">Photo</button><button data-v="both">Both</button></div><input type="date" data-k="dateFrom" value="${f.dateFrom || ''}" aria-label="From"> to <input type="date" data-k="dateTo" value="${f.dateTo || ''}" aria-label="To"></div></div>
         <div class="field top"><span>Exclude</span><textarea data-k="excludePatterns" rows="2" placeholder="One per line: Thumbs.db, *_thumb*, D:\\Backup">${esc(f.excludePatterns.join('\n'))}</textarea></div>
         <div class="field"><span></span><div><label><input type="checkbox" data-k="skipSystemFolders"${f.skipSystemFolders ? ' checked' : ''}> Exclude Windows folders</label><label title="Files no earlier scan has read"><input type="checkbox" data-k="onlyNew"${f.onlyNew ? ' checked' : ''}> Only groups with new files</label><label title="Also files an earlier scan has read. Takes longer. For this scan only"><input type="checkbox" data-k="readAgain"${f.readAgain ? ' checked' : ''}> Read known files again</label><button data-std>Reset to default</button></div></div></div>` : ''}</section></div>
-      <div class="end"><div>${part && !Scan.busy() ? `<span class="unf">Unfinished: ${esc(part.folders.map(lastPart).join(', '))}, ${Math.round(Scan.part(part) * 100)}% done <button data-cont>Continue</button><button data-drop>Discard</button></span>` : ''}<span id="new-total">${NEW.total()}</span><button class="go" data-start${on.length ? '' : ' disabled'}>${Scan.busy() ? 'Add to queue' : 'Start scan'}</button></div></div>`,
+      <div class="end"><div>${part && !Scan.busy() ? `<span class="unf">Unfinished: ${esc(part.folders.map(lastPart).join(', '))}, ${Math.round(Scan.part(part) * 100)}% done <button data-cont>Continue</button><button data-drop>Discard</button></span>` : ''}<span id="new-total">${NEW.total()}</span><button data-now title="The scan that is going on continues after it"${on.length ? '' : ' disabled'}${Scan.busy() ? '' : ' hidden'}>Scan now</button><button class="go" data-start${on.length ? '' : ' disabled'}>${Scan.busy() ? 'Add to queue' : 'Start scan'}</button></div></div>`,
     wire: r => {
       let from = null; const again = () => { NEW.soon(); rebuild('.newp'); };
       NEW.look();
@@ -94,7 +94,7 @@ const PAGES = {
         $('[data-std]', r).onclick = () => { NEW.file = { ...PLAIN }; again(); };
       }
       if (part && $('[data-cont]', r)) { $('[data-cont]', r).onclick = () => Scan.resume(part.id); $('[data-drop]', r).onclick = () => Scan.discard(part); }
-      $('[data-start]', r).onclick = () => { NEW.timer ||= 1; Scan.start(); };
+      $('[data-start]', r).onclick = () => { NEW.timer ||= 1; Scan.start(); }; $('[data-now]', r).onclick = () => { NEW.timer ||= 1; Scan.start(true); };
     } };
   },
 
@@ -110,7 +110,7 @@ const PAGES = {
     const facts = [[ph > 1 || !p.total ? (ph > 1 ? 'All' : '–') : num(p.current) + ' of ' + num(p.total), 'files read'], [num(found), 'groups found'], [gone ? span(gone) : '–', 'elapsed'], ...(clips ? [[num(p.current) + ' of ' + num(p.total), 'possible clips checked'], [time, 'left for clips']] : ph > 1 ? [] : [[rate ? (rate < 10 ? rate.toFixed(1) : num(Math.round(rate))) : '–', 'files per second'], [time, 'left for reading']])];
     const factsHtml = facts.map(([a, b]) => '<div><b>' + a + '</b><span>' + b + '</span></div>').join(''), stepsHtml = ['Finding files', 'Reading', 'Comparing', 'Saving'].map((w, i) => '<li class="' + (i < ph ? 'done' : i === ph ? 'now' : '') + '">' + (i < ph ? icon('tick') : '') + w + '</li>').join('');
     const log = logOf(s), warns = log.filter(l => l[2]).length, lines = log.filter(l => !LOG.warn || l[2]), logHtml = () => lines.map(l => '<li class="' + (l[2] ? 'warn' : '') + '"><time>' + l[0] + '</time><span>' + esc(l[1]) + '</span></li>').join('') || '<li><span>' + (LOG.warn ? 'No warnings.' : 'No log: the app was closed since.') + '</span></li>';
-    const recent = (s.recent || []).filter(x => !HID.pic(x)), key = [s.id, state, ph, can, done && file].join('|');
+    const recent = (s.recent || []).filter(x => !HID.pic(x)), key = [s.id, state, ph, can, done && file, Queue.background].join('|');
     const live_ = () => {
       const box = $('.runp'); if (!box || box.dataset.key !== key) return go('run', true);
       Queue.draw(); $('#run-pct').textContent = done ? '' : pct + '%'; $('.runp .bar i').style.width = pct + '%'; $('.r-facts').innerHTML = factsHtml; const see = $('#see'); if (see && live) { see.disabled = !found; $('b', see).textContent = found ? num(found) : ''; }
@@ -120,13 +120,14 @@ const PAGES = {
     return { live: live_, html: `<div class="runp" data-key="${esc(key)}"><section class="r-l"><header><h1>${title}</h1><b id="run-pct">${done ? '' : pct + '%'}</b></header><p class="r-dirs" title="${esc(s.folders.join(', '))}">${esc(s.folders.join(', '))}</p>
       <ol class="r-steps">${stepsHtml}</ol><div class="bar"><i style="width:${pct}%"></i></div><div class="r-facts">${factsHtml}</div>
       ${state === 'down' ? '<p>Progress is saved. This page updates when the app is back.</p>' : s.status === 'error' ? '<p class="bad">' + esc(s.error || '') + '</p>' : ''}${s.canContinue ? '<p>' + Scan.brokeOff(s) + '</p>' : ''}
-      <div class="r-acts">${state === 'down' ? '' : live ? `<button class="go" id="see" data-s="look"${found ? '' : ' disabled'}>View results so far <b>${found ? num(found) : ''}</b></button><button data-s="pause">${icon(s.status === 'paused' ? 'play' : 'pause')}${s.status === 'paused' ? 'Resume' : 'Pause'}</button>`
+      <div class="r-acts">${state === 'down' ? '' : live ? `<button class="go" id="see" data-s="look"${found ? '' : ' disabled'}>View results so far <b>${found ? num(found) : ''}</b></button><button data-s="pause">${icon(s.status === 'paused' ? 'play' : 'pause')}${s.status === 'paused' ? 'Resume' : 'Pause'}</button><div class="seg big" id="r-pace" role="group" aria-label="Speed"><button data-v="">Full speed</button><button data-v="1" title="Other programs go first, and fewer files are read at once. Takes longer">In the background</button></div>`
         : s.canContinue ? `<button class="go" data-s="again">Continue</button>${can ? '<button data-s="look">View results so far</button>' : ''}<button data-s="discard">Discard</button>` : done && file ? `<button class="go" data-s="look">${found ? 'View ' + n(found, 'group') : 'No duplicates found'}</button><button data-go="new">New scan</button>` : '<button class="go" data-go="new">New scan</button>'}</div>
-      ${live && state !== 'down' ? '<div class="r-stop"><button data-s="finish"' + (found ? '' : ' disabled') + '><b>Stop and save results</b><em>The scan cannot be continued</em></button><button data-s="later"><b>Stop and continue later</b><em>Files already read are skipped</em></button><button data-s="discard" class="danger-text"><b>Discard</b><em>Deletes this scan and its results</em></button></div>' : ''}
+      ${live && state !== 'down' ? '<div class="r-stop"><button data-s="stop"><b>Stop</b><em>Saves the results so far. You can continue later</em></button><button data-s="discard" class="danger-text"><b>Discard</b><em>Deletes this scan and its results</em></button></div>' : ''}
       <section id="r-queue"></section><div class="r-pics"></div></section>
       <section class="r-r"><header><h2>Log</h2><div class="seg big" role="group"><button data-w="0" class="${LOG.warn ? '' : 'on'}">All</button><button data-w="1" id="w-warn" class="${LOG.warn ? 'on' : ''}">Warnings ${warns}</button></div><button data-copy>Copy</button></header><ol id="log"></ol></section></div>`,
       wire: r => {
         Queue.wire($('#r-queue', r)); live_(); $('#log').scrollTop = 1e6; if (done) { Scan.see(s.id); drawBar(); }
+        if ($('#r-pace', r)) { segOn('r-pace', Queue.background ? '1' : ''); $$('#r-pace button', r).forEach(b => b.onclick = () => attempt(() => API.scanInBackground(!!b.dataset.v))); }
         $$('[data-w]', r).forEach(b => b.onclick = () => { LOG.warn = b.dataset.w === '1'; go('run', true); });
         $('[data-copy]', r).onclick = () => { const text = (Scan.all.get(s.id)?.log || []).map(l => '[' + new Date(l.ts).toISOString() + '] ' + l.message).join('\n'); (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => toast('Log copied.'), () => toast('The browser does not allow copying here.')); };
         $$('[data-s]', r).forEach(b => b.onclick = () => { const d = b.dataset.s; d === 'again' ? Scan.resume(s.id) : d === 'discard' ? Scan.discard(s) : Scan[d](); });

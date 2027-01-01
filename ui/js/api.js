@@ -91,12 +91,14 @@ const API = (() => {
     pickFolder: () => API.get('/pick-folder'),
 
     getScans: () => API.get('/scans'),
-    startScan: () => API.post('/scans/start', {}),
+    // now: the scan that is going on steps aside, and goes on afterwards
+    startScan: (now) => API.post('/scans/start', { now }),
+    scanInBackground: (on) => API.post('/scans/background', { on }),
     continueScan: (id) => API.post(`/scans/resume/${id}`, {}),
-    // Scans that wait for their turn. what: 'start', or 'order' with { ids }
+    // Scans that wait for their turn. what: 'start', '{id}/now', or 'order' with { ids }
     tellQueue: (what, body = {}) => API.post(`/queue/${what}`, body),
     unqueue: (id) => API.del(`/queue/${id}`),
-    // what: 'pause', 'resume', 'abort' (it can go on later), 'finish' (what is found is the result), 'so-far'
+    // what: 'pause', 'resume', 'abort' (what is found is saved, and it can go on later), 'so-far'
     tellScan: (id, what) => API.post(`/scans/${id}/${what}`),
     dismissScan: (id) => API.del(`/scans/${id}`),
 
