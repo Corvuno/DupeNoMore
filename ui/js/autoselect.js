@@ -41,9 +41,17 @@ const AutoSelect = (() => {
    * An enlarged copy holds no more than what it was made from, so when a clearly smaller file
    * holds the same, that is the real one.
    */
-  function best(files) {
+  function best(files) { return named(files, bestOf(files)); }
+
+  /** Of byte for byte copies of `file` the one whose name says most; `file` itself when none says more. */
+  function named(files, file) {
+    const names = typeof Names === 'undefined' ? require('./names') : Names, says = f => names.worth(f.path.split(/[\\/]/).pop().replace(/\.[^.]*$/, ''));
+    return files.filter(f => file.md5 && f.md5 === file.md5).reduce((a, f) => says(f) > says(a) ? f : a, file);
+  }
+
+  function bestOf(files) {
     const raw = files.filter(isRaw);
-    if (raw.length && raw.length < files.length) return best(raw);
+    if (raw.length && raw.length < files.length) return bestOf(raw);
     if (!files.every(f => f.quality)) return biggest(files);
     const coloured = files.some(f => f.quality.colour >= COLOURED) ? files.filter(f => f.quality.colour >= GREY) : files;
     const held = holds(files), worth = f => held[files.indexOf(f)], top = list => Math.max(...list.map(worth));
@@ -112,7 +120,7 @@ const AutoSelect = (() => {
     return out;
   }
 
-  return { NO_LESS, holds, best, keepBest, marks, pictures };
+  return { NO_LESS, holds, best, named, keepBest, marks, pictures };
 })();
 
 if (typeof module !== 'undefined') module.exports = AutoSelect;

@@ -38,7 +38,9 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The way of working the interface serves (the user, 2026-12-26): "see a portion of the results, find what to do and run something on them and refilter." So filters, selection tools and Run are always in sight, and Run works on the portion shown.
 
-- Selecting is layered. Rules such as Best lie underneath, what the user sets by file, folder or name lies on top, so the order makes no difference. Lock means keep, and nothing gets past it. Best itself is good as it is.
+- Selecting is layered. Rules such as Best lie underneath, what the user sets by file, folder or name lies on top. Lock means keep, and nothing gets past it. Best itself is good as it is; only between identical files the name decides, because nothing else differs.
+
+- A button does what it says and no more. Taking Keep off a file never keeps another one. A folder is that folder alone. Buttons for the whole portion leave alone what is filtered out or collapsed. Keep on a folder or name means "these are the ones", so a rule keeps nothing beside them, before or after; Keep on a single file adds that file.
 
 - The time left counts the work ahead by size and only what still has to be read, looking through the videos included, at the speed of the last while; pauses don't count (src/core/timeLeft.js).
 
@@ -60,6 +62,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 ## Noticed, not yet raised or settled
 
+- The quality of a moving GIF is measured on its first picture only, so a shorter or choppier animation can come out as the best.
 
 - The size and quality of a Photoshop file are taken from the small preview inside it, so it can lose from a smaller copy in Auto-select best. Not fixed; ask Kuno first.
 

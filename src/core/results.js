@@ -204,6 +204,7 @@ function restoreChoices(dataDir, resultFile, before, names) {
   for (const p of (before?.groups || []).flat()) if (!c.marks[p] && !own.has(p)) {
     if (before.marks[p]) c.marks[p] = before.marks[p];
     if (before.own?.includes(p)) own.add(p);
+    if (before.only?.includes(p)) c.only = [...(c.only || []), p];
     if (before.ruled?.[p]) c.ruled[p] = before.ruled[p];
   }
   c.own = [...own]; c.done = (c.done || []).filter(g => !done.has(keyOf(g)));
@@ -214,7 +215,7 @@ function restoreChoices(dataDir, resultFile, before, names) {
 const keyOf = paths => [...paths].sort().join('|');
 function renameChoices(c, names) {
   const of = p => names.get(p) || p, keys = o => Object.fromEntries(Object.entries(o || {}).map(([p, v]) => [of(p), v])), lists = a => (a || []).map(g => g.map(of));
-  return names.size ? { ...c, marks: keys(c.marks), ruled: keys(c.ruled), own: (c.own || []).map(of), locked: (c.locked || []).map(of), out: lists(c.out), done: lists(c.done), left: (c.left || []).map(p => p && of(p)) } : c;
+  return names.size ? { ...c, marks: keys(c.marks), ruled: keys(c.ruled), own: (c.own || []).map(of), only: (c.only || []).map(of), locked: (c.locked || []).map(of), out: lists(c.out), done: lists(c.done), left: (c.left || []).map(p => p && of(p)) } : c;
 }
 function loadChoices(dataDir, resultFile) {
   const now = readJSON(choicesPath(dataDir, resultFile), null);

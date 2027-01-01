@@ -278,8 +278,12 @@ The way of working: filter to a portion of the groups, decide what to do with th
 **Why:** Selections are layers. They add to what is there instead of replacing it.
 
 **Acceptance Criteria:**
-- Best, Largest file, Most pixels, Newest, Oldest, Shortest name, Priority folder, Taken first and Taken last keep one file per group shown and set the others to Remove. They leave alone what I set myself, so the order doesn't matter: when I remove the best one, the next best is kept
-- Keep, Remove, Unselect, Invert, Lock and Unlock work on all files shown, or on those in a folder or with a name
+- Best, Largest file, Most pixels, Newest, Oldest, Shortest name, Priority folder, Taken first and Taken last keep one file per group shown and set the others to Remove. They leave alone what I set myself
+- Taking Keep off a file changes that file only. Nothing else is kept in its place until I use a rule again
+- Of identical files, the one whose name says something is kept, before one that is named with a code or numbers. A date counts as a good name
+- Keep, Remove, Unselect, Invert, Lock and Unlock work on all files shown, or on those in a folder or with a name. A folder is that folder alone, not the ones above or in it. \* and ? work in names and in folders, also in a part of a path; a folder with \\\* behind it takes in what is below it
+- Keep on a folder or name makes those the files to keep: what a rule keeps beside them in the same group is set to Remove, whichever came first. What I kept or locked myself stays
+- The buttons for the whole portion, Run included, work on what is shown, on all its pages. Groups that are filtered out or collapsed are left alone
 - Lock sets a file to Keep and holds it there: no rule, button or run touches it
 - Identical copies are selected from the start. What I unselect stays unselected until I use a rule on it
 - The same scan open in two windows can't overwrite each other's selection: the older one loads it again and says so

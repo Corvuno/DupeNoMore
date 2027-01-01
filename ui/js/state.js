@@ -151,7 +151,13 @@ const TESTS = {
 };
 /* A part of the name or of the folder, * and ? work */
 const fits = (p, text) => ReviewFilters.nameMatches(p, text) || p.toLowerCase().includes(text.trim().toLowerCase())
-  || (/[*?]/.test(text) && ReviewFilters.pathMatches(p.replace(/\\/g, '/'), text.trim().replace(/\\/g, '/')));
+  || (/[*?]/.test(text) && ReviewFilters.pathMatches(p, text.trim()));
+/* The files that are meant by a folder or a name. A whole folder is that folder alone, not the ones in it */
+function meant(list, text) {
+  const w = text.trim(), dir = plainPath(w); if (!w) return list;
+  const isFolder = !/[*?]/.test(w) && list.some(p => inFolder(folder(p), w));
+  return list.filter(p => isFolder ? plainPath(folder(p)) === dir : fits(p, w));
+}
 const passes = (g, f, but) => Object.keys(TESTS).every(k => k === but || TESTS[k](g, f));
 
 const SORTS = {
@@ -207,24 +213,48 @@ function shown() {
 const marksNow = () => ({ marks: { ...S.marks }, own: { ...S.own }, ruled: { ...S.ruled }, rule: S.rule });
 function remember() { S.history.push(JSON.stringify([marksNow(), [...S.locked]])); if (S.history.length > 200) S.history.shift(); }
 function stepBack() { const was = S.history.pop(); if (!was) return false; const [m, l] = JSON.parse(was); Object.assign(S, m); S.locked = new Set(l); return true; }
-/* Your own mark, or no mark: a rule that was used before never changes it. A locked file is kept, whatever is tried around it */
+/* Your own mark, or no mark: on this file alone, and a rule that was used before never changes it.
+   A locked file is kept, whatever is tried around it */
 function setMark(p, m) {
   if (S.locked.has(p)) return;
-  S.own[p] = 1; if (!m) { delete S.marks[p]; return; }
-  S.marks[p] = m; const g = S.batch ? shown()[0] : homeOf(p); if (g) settle(g);
+  if (m !== 'keep' && S.marks[p] === 'keep') endRule(p);
+  S.own[p] = 1; if (m) S.marks[p] = m; else delete S.marks[p];
+}
+const isSameRule = r => r.startsWith('same');
+/* You took away the last file that was kept: the rule is over for these files, so it never picks another by itself */
+function endRule(p) {
+  const r = S.ruled[p], g = homeOf(p); if (!r) return;
+  const rest = [...(g ? paths(g) : []), ...(S.batch || [])].filter(x => x !== p && S.ruled[x] === r && (!isSameRule(r) || fileOf(x).md5 === fileOf(p).md5));
+  if (!rest.some(x => S.marks[x] === 'keep')) [p, ...rest].forEach(x => { delete S.ruled[x]; });
+}
+/* Keep by folder or name: these are the ones to keep, so what a rule keeps beside them makes way, used before or after.
+   Keep on one file only adds that file */
+function keepThese(list) {
+  const these = new Set(list), cutOff = S.portion.filter(g => g.whole && paths(g).some(p => these.has(p))), inCut = new Set(cutOff.flatMap(paths));
+  // Files that the match filter leaves out are not touched
+  const homes = new Set(S.batch ? shown() : [...cutOff, ...list.filter(p => !inCut.has(p)).map(homeOf)]);
+  list.forEach(p => { setMark(p, 'keep'); if (!S.locked.has(p)) S.own[p] = 'only'; });
+  for (const g of homes) if (g) { giveWay(g, f => these.has(f.path)); settle(g); }
+}
+/* A + behind a rule: it keeps nothing beside the files you chose by folder or name. Identical copies only make way for a copy of the same */
+function giveWay(g, yours) {
+  for (const set of AutoSelect.pictures(filesOf(g))) {
+    const chosen = set.filter(yours); if (!chosen.length) continue;
+    for (const f of set) { const r = S.ruled[f.path]; if (r && !r.endsWith('+') && (!isSameRule(r) || chosen.some(x => x.md5 === f.md5))) S.ruled[f.path] = r + '+'; }
+  }
 }
 function lock(p) { setMark(p, 'keep'); S.locked.add(p); }
 const byRule = (p, m) => { if (!S.locked.has(p) && !S.own[p]) S.marks[p] = m; };
-/* The rule again, with your own marks as they are now: so it makes no difference which came first. It goes over the
+/* The rule, with your own marks as they are now. It goes over the
    files it was used on together. Groups that meet at a looser setting each hold on to the file they kept */
 function settle(g) {
   if (isClip(g)) return;
   for (const set of AutoSelect.pictures(filesOf(g))) {
     const gone = f => S.own[f.path] && S.marks[f.path] === 'remove', mine = f => S.own[f.path] && S.marks[f.path] === 'keep', parts = new Map();
-    for (const f of set) { const r = S.ruled[f.path], key = r === 'same' ? r + f.md5 : r; if (r) parts.set(key, [...(parts.get(key) || []), f]); }
+    for (const f of set) { const r = S.ruled[f.path], key = r && isSameRule(r) ? r + f.md5 : r; if (r) parts.set(key, [...(parts.get(key) || []), f]); }
     for (const on of parts.values()) {
-      const pick = PICK[S.ruled[on[0].path].split(':')[0]], free = on.filter(f => !gone(f));
-      let stay = pick(on); if (gone(stay)) stay = set.some(mine) || !free.length ? null : pick(free);
+      const r = S.ruled[on[0].path], pick = PICK[r.split(/[:+]/)[0]], free = on.filter(f => !gone(f));
+      let stay = pick(on); if (r.endsWith('+') && (isSameRule(r) ? on : set).some(mine)) stay = null; else if (gone(stay)) stay = set.some(mine) || !free.length ? null : pick(free);
       on.forEach(f => byRule(f.path, f === stay ? 'keep' : 'remove'));
     }
   }
@@ -234,7 +264,8 @@ function markRule(list, id) {
   S.rule = id;
   for (const g of list) if (!isClip(g) && !g.isOne) {
     const turn = id + ':' + (++_turn).toString(36);
-    paths(g).forEach(p => { S.ruled[p] = turn; if (!S.marks[p]) delete S.own[p]; }); settle(g);
+    paths(g).forEach(p => { S.ruled[p] = turn; if (!S.marks[p]) delete S.own[p]; });
+    giveWay(g, f => S.own[f.path] === 'only' && S.marks[f.path] === 'keep'); settle(g);
   }
 }
 function markBest(list) {
@@ -252,7 +283,7 @@ const RULES = [
   ['Photo taken last', top1(f => taken(f) ?? -1)], ['Photo taken first', top1(f => -(taken(f) ?? 9e15))],
   ['From the folder highest in the list', top1(f => -(f.folderIndex ?? 99))], ['Shortest name', top1(f => -base(f.path).length)],
 ];
-const PICK = { best: set => AutoSelect.best(set), same: set => set[0], ...Object.fromEntries(RULES.map(([, f], i) => ['r' + i, f])) };
+const PICK = { best: set => AutoSelect.best(set), same: set => AutoSelect.named(set, set[0]), ...Object.fromEntries(RULES.map(([, f], i) => ['r' + i, f])) };
 /* Byte for byte copies are settled from the start. After regrouping every rule goes again over what it was used on: a
    group that fell apart could be left without a file to keep */
 function firstMarks() {
@@ -263,8 +294,8 @@ function firstMarks() {
 }
 
 /* What is saved with the result, and the way back */
-const choices = () => ({ marks: S.marks, own: Object.keys(S.own), ruled: S.ruled, rule: S.rule, locked: [...S.locked], out: S.out.map(o => o.paths), done: S.done, left: S.left });
-const takeChoices = c => ({ ...freshChoices(), marks: c.marks || {}, own: Object.fromEntries((c.own || []).map(p => [p, 1])), ruled: c.ruled || {}, rule: c.rule || '', locked: new Set(c.locked), out: (c.out || []).map(paths => ({ paths })), done: c.done || [], left: c.left || [] });
+const choices = () => ({ marks: S.marks, own: Object.keys(S.own), only: Object.keys(S.own).filter(p => S.own[p] === 'only'), ruled: S.ruled, rule: S.rule, locked: [...S.locked], out: S.out.map(o => o.paths), done: S.done, left: S.left });
+const takeChoices = c => ({ ...freshChoices(), marks: c.marks || {}, own: Object.fromEntries([...(c.own || []).map(p => [p, 1]), ...(c.only || []).map(p => [p, 'only'])]), ruled: c.ruled || {}, rule: c.rule || '', locked: new Set(c.locked), out: (c.out || []).map(paths => ({ paths })), done: c.done || [], left: c.left || [] });
 
 /* ── what a run does ── */
 const isProtected = f => S.dest.protect.some(r => r.value && (r.type === 'folder' ? inFolder(f.path, r.value) : r.type === 'elsewhere' ? !inFolder(f.path, r.value)
