@@ -89,7 +89,7 @@ function famHead(set, whole) {
   return h;
 }
 function familyDo(what, set, whole) {
-  if (what === 'show') { S.f = { ...emptyFilter(), only: new Set(whole.map(g => g.source)) }; S.page = 0; refilter(); return draw(true); }
+  if (what === 'show') { viewOnly(whole, set[0]); return draw(true); }
   if (what === 'one') { S.batch = set.flatMap(paths); return draw(true); }
   together(what, set);
 }
@@ -170,15 +170,18 @@ function toPage(i) { if (i < 0 || i >= S.sheets.length || i === S.page) return f
 /* How the results are shown, the same for every scan */
 const saveLook = () => kept.set('dnm-view', { size: S.size, per: S.per, details: S.details, panel: S.panel });
 const SIZES = ['', 'Largest', 'Large', 'Medium', 'Small'];
-function leaveGroup() { const p = S.batch?.[0]; S.batch = null; draw(); const g = p && groupOf(p); if (g) toGroup(g); }
+function leaveGroup() {
+  if (!S.batch) { const g = leaveOnly(); draw(true); if (g) toGroup(g); return Places.soon(); }
+  const p = S.batch?.[0]; S.batch = null; draw(); const g = p && groupOf(p); if (g) toGroup(g);
+}
 function drawHead() {
-  const h = $('#wall-head'), k = shown().length, before = S.sheets.slice(0, S.page).reduce((a, p) => a + p.length, 0), here = onPage().length, L = x => x.toLocaleString('en');
+  const apart = S.batch || S.f.only, h = $('#wall-head'), k = shown().length, before = S.sheets.slice(0, S.page).reduce((a, p) => a + p.length, 0), here = onPage().length, L = x => x.toLocaleString('en');
   $('#results').classList.toggle('closed', !S.panel);
-  h.innerHTML = '<button id="t-panel" title="Filters open or shut (F)">' + icon('panel') + (S.panel ? 'Hide' : 'Filters' + (active().length ? ' (' + active().length + ' on)' : '')) + '</button>' + (S.batch ? '<button id="t-back" title="Back (Esc)">' + icon('left') + 'Back to all groups</button>' : '<button id="t-scan" aria-haspopup="dialog" title="Open, continue or delete a scan"></button>') + '<span class="wh-c">' + (S.batch ? 'Only ' + n(S.batch.length, 'picture') : !k ? '' : S.sheets.length > 1 ? 'Group ' + L(before + 1) + ' to ' + L(before + here) + ' of ' + L(k) : 'All ' + L(k) + ' on one page') + '</span><div class="pager">' + pager() + '</div>'
+  h.innerHTML = '<button id="t-panel" title="Filters open or shut (F)">' + icon('panel') + (S.panel ? 'Hide' : 'Filters' + (active().length ? ' (' + active().length + ' on)' : '')) + '</button>' + (apart ? '<button id="t-back" title="Back (Esc)">' + icon('left') + (S.batch && S.f.only ? 'Back to similar groups' : 'Back to all groups') + '</button>' : '<button id="t-scan" aria-haspopup="dialog" title="Open, continue or delete a scan"></button>') + '<span class="wh-c">' + (S.batch ? 'Only ' + n(S.batch.length, 'picture') : !k ? '' : S.sheets.length > 1 ? 'Group ' + L(before + 1) + ' to ' + L(before + here) + ' of ' + L(k) : 'All ' + L(k) + ' on one page') + '</span><div class="pager">' + pager() + '</div>'
     + (S.batch ? '' : '<button id="t-per" aria-haspopup="menu">' + (S.per ? S.per + ' a page' : 'All on one page') + icon('down') + '</button>') + '<i></i><button id="t-sort" aria-haspopup="menu">' + SORTS[S.sort][0] + icon('down') + '</button><div class="seg" id="t-size" role="group" aria-label="Picture size">' + [4, 3, 2, 1].map(v => '<button data-v="' + v + '" title="' + SIZES[v] + ' pictures" aria-label="' + SIZES[v] + ' pictures"><s style="width:' + (18 - v * 3) + 'px;height:' + (18 - v * 3) + 'px"></s></button>').join('') + '</div><button id="t-details" class="' + (S.details ? 'on' : '') + '" aria-pressed="' + S.details + '">Details</button><button id="t-keys" aria-haspopup="dialog">Shortcuts</button>';
   segOn('t-size', S.size);
   $('#t-panel').onclick = () => { S.panel = !S.panel; saveLook(); draw(); }; $('#t-details').onclick = () => { S.details = !S.details; saveLook(); draw(); };
-  if (S.batch) $('#t-back').onclick = leaveGroup; else { $('#t-scan').onclick = e => scanPicker(e.currentTarget); drawScanName(); }
+  if (apart) $('#t-back').onclick = leaveGroup; else { $('#t-scan').onclick = e => scanPicker(e.currentTarget); drawScanName(); }
   if (!S.batch) $('#t-per').onclick = e => menu(e.currentTarget, ['Groups on a page', ...[25, 50, 100, 250, 0].map(v => [v ? String(v) : 'All', () => { const g = onPage()[0]; S.per = v; saveLook(); refilter(); S.page = Math.max(0, g ? pageOf(g.source) : 0); draw(true); }, { on: S.per === v }])]);
   $('#t-sort').onclick = e => menu(e.currentTarget, Object.entries(SORTS).map(([v, [w]]) => [w, () => { S.sort = v; S.page = 0; refilter(); draw(true); Places.soon(); }, { on: S.sort === v }]));
   $$('#t-size button').forEach(b => b.onclick = () => { S.size = Number(b.dataset.v); saveLook(); draw(); });

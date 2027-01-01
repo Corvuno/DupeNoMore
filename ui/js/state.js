@@ -7,7 +7,7 @@ const S = {
   level: Grouping.DEFAULT, open: ['checks', 'show', 'select'], per: 50, page: 0, where: '', families: new Map(),
   f: null, sort: 'together', size: 2, details: false, panel: true,
   picked: new Set(), aside: [], ignored: [], known: null,
-  batch: null, portion: [], sheets: [[]], dest: { ...DEST, protect: [] },
+  batch: null, before: null, portion: [], sheets: [[]], dest: { ...DEST, protect: [] },
   runs: [], trash: { count: 0, bytes: 0 }, lastRun: null, next: null,
 };
 /* What belongs to one result: chosen and saved with it, see choices() */
@@ -367,6 +367,16 @@ function nextPortion() {
 }
 const COUNT_NAMES = { '1': '0 or 1 file', '2': '2 files', '3-5': '3 to 5 files', '6+': '6 or more files' };
 function takePortion(p) { S.f = p.onTop ? { ...S.f, ...p.change } : { ...emptyFilter(), ...p.change }; S.batch = null; S.next = null; refilter(); }
+
+/* Only the groups that resemble each other, and the way back to the filters as they were */
+function viewOnly(list, from) {
+  if (!S.f.only) S.before = { f: copyFilter(S.f), group: from.source };
+  S.f = { ...emptyFilter(), only: new Set(list.map(g => g.source)) }; S.batch = null; S.page = 0; refilter();
+}
+function leaveOnly() {
+  const was = S.before; S.before = null; S.f = was ? was.f : { ...S.f, only: null }; refilter();
+  const at = was ? pageOf(was.group) : -1; S.page = Math.max(0, at); return at < 0 ? null : onPage().find(g => g.source === was.group);
+}
 
 /* The filters that are on, as [words, how to take it off] */
 function active() {
