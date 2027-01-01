@@ -58,6 +58,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - One scan runs at a time, because each uses the whole processor; others wait in a queue and start by themselves, for a user who is away. A failed scan stays with its reason and the next one starts. A pause, "Stop and continue later" and a closed app hold the queue, so nothing starts behind the user's back. Letting a waiting scan go first in the middle of a running one was left out: not needed (src/core/scanManager.js, tests/unit/queue.test.js).
 
+- Saved scans are managed on a page of their own (ui/js/manage.js), because one set of folders is scanned in many combinations and the list fills up; the list above the results is for opening one quickly. The page checks by itself which files are still on the disk and changes no result by looking. Empty means nothing left to do; files on a drive that isn't connected never count as gone. Scanned again means a later finished scan covers all its folders with the same kind of files (src/core/scanCheck.js). Deleting a scan asks nothing, because it can be brought back for 30 days (src/core/deleted.js). A click on a scan gives its results, also while it runs.
+
 - A scan is easy to get back to: the top bar shows it on every page, and the app opens on the running scan, or else on the result that was open or the scan that broke off, whichever was last.
 
 - A new version waits beside the installed one and goes in by itself when the user starts or restarts the app, never after a crash and never with a question. Only program files are swapped; one that is damaged or doesn't start leaves the old version running (launch.js, tests/integration/update.test.js). How to put one on the user's computer: `project.md`.

@@ -1,7 +1,7 @@
 'use strict';
 let HERE = '';
 /* What a place needs from the app before it can be shown */
-const BEFORE = { new: () => Promise.all([NEW.load(), Scans.load()]), remembered: () => { REM.marks = null; }, settings: () => { SET.fresh = false; } };
+const BEFORE = { new: () => Promise.all([NEW.load(), Scans.load()]), scans: () => MANAGE.enter(), remembered: () => { REM.marks = null; }, settings: () => { SET.fresh = false; } };
 function go(where, quiet) {
   if (!PAGES[where] && where !== 'results') where = 'results';
   if (where === 'results' && !SCAN.file) { const last = !quiet && Scans.last(); if (last) return attempt(() => last.file ? Scans.open(last.file) : Scan.look()); where = 'new'; }

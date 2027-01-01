@@ -116,11 +116,7 @@ function within(list, sees, done = doneLists()) {
   return out;
 }
 function everything() {
-  const index = lists => { const m = new Map(); lists.forEach((l, i) => l.forEach(p => { if (!m.has(p)) m.set(p, []); m.get(p).push(i); })); return m; };
-  const aside = index(S.aside.map(a => a.paths)), out = index(S.out.map(o => o.paths)), done = index(S.done);
-  // in one list with at least `least` of its files
-  const held = (m, ps, least) => { if (!m.size) return false; const c = new Map(); for (const p of ps) for (const i of m.get(p) || []) { const k = (c.get(i) || 0) + 1; if (k >= least) return true; c.set(i, k); } return false; };
-  const list = groups().filter(g => { const ps = paths(g); return !held(aside, ps, 2) && !held(out, ps, ps.length) && !held(done, ps, ps.length); });
+  const list = Grouping.toDo(groups(), paths, { aside: S.aside.map(a => a.paths), out: S.out.map(o => o.paths), done: S.done });
   // What is left of a group when the rest was ignored or is gone from the disk
   const inGroup = S.left.length ? new Set(groups().flatMap(paths)) : null;
   for (const p of S.left) if (p && !inGroup.has(p) && fileAt.has(p) && !fileOf(p).out) { const f = { ...fileOf(p), path: p, isSource: true }; list.push({ id: 'one' + p, source: p, source_info: f, files: [f], matches: [], alsoLike: [], clips: [], confidenceLabel: 'one', isOne: true }); }

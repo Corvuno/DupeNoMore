@@ -435,6 +435,16 @@ const Grouping = (() => {
     };
   }
 
+  /** The groups still to do: not ignored, removed from the scan or done. The page and the list of scans both count by this.
+   *  aside, out, done: lists of paths. Ignored holds a group with two of its files in one list, the others with all. */
+  function toDo(groups, pathsOf, { aside = [], out = [], done = [] }) {
+    const index = lists => { const m = new Map(); lists.forEach((l, i) => l.forEach(p => { if (!m.has(p)) m.set(p, []); m.get(p).push(i); })); return m; };
+    const [a, o, d] = [aside, out, done].map(index);
+    // in one list with at least `least` of its files
+    const held = (m, ps, least) => { if (!m.size) return false; const c = new Map(); for (const p of ps) for (const i of m.get(p) || []) { const k = (c.get(i) || 0) + 1; if (k >= least) return true; c.set(i, k); } return false; };
+    return groups.filter(g => { const ps = pathsOf(g); return !held(a, ps, 2) && !held(o, ps, ps.length) && !held(d, ps, ps.length); });
+  }
+
   // Match of one file with the file its group keeps, 0..100; null when the scan didn't measure it
   function percent(match) {
     if (match.md5_match) return 100;
@@ -444,7 +454,7 @@ const Grouping = (() => {
     return old.length ? Math.max(0, Math.round((1 - Math.min(...old) / 64) * 100)) : null;
   }
 
-  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, CHECKS, STANDARD, tidy, isStandard, numberAt, needFor, worthSaving, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, viewer, likeness, percent };
+  return { WIDTH, UNKNOWN, FLOOR, DEFAULT, SLACK, STOPS, CHECKS, STANDARD, tidy, isStandard, numberAt, needFor, worthSaving, clamp, placeOf, levelAt, canRegroup, scoreOf, clipScore, gather, groupsAt, countAt, toDo, viewer, likeness, percent };
 })();
 
 if (typeof module !== 'undefined') module.exports = Grouping;
