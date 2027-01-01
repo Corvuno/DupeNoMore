@@ -29,6 +29,10 @@ test('in the background fewer files are open at once, videos fewest, and full sp
     ConvertTo-Json -Compress @($ids | % { $p = Get-Process -Id $_; $d = 0; $m = 0; [void][Q.P]::NtQueryInformationProcess($p.Handle, 33, [ref]$d, 4, 0); [void][Q.P]::NtQueryInformationProcess($p.Handle, 39, [ref]$m, 4, 0); "$($p.PriorityClass) $d $m" })`, 'utf16le').toString('base64')], { encoding: 'utf8' }));
   try {
     await line();
+    // GitHub starts everything in the background itself, so first down and back up
+    expect(await setBackground(true, a.pid)).toBe(true);
+    expect(facts(a.pid)).toEqual(Array(2).fill('BelowNormal 1 2'));
+    expect(await setBackground(false, a.pid)).toBe(true);
     expect(facts(a.pid)).toEqual(Array(2).fill('Normal 2 5'));
     expect(await setBackground(true, a.pid)).toBe(true);
     const c = line(); a.stdin.write('x'); await c;

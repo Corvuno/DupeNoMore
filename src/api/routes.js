@@ -28,7 +28,9 @@ function isPathAllowed(filePath) {
   });
 }
 const scanManager= require('../core/scanManager');
-const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, findMissing, dropMissing, saveChoicesOf, loadChoices, deleteChoices } = require('../core/results');
+const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, findMissing, dropMissing, saveChoicesOf, loadChoices, deleteChoices, markOpened } = require('../core/results');
+const deleted = require('../core/deleted');
+const { check } = require('../core/scanCheck');
 const { LOOK_ONLY, run, undoRun, listRuns, runsAsText, rename, listTrash, emptyTrash, trashDir } = require('../core/actions');
 const { look } = require('../core/folderLook');
 const hashCache  = require('../core/hashCache');
@@ -131,7 +133,10 @@ router.post('/storage', async (req, res) => {
       if (path.resolve(dir) !== path.resolve(from)) {
         const names = fs.readdirSync(from).filter(f => /^((duplicates|imported|interim|filescan)_.*|views)\.json$/.test(f));
         for (const f of names) fs.copyFileSync(path.join(from, f), path.join(dir, f));
+        const kept = path.join(from, deleted.FOLDER);
+        if (fs.existsSync(kept)) fs.cpSync(kept, path.join(dir, deleted.FOLDER), { recursive: true });
         save('scansDir');
+        fs.rmSync(kept, { recursive: true, force: true });
         for (const f of names) fs.rmSync(path.join(from, f), { force: true });
       }
     }
@@ -295,6 +300,7 @@ router.get('/results/:filename', (req, res) => {
   const cfg = configMgr.load();
   try {
     const { groups, ...data } = loadResult(resultPath(req.params.filename, cfg));
+    try { markOpened(resultPath(req.params.filename, cfg)); } catch {}       // when it was opened is no reason not to open it
     // The page makes the groups itself, but those of a file scan or an older version it can't
     res.json({ ...data, ...(Grouping.canRegroup(data) ? {} : { groups }), filename: nameNow(req.params.filename), chosen: loadChoices(configMgr.getDataDir(), nameNow(req.params.filename)) });
   } catch (e) { res.status(404).json({ error: e.message }); }
@@ -303,6 +309,46 @@ router.get('/results/:filename', (req, res) => {
 router.delete('/results/:filename', (req, res) => {
   const cfg = configMgr.load();
   try { deleteResult(resultPath(req.params.filename, cfg)); deleteChoices(configMgr.getDataDir(), nameNow(req.params.filename)); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ─── Managing scans ──────────────────────────────────────────────────────────
+// What of every result is still on the disk and still to do. It only tells, and changes no result
+router.get('/scan-check', async (req, res) => {
+  try {
+    await hashCache.ensureInit();
+    const dataDir = configMgr.getDataDir();
+    res.json(await check(configMgr.getScansDir(configMgr.load()), dataDir, ignoreList.current(dataDir, hashCache)));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+const bothDirs = () => [configMgr.getScansDir(configMgr.load()), configMgr.getDataDir()];
+router.get('/deleted', (req, res) => res.json(deleted.list(...bothDirs())));
+// files: results, ids: unfinished scans. Answers with what can be brought back
+router.post('/deleted', (req, res) => {
+  const { files = [], ids = [] } = req.body || {}, keys = [];
+  let failed = null;
+  const one = work => { try { keys.push(work()); } catch (e) { failed = e.message; } };
+  for (const name of files) one(() => deleted.removeResult(...bothDirs(), nameNow(name)));
+  for (const id of ids) one(() => {
+    const scan = scanManager.get(id);
+    if (!scan?.canContinue) throw new Error('Only a finished or unfinished scan can be deleted');
+    const key = deleted.keepScan(...bothDirs(), scan);
+    scanManager.dismiss(id);
+    return key;
+  });
+  _roots.until = 0;
+  res.json({ keys, failed });
+});
+router.post('/deleted/restore', (req, res) => {
+  const scans = [];
+  let failed = null;
+  for (const key of req.body?.keys || []) try { const { scan } = deleted.restore(...bothDirs(), key); if (scan) scans.push(scanManager.recall(scan)); } catch (e) { failed = e.message; }
+  _roots.until = 0;
+  res.json({ scans: scans.filter(Boolean), failed });
+});
+router.delete('/deleted', (req, res) => {
+  try { deleted.purge(configMgr.getScansDir(configMgr.load())); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -336,12 +382,15 @@ router.post('/results/:filename/quality', async (req, res) => {
 router.post('/results/:filename/view', (req, res) => {
   const cfg = configMgr.load();
   if (typeof req.body?.level !== 'number') return res.status(400).json({ error: 'level required' });
+  if (!fs.existsSync(resultPath(req.params.filename, cfg))) return res.status(410).json({ error: 'This scan was deleted' });
   try { res.json(saveView(resultPath(req.params.filename, cfg), req.body)); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 router.post('/results/:filename/choices', express.json({ limit: '200mb' }), (req, res) => {
   try {
+    // A window that still shows a deleted scan must not bring half of it back
+    if (!fs.existsSync(resultPath(req.params.filename, configMgr.load()))) return res.status(410).json({ error: 'This scan was deleted' });
     const rev = saveChoicesOf(configMgr.getDataDir(), nameNow(req.params.filename), req.body);
     if (rev === null) return res.status(409).json({ error: 'This scan was changed in another window' });
     res.json({ rev });

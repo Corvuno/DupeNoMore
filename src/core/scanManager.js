@@ -61,19 +61,27 @@ class ScanManager extends EventEmitter {
 
   /** Bring back the scans that did not get to their end before the app closed. Called once, at the start. */
   restore() {
-    for (const c of listCheckpoints(configMgr.getDataDir())) {
-      if (this.scans.has(c.scanId)) continue;
-      const progress = c.progress || { phase: c.phase || 'hash', percent: 0, current: 0, total: c.fileCount };
-      this.scans.set(c.scanId, {
-        id: c.scanId, status: c.error ? 'error' : 'interrupted', inLine: !!c.inLine, phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, soFarSize: c.soFarSize || 0, soFarGroups: c.soFarGroups || 0, found: c.found || 0,
-        startedAt: c.startedAt || Date.parse(c.savedAt) || Date.now(), finishedAt: Date.parse(c.savedAt) || Date.now(),
-        groupCount: 0, error: c.error || null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
-      });
-    }
+    listCheckpoints(configMgr.getDataDir()).forEach(c => this._bringBack(c));
     const { waiting = [], after } = readJSON(queueFile(), {});
     this.waiting = waiting.filter(w => w.config || this.scans.has(w.id));
     // Nothing starts by itself when the app opens
     this.held = this.waiting.length ? (this.scans.has(after) ? after : 'closed') : null;
+  }
+
+  _bringBack(c) {
+    if (this.scans.has(c.scanId)) return;
+    const progress = c.progress || { phase: c.phase || 'hash', percent: 0, current: 0, total: c.fileCount };
+    this.scans.set(c.scanId, {
+      id: c.scanId, status: c.error ? 'error' : 'interrupted', inLine: !!c.inLine, phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, soFarSize: c.soFarSize || 0, soFarGroups: c.soFarGroups || 0, found: c.found || 0,
+      startedAt: c.startedAt || Date.parse(c.savedAt) || Date.now(), finishedAt: Date.parse(c.savedAt) || Date.now(),
+      groupCount: 0, error: c.error || null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
+    });
+  }
+  /** A deleted scan whose saved progress was put back: list it again. */
+  recall(id) {
+    const c = listCheckpoints(configMgr.getDataDir()).find(c => c.scanId === id);
+    if (c) { this._bringBack(c); this._emit(this.scans.get(id), 'progress'); }
+    return this.get(id);
   }
 
   // ── Scans that wait for their turn ───────────────────────────────────────────

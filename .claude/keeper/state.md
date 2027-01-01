@@ -62,6 +62,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - A scan can run in the background, for someone who uses the computer meanwhile (video calls, a browser). Processor priority alone is not enough, because reading fills the disk and memory: so fewer files at once, and on Windows low disk and memory priority too (src/core/background.js, tested on Windows by GitHub).
 
+- Saved scans are managed on a page of their own (ui/js/manage.js), because one set of folders is scanned in many combinations and the list fills up; the list above the results is for opening one quickly. The page checks by itself which files are still on the disk and changes no result by looking. Empty means nothing left to do; files on a drive that isn't connected never count as gone. Scanned again means a later finished scan covers all its folders with the same kind of files (src/core/scanCheck.js). Deleting a scan asks nothing, because it can be brought back for 30 days (src/core/deleted.js). A click on a scan gives its results, also while it runs.
+
 - A scan is easy to get back to: the top bar shows it on every page, and the app opens on the running scan, or else on the result that was open or the scan that broke off, whichever was last.
 
 - A new version waits beside the installed one and goes in by itself when the user starts or restarts the app, never after a crash and never with a question. Only program files are swapped; one that is damaged or doesn't start leaves the old version running (launch.js, tests/integration/update.test.js). How to put one on the user's computer: `project.md`.

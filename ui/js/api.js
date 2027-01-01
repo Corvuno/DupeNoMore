@@ -104,7 +104,12 @@ const API = (() => {
 
     getResults: () => API.get('/results'),
     getResult: (fn) => API.get(of(fn)),
-    deleteResult: (fn) => API.del(of(fn)),
+    // Deleted scans are kept for a while. files: results, ids: unfinished scans, keys: what was deleted
+    deleteScans: (files, ids) => API.post('/deleted', { files, ids }),
+    deletedScans: () => API.get('/deleted'),
+    restoreScans: (keys) => API.post('/deleted/restore', { keys }),
+    purgeScans: () => API.del('/deleted'),
+    checkScans: () => API.get('/scan-check'),
     // rev: the version of the choices this page knows. by: this page. Another window can't be overwritten unseen
     saveChoices: (fn, choices, rev) => API.post(of(fn, 'choices'), { ...choices, rev, by: PAGE }),
     measure: (fn, paths) => API.post(of(fn, 'quality'), { paths }),

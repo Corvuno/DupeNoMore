@@ -163,6 +163,9 @@ scanManager.on('scan:any', ({ id, event, state }) => {
 scanManager.on('queue', queue => broadcast({ type: 'queue', queue }));
 
 scanManager.restore();
+// Deleted scans can be brought back for 30 days
+try { const config = require('./core/config'); require('./core/deleted').purge(config.getScansDir(config.load()), 30 * 864e5); }
+catch (e) { console.warn('Old deleted scans could not be removed:', e.message); }
 server.listen(PORT, '127.0.0.1', () => {
   console.log('');
   console.log('  ██████╗ ██╗   ██╗██████╗ ███████╗███╗   ██╗ ██████╗ ███╗   ███╗ ██████╗ ██████╗ ███████╗');
