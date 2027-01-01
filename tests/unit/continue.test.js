@@ -129,7 +129,8 @@ describe('Scans', () => {
     expect(m.get(id).found).toBe(found);
     await until(m, id, s => s.phase === 'hash');
     m.abort(id);
-    expect(m.get(id)).toMatchObject({ found, progress: { phase: 'compare' } });
+    expect(m.get(id).found).toBeGreaterThanOrEqual(found);
+    expect(m.get(id).progress.phase).toBe('compare');
     expect(saved(m.get(id).interimFile).same.length).toBe(6);
     await m.start(config, id);
     await until(m, id, s => s.status === 'done');

@@ -191,7 +191,7 @@ const Queue = {
   has(id) { return this.waiting.some(w => w.id === id); },
   ended() { return [...Scan.all.values()].filter(s => s.inLine && !this.has(s.id) && s !== Scan.now && !Scan.isLive(s)).sort((a, b) => b.finishedAt - a.finishedAt); },
   html() {
-    const ended = this.ended(), s = Scan.now, live = s && Scan.isLive(s), wait = this.waiting; if (!ended.length && !wait.length) return '';
+    const ended = this.ended(), s = Scan.now, live = s && Scan.isLive(s), wait = this.waiting.filter(w => !live || w.id !== s.id); if (!ended.length && !wait.length) return '';
     const note = !wait.length ? '' : live ? (this.held ? 'Waits until you start it' : s.status === 'paused' ? 'Waits while this scan is paused' : 'The next scan starts when this one ends') : s?.canContinue ? 'Waits until you continue this scan' : 'Waiting to be started';
     const row = (folders, words, tools, more = '', bad) => '<li ' + more + '><div title="' + esc(folders.join(', ')) + '"><b>' + esc(folders.map(lastPart).join(', ')) + '</b><em class="' + (bad ? 'bad' : '') + '" title="' + esc(words) + '">' + esc(words) + '</em></div>' + tools + '</li>';
     return '<header><h2>Queue</h2><span>' + note + '</span>' + (wait.length && (!live || this.held) && !Scan.down ? '<button data-q="start">Start queue</button>' : '') + '</header><ol>'
