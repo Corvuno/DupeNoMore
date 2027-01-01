@@ -260,7 +260,7 @@ class ScanManager extends EventEmitter {
   /** Stop a scan. What it found is saved, and it can go on later. keep: false when it is given up. */
   abort(id, keep = true) {
     const s = this.scans.get(id);
-    if (s) {
+    if (s && s.status !== 'done') {           // it can be done just before the user stops it
       if (keep && s === this._live()) try { this.soFar(id, true); } catch (e) { this._log(s, `⚠ The results so far could not be saved: ${e.message}`); }
       if (s === this._live()) this.held = this.held || id;      // what waits must not start behind the user's back
       if (s.wasAt && ahead(s.wasAt, s.progress) > 0) { s.progress = s.wasAt; s.phase = s.wasAt.phase; }      // stopped again before it was back where it was
@@ -715,7 +715,9 @@ class ScanManager extends EventEmitter {
     await state.pausePromise;
   }
 
+  // What was under way when a scan was stopped still comes in, and no longer says where the scan is
   _setPhase(state, phase, message) {
+    if (state.aborted) return;
     state.phase = phase;
     this._setProgress(state, phase, 0, 0, 0);
     this._log(state, message);
@@ -744,6 +746,7 @@ class ScanManager extends EventEmitter {
   _tellTime(state) { if (state.time) Object.assign(state.progress, state.time.look()); }
 
   _setProgress(state, phase, percent, current, total) {
+    if (state.aborted) return;
     state.progress = { phase, percent, current, total };
     this._tellTime(state);
     this._remember(state, state.rememberedPhase !== phase);

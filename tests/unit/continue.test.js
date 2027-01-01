@@ -125,10 +125,12 @@ describe('Scans', () => {
     expect(before.same.length).toBe(6);
     const { found } = m.get(id);
     expect(found).toBeGreaterThan(0);
+    // Stopped again the moment it reads its second file
+    const look = ({ state }) => { if (state.phase === 'hash' && state.progress.current) { m.off('scan:progress', look); m.abort(id); } };
+    m.on('scan:progress', look);
     await m.start(config, id);
     expect(m.get(id).found).toBe(found);
-    await until(m, id, s => s.phase === 'hash');
-    m.abort(id);
+    await until(m, id, s => s.status === 'aborted');
     expect(m.get(id).found).toBeGreaterThanOrEqual(found);
     expect(m.get(id).progress.phase).toBe('compare');
     expect(saved(m.get(id).interimFile).same.length).toBe(6);
