@@ -6,7 +6,7 @@ const { pair } = require('../helpers/pairs');
 
 // The page loads these as plain scripts that share their names
 const source = ['relations', 'grouping', 'autoselect', 'reviewFilters', 'names', 'state'].map(n => fs.readFileSync(path.join(__dirname, '../../ui/js', n + '.js'), 'utf8').replace("'use strict';", '')).join('\n');
-const page = () => new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, lock, markRule, markBest, stepBack, remember, plan, passes, emptyFilter, choices, takeChoices, dropFiles, leftOver, firstMarks };')(undefined);
+const page = () => new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, lock, markRule, markBest, keepThese, meant, stepBack, remember, plan, passes, emptyFilter, choices, takeChoices, dropFiles, leftOver, firstMarks, viewOnly, leaveOnly };')(undefined);
 
 // a to d are one group; a is the largest, d the newest
 const sizes = { a: 40, b: 30, c: 20, d: 10 };
@@ -33,9 +33,52 @@ test('a rule leaves alone what you set yourself, and it makes no difference whic
   ui.markRule([g], LARGEST); ui.setMark(C, 'keep'); expect(marks()).toBe('KRKR');
 });
 
-test('when you remove the best one, the next best stays', () => {
-  ui.markRule([g], LARGEST); ui.setMark(A, 'remove'); expect(marks()).toBe('RKRR');
-  ui.setMark(B, 'remove'); expect(marks()).toBe('RRKR');
+test('taking away what is kept never keeps another by itself', () => {
+  ui.markRule([g], LARGEST); ui.setMark(A, 'remove'); expect(marks()).toBe('RRRR');
+  ui.firstMarks(); expect(marks()).toBe('RRRR');
+  ui.markRule([g], LARGEST); expect(marks()).toBe('RKRR');
+  ui.setMark(B, null); ui.firstMarks(); expect(marks()).toBe('R-RR');
+});
+
+test('what you take away stays so after saving, and when the group falls apart', () => {
+  ui.markRule([g], LARGEST); ui.setMark(A, 'remove');
+  Object.assign(ui.S, ui.takeChoices(JSON.parse(JSON.stringify(ui.choices()))));
+  ui.SCAN.live = true; ui.SCAN.pairs = [pair(0, 1, 0.98), pair(2, 3, 0.98)]; ui.S.rev++; ui.refilter(); ui.firstMarks();
+  expect(marks()).toBe('RRRR');
+});
+
+test('Keep on a folder keeps only the files in it, whether a rule came before or after', () => {
+  ui.markRule([g], LARGEST); ui.keepThese([C]); expect(marks()).toBe('RRKR');
+  ui.firstMarks(); expect(marks()).toBe('RRKR');
+  Object.assign(ui.S, ui.takeChoices(JSON.parse(JSON.stringify(ui.choices()))));
+  ui.markRule([g], NEWEST); expect(marks()).toBe('RRKR');
+  ui.setMark(A, 'keep'); ui.firstMarks(); expect(marks()).toBe('KRKR');      // one more by hand stays
+  Object.assign(ui.S, { marks: {}, own: {}, ruled: {} });
+  ui.markRule([g], LARGEST); ui.lock(A); ui.keepThese([C]); expect(marks()).toBe('KRKR');      // locked and your own stay
+});
+
+test('Keep on a folder takes the place of the copy that was kept from the start', () => {
+  ui.SCAN.files.forEach(f => { f.md5 = 'x'; }); ui.SCAN.pairs = []; ui.SCAN.same = [[0, 1], [0, 2], [0, 3]];
+  ui.indexFiles(); ui.refilter(); ui.firstMarks(); expect(marks()).toBe('KRRR');
+  ui.keepThese([C]); expect(marks()).toBe('RRKR'); ui.firstMarks(); expect(marks()).toBe('RRKR');
+});
+
+test('a folder means that folder alone; wildcards work in folders and names', () => {
+  const W = 'I:\\Backup\\Draw', list = [W + '\\a.jpg', W + '\\Selection\\b.jpg', W + '\\Selection\\Old\\c.jpg', 'I:\\Other\\selected\\d.jpg', 'I:\\Other\\my selected.jpg'];
+  const hit = text => ui.meant(list, text).map(p => list.indexOf(p)).join('');
+  expect(hit(W)).toBe('0'); expect(hit(W.toLowerCase() + '\\')).toBe('0'); expect(hit(W + '\\Selection')).toBe('1');
+  expect(hit('I:\\Backup')).toBe('');                 // a folder with only folders in it
+  expect(hit('*selected')).toBe('34'); expect(hit('*\\Sel*on')).toBe('1'); expect(hit('I:\\B?ckup\\Draw')).toBe('0');
+  expect(hit('Draw\\*')).toBe('012'); expect(hit('Draw\\*.jpg')).toBe('012'); expect(hit('\\?.jpg')).toBe('0123');
+  expect(hit('Backup\\Dr')).toBe('012'); expect(hit('')).toBe('01234');
+});
+
+test('of identical files the one with a name that says something is kept', () => {
+  const files = [['508384582_18512679442_4648530_n', 1], ["innadunas - you don't have a soul", 2], ['3f2a9b8c7d6e5f4a3b2c', 3]].map(([s, mtime]) => ({ path: 'I:\\x\\' + s + '.jpg', md5: 'x', size: 5, mtime }));
+  Object.assign(ui.SCAN, { files, pairs: [], same: [[0, 1], [0, 2]] }); ui.indexFiles(); ui.refilter(); [g] = ui.pool();
+  const keeps = () => files.filter(f => ui.S.marks[f.path] === 'keep').map(f => files.indexOf(f));
+  ui.firstMarks(); expect(keeps()).toEqual([1]);
+  Object.assign(ui.S, { marks: {}, own: {}, ruled: {} }); ui.markBest([g]); expect(keeps()).toEqual([1]);
 });
 
 test('marks on folders add up', () => {
@@ -129,4 +172,17 @@ test('identical copies that you unselect stay that way, until you use a rule', (
   Object.assign(ui.S, ui.takeChoices(JSON.parse(JSON.stringify(ui.choices()))));
   ui.firstMarks(); expect(marks()).toBe('----');
   ui.markRule([g], NEWEST); expect(marks()).toBe('RRRK');
+});
+
+test('after only the similar groups, the filters are as they were', () => {
+  ui.S.f.text = 'one'; ui.S.f.count.add('3-5'); ui.refilter();
+  ui.viewOnly([g], g); expect(ui.S.f.text).toBe(''); expect(ui.S.portion).toEqual([g]);
+  ui.S.f.heavy = true; ui.viewOnly([g], g);                        // once more from there: still back to the start
+  expect(ui.leaveOnly()).toBe(g);
+  expect([ui.S.f.only, ui.S.f.text, [...ui.S.f.count], ui.S.f.heavy]).toEqual([null, 'one', ['3-5'], false]);
+});
+
+test('similar groups left open by an older version: only that filter goes', () => {
+  ui.S.f.only = new Set(['gone']); ui.S.f.text = 'one'; ui.refilter(); expect(ui.S.portion).toEqual([]);
+  ui.leaveOnly(); expect(ui.S.portion).toEqual([g]); expect(ui.S.f.text).toBe('one');
 });

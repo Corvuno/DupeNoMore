@@ -33,13 +33,15 @@ const Saver = (() => {
 /* ── where you were: per result the sorting, the filters, the folded groups and the group on top ── */
 const Places = (() => {
   const LIST = ['kinds', 'count', 'types'];
+  const pack = f => ({ ...f, ...Object.fromEntries([...LIST, 'only'].map(k => [k, f[k] && [...f[k]]])) });
+  const unpack = f => ({ ...emptyFilter(), ...f, ...Object.fromEntries(LIST.map(k => [k, new Set(f[k])])), only: f.only ? new Set(f.only) : null });
   let hold = false;
   function save() {
     if (hold || !SCAN.file || HERE !== 'results' || $('#results').hidden) return;
     const wall = $('#wall'), line = wall.getBoundingClientRect().top, top = $$('.sheet', wall).find(x => x.getBoundingClientRect().bottom > line + 20), all = kept.get('dnm-places', {});
     delete all[SCAN.file];                                   // the latest one goes last
     all[SCAN.file] = {
-      f: { ...S.f, ...Object.fromEntries([...LIST, 'only'].map(k => [k, S.f[k] && [...S.f[k]]])) }, sort: S.sort, collapsed: [...collapsed], batch: S.batch,
+      f: pack(S.f), before: S.f.only && S.before ? { ...S.before, f: pack(S.before.f) } : null, sort: S.sort, collapsed: [...collapsed], batch: S.batch,
       group: top?.dataset.g || null, offset: top ? Math.round(top.getBoundingClientRect().top - line) : 0,
     };
     for (const old of Object.keys(all).slice(0, -30)) delete all[old];
@@ -50,7 +52,7 @@ const Places = (() => {
   /* Before the groups are filtered; then() brings the group back on top once they are drawn */
   function use(file) {
     const was = kept.get('dnm-places', {})[file]; collapsed.clear(); if (!was?.f) return () => {};
-    S.f = { ...emptyFilter(), ...was.f, ...Object.fromEntries(LIST.map(k => [k, new Set(was.f[k])])), only: was.f.only ? new Set(was.f.only) : null };
+    S.f = unpack(was.f); S.before = was.before ? { ...was.before, f: unpack(was.before.f) } : null;
     S.sort = SORTS[was.sort] ? was.sort : S.sort; (was.collapsed || []).forEach(g => collapsed.add(g));
     S.batch = was.batch?.every(p => fileAt.has(p) && !fileOf(p).out) ? was.batch : null; hold = true;
     return () => {
@@ -88,16 +90,23 @@ const Scans = {
     const [r, aside] = await Promise.all([API.getResult(file), API.get('/ignore')]);
     if (SCAN.file) Places.save();
     for (const k of Object.keys(SCAN)) delete SCAN[k];
-    const { known, chosen, level, checks, filename, ...rest } = r, was = S.f;
+    const { known, chosen, level, checks, filename, ...rest } = r, was = S.f, before = S.before;
     Object.assign(SCAN, { files: [], pairs: [], same: [], clips: [] }, rest, { file: filename, rev: chosen.rev || 0, checks: Grouping.isStandard(checks) ? null : checks, live: Grouping.canRegroup(r) });
     if (!SCAN.live) { delete SCAN.pairs; delete SCAN.files; SCAN.files = []; }
-    Object.assign(S, takeChoices(chosen), { level: level ?? Grouping.DEFAULT, known: known || null, f: emptyFilter(), page: 0, batch: null, where: '', next: null, picked: new Set(), dest: { ...S.dest, keep: 'stay' } });
+    Object.assign(S, takeChoices(chosen), { level: level ?? Grouping.DEFAULT, known: known || null, f: emptyFilter(), page: 0, batch: null, before: null, where: '', next: null, picked: new Set(), dest: { ...S.dest, keep: 'stay' } });
     tiles.clear(); _key = ''; _pool = null; indexFiles(); takeAside(aside); firstMarks();
     // Versions before 2.8 could leave a group out of the run by its first file
     if (chosen.skipped?.length) { const left = new Set(chosen.skipped); S.out.push(...groups().filter(g => paths(g).some(p => left.has(p))).map(g => ({ paths: paths(g) }))); _pool = null; }
-    if (quiet && was) S.f = was;
+    if (quiet && was) { S.f = was; S.before = before; }
     const back = Places.use(filename); await loadRuns(); refilter(); Saver.opened(); Scan.seen(filename);
     await this.load(); go('results', quiet); back(); lookMissing(filename);
+  },
+  /* A scan in the list gives its results, also while it runs or when it broke off. The scan page is for one without any yet */
+  view(s) {
+    if (s === this.now) return go('results');
+    if (s.scan && Scan.isLive(s.scan) && s.scan.found) return Scan.look();
+    if (s.file && !(s.scan && Scan.isLive(s.scan))) return attempt(() => this.open(s.file));
+    Scan.shown = s.scan.id; go('run');
   },
   drop(id) {
     const s = this.get(id), mine = s === this.now;
@@ -225,5 +234,5 @@ async function scanPicker(b) {
     m.onclick = e => { const x = e.target.closest('button'); if (!x) return $('.sub', m)?.remove(); const d = x.dataset;
       if (d.m) { const s = Scans.get(d.m), save = fmt => () => { location.href = API.exportUrl(s.file, fmt); }; return subMenu(x, [s.name, ...['HTML', 'CSV', 'JSON', 'TXT', 'ZIP'].map(w => ['Export as ' + w, save(w.toLowerCase())]), null, ['Check files on disk', async () => { if (s !== Scans.now) await attempt(() => Scans.open(s.file)); checkDisk(); }], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]]); }
       closeMenu(); if (d.n !== undefined) go('new'); else if (d.d) Scans.drop(d.d); else if (d.c) Scan.resume(d.c);
-      else if (d.o) { const s = Scans.get(d.o); if (s.scan) { Scan.shown = s.scan.id; go('run'); } else if (s !== Scans.now) attempt(() => Scans.open(s.file)); else go('results'); } }; }, { wide: true });
+      else if (d.o) { Scans.view(Scans.get(d.o)); } }; }, { wide: true });
 }

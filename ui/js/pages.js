@@ -157,12 +157,12 @@ const PAGES = {
 
   /* ── a run with everything that can be set, and every file it touches in sight ── */
   cleanup() {
-    const all = pool(), list = CLEAN.all ? all : shown(), p = plan(list), d = S.dest, k = list.length, moves = d.keep === 'move';
+    const all = pool(), list = CLEAN.all ? all : inSight(), p = plan(list), d = S.dest, k = list.length, moves = d.keep === 'move';
     const pick = (now, name) => `<select data-how="${name}">${[['trash', 'Move to trash'], ['move', 'Move to folder'], ['delete', 'Delete permanently'], ['nothing', 'Do not move']].map(([v, w]) => `<option value="${v}"${v === now ? ' selected' : ''}>${w}</option>`).join('')}</select>`;
     const wall = files => files.length ? `<div class="thumbs">${files.slice(0, 60).map(f => `<figure><img alt="" loading="lazy" src="${imgOf(f.path)}"><figcaption>${longName(f.path, 10)}</figcaption></figure>`).join('')}</div>${files.length > 60 ? '<p class="hint">and ' + num(files.length - 60) + ' more</p>' : ''}` : '';
     const to = key => `<button class="path-b" data-to="${key}">${d[key] ? esc(d[key]) : 'Choose a folder…'}</button>`, removing = d.by ? Object.values(d.by) : [d.remove], lost = (removing.includes('move') && !d.removeTo) || (moves && !d.keepTo);
     return { html: `<div class="clean"><aside><button class="plain" data-go="results">${icon('left')}Back to results</button><h1>Run</h1>
-      <div class="seg big"><button data-all="0" class="${CLEAN.all ? '' : 'on'}">${S.batch ? 'These ' + S.batch.length + ' files' : 'Groups shown, ' + num(shown().length)}</button><button data-all="1" class="${CLEAN.all ? 'on' : ''}">All groups, ${num(all.length)}</button></div>
+      <div class="seg big"><button data-all="0" class="${CLEAN.all ? '' : 'on'}">${S.batch ? 'These ' + S.batch.length + ' files' : 'Groups shown, ' + num(inSight().length)}</button><button data-all="1" class="${CLEAN.all ? 'on' : ''}">All groups, ${num(all.length)}</button></div>
       <h2>Removed files</h2>${d.by ? [['same', 'Identical files'], ['alike', 'Similar'], ['clip', 'Clips']].map(([v, w]) => `<div class="field"><span>${w}, ${num(p.by[v])}</span>${pick(d.by[v], v)}</div>`).join('') : pick(d.remove, 'one')}
       <label><input type="checkbox" id="by"${d.by ? ' checked' : ''}> Set per match type</label>${removing.includes('move') ? to('removeTo') : ''}
       <h2>Kept files</h2><select id="keep"><option value="stay"${moves ? '' : ' selected'}>Keep in place</option><option value="move"${moves ? ' selected' : ''}>Move to folder</option></select>${moves ? to('keepTo') : ''}
