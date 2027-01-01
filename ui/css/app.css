@@ -92,7 +92,7 @@ input[type=range]::-webkit-slider-thumb { appearance:none; width:14px; height:14
 .c2 .i { width:11px; height:11px; margin-right:3px; vertical-align:-1px; }
 .nm { display:flex; min-width:0; flex:1; font-stretch:78%; white-space:pre; } .nm > span { overflow:hidden; text-overflow:ellipsis; } .nm i { font-style:normal; flex:none; }
 .tickbox .i { width:15px; height:15px; border:1.5px solid var(--ink2); border-radius:2px; stroke:transparent; stroke-width:2.500; } .tickbox[aria-checked=true] .i { background:#171717; border-color:#171717; stroke:var(--pick); }
-.more { color:var(--ink); font-weight:600; } .less { color:var(--ink3); } .var { color:var(--ink); font-weight:600; }
+.more { color:var(--ink); font-weight:600; } .less { color:var(--ink3); } .var { color:var(--ink); font-weight:600; } .why { color:var(--ink2); font-style:normal; } .c2 .more + .why, .c-cap .more + .why { margin-left:-5px; }
 #pickbar { display:flex; align-items:center; gap:4px; padding:8px 12px; background:var(--panel); overflow:hidden; } #pickbar b { margin-right:8px; padding:3px 8px; background:var(--pick); color:#171717; border-radius:2px; white-space:nowrap; } #pickbar > i { width:12px; } #pickbar .icon { margin-left:auto; }
 
 /* an empty portion, and home: the portions as rows of pictures */

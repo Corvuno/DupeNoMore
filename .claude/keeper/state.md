@@ -32,7 +32,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - A scan saves what every check found, and everything about the checks is set on the results: which count, the number each has to reach, how many must agree. The big slider moves all those numbers together, so it shows what it adjusts. Marks a user gave go by the standard settings, so they never wander.
 
-- Best keeps the file that holds the most of the picture, measured in the scan, not the most pixels. A change to it is measured on versions of public pictures first (the quality proof in tests/proof). It can't tell an enlargement by AI from a picture that really has that detail; that is accepted. A file that shows only a part of the picture loses to the whole one, by how much is missing: the saved pairs know that.
+- Best keeps the file that holds the most of the picture, measured in the scan, not the most pixels. A change to it is measured on versions of public pictures first (the quality proof in tests/proof). It can't tell an enlargement by AI from a picture that really has that detail; that is accepted. A file that shows only a part of the picture loses to the whole one, by how much is missing: the saved pairs know that. Of moving pictures a shorter one loses in the same way; how smoothly it moves doesn't count. Length says nothing between a moving and a still one.
 
 - A scan can always go on later, whatever ended it: a stop, a crash, the computer shut off. Every finished step is kept (reading, comparing, clips, file scans), the scan stays in sight with Continue until it is continued or discarded, and the outcome is the same as without the break. No picture is ever opened inside the app itself: readers (src/core/readers.js) are processes of their own, one file at a time. A file that crashes its reader twice, or takes longer than three minutes, is named and only matched as an exact copy, and the scan goes on. What a scan saved also survives an update of the app: it is only thrown away when a change makes the outcome different, which is decided by hand (MADE_BY in src/core/matcher.js, watched by tests/unit/steps.test.js). A result opens again at the same group with the same sorting and filters. Everything a user chose is written so that a crash halfway leaves the old version whole (src/core/safeFile.js); new files with user data go through it too.
 
@@ -69,8 +69,6 @@ The overview every conversation starts from. One screen; what is no longer true 
 - A new version waits beside the installed one and goes in by itself when the user starts or restarts the app, never after a crash and never with a question. Only program files are swapped; one that is damaged or doesn't start leaves the old version running (launch.js, tests/integration/update.test.js). How to put one on the user's computer: `project.md`.
 
 ## Noticed, not yet raised or settled
-
-- The quality of a moving GIF is measured on its first picture only, so a shorter or choppier animation can come out as the best.
 
 - The size and quality of a Photoshop file are taken from the small preview inside it, so it can lose from a smaller copy in Auto-select best. Not fixed; ask Kuno first.
 

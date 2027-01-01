@@ -7,7 +7,7 @@ const { viewOf, VIEW_BYTES } = require('./fingerprint');
 const { withPicture } = require('./picture');
 const { frameAt } = require('./ffmpeg');
 const { lookThrough, keep } = require('./clips');
-const { measurePicture } = require('./quality');
+const { measureFile } = require('./quality');
 
 sharp.concurrency(1);      // one thread per picture: there is a reader for every core
 sharp.cache(false);
@@ -44,7 +44,7 @@ const jobs = {
   async measure({ file, ffmpeg }) {
     try {
       const bytes = await fs.promises.readFile(file);
-      return (await withPicture(file, bytes, image => measurePicture(image, bytes.length, /\.hei[cf]$/i.test(file) ? 'heif' : undefined), ffmpeg)).result;
+      return (await withPicture(file, bytes, image => measureFile(image, bytes, /\.hei[cf]$/i.test(file) ? 'heif' : undefined), ffmpeg)).result;
     } catch { return null; }
   },
 

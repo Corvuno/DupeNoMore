@@ -107,7 +107,7 @@ async function keepByRule(name, i) {
 }
 /* A scan measures the pictures that are alike under the standard settings. Looser ones can bring in others, which are measured once */
 async function measured(list) {
-  const missing = list.flatMap(filesOf).filter(f => f.md5 && f.quality === undefined && !isVideo(f.path)).map(f => f.path), file = SCAN.file;
+  const missing = list.flatMap(filesOf).filter(f => f.md5 && unmeasured(f) && !isVideo(f.path)).map(f => f.path), file = SCAN.file;
   if (!missing.length || !SCAN.live) return true;
   if (missing.length > 30) toast('Measuring the quality of ' + n(missing.length, 'picture') + '…', null, null, 60000);
   const found = await attempt(() => API.measure(file, missing)); if (!found || file !== SCAN.file) return false;

@@ -259,7 +259,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 
 **Acceptance Criteria:**
 - Pictures are shown whole and at one height, in four sizes. Nothing lies over them
-- Under a picture: its name, pixels, file size, and how its quality compares with the best of the group. The best value in the group is bold. "Details" adds the folder, the match, the date and what each check found
+- Under a picture: its name, pixels, file size, and how its quality compares with the best of the group. The best one says in a word or two what it has over the next: longer, shows more, larger or more detail. The best value in the group is bold. "Details" adds the folder, the match, the date and what each check found
 - Groups that hold similar pictures stand together and can be viewed as one. Six other ways to sort
 - 25, 50, 100 or 250 groups a page, or all
 - A video shows a still and its length. A clip shows the moment it has in the longer video

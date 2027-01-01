@@ -181,4 +181,23 @@ async function measurePicture(image, bytes, format, into) {
     filled: Math.round(100 * found.box[2] * found.box[3] / (info.width * info.height)) / 100 };
 }
 
-module.exports = { measure, worth, measurePicture, QUALITY_VERSION };
+/**
+ * The same for a file with its bytes, which can be one that moves (GIF, WebP). Its first picture can be empty or
+ * blurred, so three along the way are measured and the middle one counts. lasts: how many seconds it moves, 0 for a
+ * still picture.
+ */
+async function measureFile(image, bytes, format) {
+  const { pages = 1, delay = [], format: kind } = await image.metadata();
+  if (pages < 2) return { ...await measurePicture(image, bytes.length, format), lasts: 0 };
+  // Browsers show a picture without a real time for a tenth of a second
+  const lasts = Math.round(Array.from({ length: pages }, (_, i) => delay[i] > 10 ? delay[i] : 100).reduce((a, b) => a + b, 0) / 10) / 100;
+  const found = [];
+  for (const page of new Set([0, 1, 2].map(k => Math.floor(k * pages / 3)))) {
+    try { found.push(await measurePicture(require('sharp')(bytes, { page, failOn: 'none', limitInputPixels: false }), bytes.length / pages, format || kind)); } catch { /* a damaged part */ }
+  }
+  if (!found.length) return { ...await measurePicture(image, bytes.length / pages, format || kind), lasts };
+  found.sort((a, b) => a.worth - b.worth);
+  return { ...found[found.length >> 1], colour: Math.max(...found.map(f => f.colour)), lasts };
+}
+
+module.exports = { measure, worth, measurePicture, measureFile, QUALITY_VERSION };

@@ -197,13 +197,14 @@ class Matcher {
 
   /**
    * Measure what pictures really hold, for choosing the best of a group. files: [{ path, md5 }].
-   * Resolves to a Map of exact-copy code to quality; what an earlier scan measured is reused.
+   * Resolves to a Map of exact-copy code to quality; what an earlier scan measured is reused,
+   * except of a GIF from before its length was looked at.
    */
   async measure(files, cache, progress = () => {}) {
     const found = new Map(), todo = new Map();
     for (const f of files) if (f.md5 && !this.bad.has(f.path) && !found.has(f.md5) && !todo.has(f.md5)) {
       const known = cache?.getQuality(f.md5);
-      if (known) found.set(f.md5, known); else todo.set(f.md5, f.path);
+      if (known && (known.lasts !== undefined || !/\.gif$/i.test(f.path))) found.set(f.md5, known); else todo.set(f.md5, f.path);
     }
     const list = [...todo];
     let done = 0;
