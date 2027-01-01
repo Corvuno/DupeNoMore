@@ -65,19 +65,14 @@ function buildPanel() {
   $('#dirs').onchange = e => { const i = e.target.dataset.dir, d = dirs()[i], off = new Set(S.off); e.target.checked ? off.delete(d) : off.add(d); scope(off); $('[data-dir="' + i + '"]')?.focus(); };
   $('#f-left').onclick = e => { const b = e.target.closest('button'); if (b) askLeft(b); };
   const rule = () => Grouping.tidy(SCAN.checks), put = r => { SCAN.checks = Grouping.isStandard(r) ? null : Grouping.tidy(r); regroup(); };
-  let together = null;
   $$('.check').forEach(row => { const i = Number(row.dataset.c);
-    $$('.seg button', row).forEach(b => b.onclick = () => { const r = rule(); r.on[i] = b.dataset.v !== 'off'; r.must[i] = b.dataset.v === 'must'; if (r.on.includes(true)) put(r); });
-    // One check by itself is a look: after it the others come back as they were set
-    $('[data-only]', row).onclick = () => { const r = rule(), alone = r.on.every((x, k) => x === (k === i));
-      if (alone) return put(together?.file === SCAN.file ? { ...together.rule, need: r.need } : { need: r.need });
-      if (r.on.filter(Boolean).length > 1) together = { file: SCAN.file, rule: r };
-      put({ need: r.need, on: r.on.map((x, k) => k === i), agree: 1 }); };
+    $$('.seg button', row).forEach(b => b.onclick = () => { const r = rule(); r.on[i] = b.dataset.v !== 'off'; r.must[i] = b.dataset.v === 'must'; r.only = null; if (r.on.includes(true)) put(r); });
+    $('[data-only]', row).onclick = () => { const r = rule(); put({ ...r, only: r.only === i ? null : i }); };
     const num = v => { const r = rule(); r.need = r.need.slice(); r.need[i] = Grouping.needFor(Number(v), S.level); put(r); };
     $('[data-slide]', row).oninput = e => num(e.target.value);
     $('[data-num]', row).onchange = e => num(e.target.value);
   });
-  $$('#agree button').forEach(b => b.onclick = () => put({ ...rule(), agree: Number(b.dataset.v) }));
+  $$('#agree button').forEach(b => b.onclick = () => put({ ...rule(), agree: Number(b.dataset.v), only: null }));
   $('#standard').onclick = () => put(null);
 
   $('#results').addEventListener('click', e => {
@@ -209,12 +204,12 @@ function drawPanel() {
   $('#level').style.setProperty('--at', Grouping.placeOf(S.level));
   $$('[data-stop]').forEach(b => b.classList.toggle('on', Number(b.dataset.stop) === S.level));
   const on = rule.on.filter(Boolean).length, std = Grouping.isStandard(rule);
-  $('[data-side=checks] span').textContent = rule.agree + ' of ' + on + ' must agree' + (std ? '' : ', set by you'); $('[data-side=checks]').classList.toggle('set', !std);
+  $('[data-side=checks] span').textContent = rule.only !== null ? 'Only ' + Grouping.CHECKS[rule.only].name.toLowerCase() : 'At least ' + rule.agree + ' of ' + on + (std ? ' agree' : ', set by you'); $('[data-side=checks]').classList.toggle('set', !std);
   $$('.check').forEach(row => { const i = Number(row.dataset.c), v = Grouping.numberAt(rule, i, S.level), slide = $('[data-slide]', row), num = $('[data-num]', row);
-    row.classList.toggle('off', !rule.on[i]); $$('.seg button', row).forEach(b => { const now = b.dataset.v === (rule.must[i] ? 'must' : rule.on[i] ? 'on' : 'off'); b.classList.toggle('on', now); b.setAttribute('aria-pressed', now); });
+    row.classList.toggle('off', rule.only !== null ? rule.only !== i : !rule.on[i]); $$('.seg button', row).forEach(b => { const now = b.dataset.v === (rule.must[i] ? 'must' : rule.on[i] ? 'on' : 'off'); b.classList.toggle('on', now); b.setAttribute('aria-pressed', now); });
     if (document.activeElement !== slide) slide.value = v; if (document.activeElement !== num) num.value = v;
     slide.style.setProperty('--at', (v - slide.min) / (100 - slide.min));
-    $('[data-only]', row).textContent = rule.on[i] && on === 1 ? 'all again' : 'only this'; });
+    $('[data-only]', row).textContent = rule.only === i ? 'all again' : 'only this'; });
   segOn('agree', rule.agree); $$('#agree button').forEach(b => { b.disabled = fixed || Number(b.dataset.v) > on || Number(b.dataset.v) < rule.must.filter(Boolean).length; }); $('#standard').hidden = std;
 
   const kinds = all.filter(g => passes(g, f, 'kinds')), counts = all.filter(g => passes(g, f, 'count')), marks = all.filter(g => passes(g, f, 'state'));

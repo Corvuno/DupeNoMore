@@ -124,6 +124,14 @@ describe('the check settings', () => {
     }
   });
 
+  test('a look at one check leaves the rest as it was set', () => {
+    const set = { on: [true, false, true, true], must: [true, false, false, false], agree: 2 }, look = rule({ ...set, only: 3 });
+    expect(paths(G.groupsAt({ ...mixed(), checks: look }, 0.9))).toEqual(paths(G.groupsAt({ ...mixed(), checks: rule(only(3)) }, 0.9)));
+    expect(G.tidy({ ...look, only: null })).toEqual(rule(set));
+    expect(G.isStandard({ only: 1 })).toBe(false);
+    expect(G.tidy({ only: 7 })).toEqual(G.STANDARD);
+  });
+
   test('when a check that must agree can\'t tell, all the others must', () => {
     const r = rule({ agree: 2, must: [false, false, true, false] }), plain = (...x) => [0, 1, x[0], x[1], G.UNKNOWN, x[2], 100, 100, 0, 0];
     expect(G.scoreOf(plain(95, 90, 98), r)).toBeGreaterThanOrEqual(0.9);

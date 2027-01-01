@@ -95,13 +95,15 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - Marked stops explain in plain words what each place on the slider means
 - The place I leave it at is remembered per result
 - Files I marked keep their mark when the groups change
-- Under the slider are the four checks behind it. Each can be on or off, has its own number that moves along with the slider, and can be shown by itself; how many must agree is set there too. A card shows what every check found
+- Under the slider are the four checks behind it. Each has three positions (must agree, counts, off), has its own number that moves along with the slider, and can be shown by itself; how many must agree is set there too. A card shows what every check found
 - Moving any of these never marks a file for removal that is not a byte-identical copy, and never leaves a group with everything marked for removal
 - A file that a rule set to Keep stays kept when its group joins another one; a group that falls apart keeps a file in every part
 
 **Solution:**
 - Four stops: Identical files, Sure (where a new result opens), Less sure, Slightly sure
 - Four checks compare each pair: overall look, fine details, matching spots, colors. The percentage is the strictest level at which three of them agree, never the best one alone
+- A check set to "must agree" can't be outvoted: without it a pair doesn't match, however many others agree. When it can't tell (a plain picture has no matching spots), all the other checks must agree. At least as many checks must agree as are set to must
+- "only this" is a look at one check; "all again" brings back the settings from before it
 - A scan stores what each check found per pair; the groups follow from that
 - Clean-up acts on the groups as they are on screen
 - Results from older versions have fixed groups; the page says so and asks for a new scan
