@@ -192,9 +192,9 @@ function drawHead() {
 function drawGrow() {
   const b = $('#grow'), s = Scan.now, mine = !!s && !!SCAN.file && s.interimFile === SCAN.file; b.hidden = !mine; if (!mine) { b.dataset.t = ''; return; }
   const pct = Math.round(Scan.part(s) * 100) + '%', extra = (s.found || 0) - Scan.taken, done = s.status === 'done', more = done || extra !== 0;
-  const words = Scan.down ? 'The app is not running.' : done ? 'The scan is done. These are earlier results of it.' : (s.status === 'paused' ? 'The scan is paused at ' + pct : Scan.isLive(s) ? 'Scan running, ' + pct : 'The scan stopped at ' + pct) + '. These are the results so far.', btn = done ? 'Load all results' : extra > 0 ? 'Load ' + n(extra, 'new group') : 'Load new results';
-  if (b.dataset.t !== words + btn + more) { b.dataset.t = words + btn + more; b.innerHTML = '<span>' + words + '</span><button class="go" data-g="in"' + (more && !Scan.down ? '' : ' disabled') + '>' + btn + '</button><button data-g="to">View scan</button>'; }
-  b.onclick = e => { const x = e.target.closest('[data-g]'); if (x) x.dataset.g === 'in' ? Scan.look() : go('run'); };
+  const words = Scan.down ? 'The app is not running.' : done ? 'The scan is done. These are earlier results of it.' : (s.status === 'paused' ? 'The scan is paused at ' + pct : Scan.isLive(s) ? 'Scan running, ' + pct : 'The scan stopped at ' + pct) + '. These are the results so far.', off = !done && !Scan.isLive(s), btn = off ? 'Continue scan' : done ? 'Load all results' : extra > 0 ? 'Load ' + n(extra, 'new group') : 'Load new results';
+  if (b.dataset.t !== words + btn + more) { b.dataset.t = words + btn + more; b.innerHTML = '<span>' + words + '</span><button class="go" data-g="' + (off ? 'on' : 'in') + '"' + ((off || more) && !Scan.down ? '' : ' disabled') + '>' + btn + '</button><button data-g="to">View scan</button>'; }
+  b.onclick = e => { const x = e.target.closest('[data-g]'); if (x) x.dataset.g === 'in' ? Scan.look() : x.dataset.g === 'on' ? Scan.resume(s.id) : go('run'); };
 }
 /* Files that were moved or deleted since the scan */
 const missingNow = () => SCAN.missing ? [...SCAN.missing].filter(p => fileAt.has(p) && !fileOf(p).out) : [];

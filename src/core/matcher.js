@@ -29,8 +29,11 @@ const FINAL = new Set(['ENOENT', 'EACCES', 'EPERM']);      // trying again won't
 const MADE_BY = { comparing: '5f5b8bd5a2fa4f7a3c6151b08d9afaed', clips: '5f5b8bd5a2fa4f7a3c6151b08d9afaed' };
 const LOOK = { whole: { least: 0.8, keep: 40 }, points: { least: 6, keep: 30 }, colours: { least: 0.9, keep: 15 } };
 
+const WITH_VIDEO = new Set(['timeline', 'clip']);       // jobs that play a video
+
 class Pool {
   constructor(size, workerData) {
+    this.pace = { files: size, videos: size };
     this.waiting = []; this.calls = new Map(); this.next = 1; this.closed = false;
     this.workers = Array.from({ length: size }, () => {
       const w = new Worker(path.join(__dirname, 'matchWorker.js'), { workerData });
@@ -48,7 +51,11 @@ class Pool {
     });
   }
   _pump() {
-    while (this.idle.length && this.waiting.length) this._send(this.idle.pop(), this.waiting.shift());
+    while (this.idle.length && this.waiting.length && this._room(this.waiting[0])) this._send(this.idle.pop(), this.waiting.shift());
+  }
+  _room(call) {
+    const calls = [...this.calls.values()].filter(c => !c.broadcast);
+    return calls.length < this.pace.files && (!WITH_VIDEO.has(call.job) || calls.filter(c => WITH_VIDEO.has(c.job)).length < this.pace.videos);
   }
   _send(w, call) {
     const id = this.next++;
@@ -122,6 +129,12 @@ class Matcher {
     this.bad = new Set();            // files that can't be opened without crashing or hanging
   }
   close() { this.pool.close(); this.readers.close(); }
+
+  /** How much is done at once: all the processor can do, or little, which leaves disk and memory to other programs. */
+  pace(background) {
+    const share = part => (background ? Math.max(1, Math.floor(this.cores / part)) : this.cores);
+    for (const p of [this.pool, this.readers]) { p.pace = { files: share(4), videos: share(8) }; p._pump(); }
+  }
 
   /** What is found up to now: exact copies while reading, everything after that. */
   soFar() {

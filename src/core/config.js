@@ -56,7 +56,8 @@ const DEFAULT_APP = {
   cacheDir:         null,   // what was read of files; null = the data folder
   huggingfaceToken: '',
   clipTimeout:      30,
-  theme:            'dark'
+  theme:            'dark',
+  background:       false   // scan so that other programs go first
 };
 
 const DEFAULT_CONFIG = {

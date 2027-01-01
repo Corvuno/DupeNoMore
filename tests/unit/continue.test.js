@@ -114,6 +114,25 @@ describe('Scans', () => {
     require('../../src/core/hashCache').close();
   }, 60000);
 
+  test('stopping saves what is found, and going on and stopping again never leaves less', async () => {
+    const at = await pictures(24), config = { folders: [{ path: at, active: true, recursive: true }], filters: { minSizeKB: 0, extensions: [] }, settings: {}, scan: { scanType: 'images' } };
+    for (let i = 0; i < 6; i++) fs.copyFileSync(path.join(at, 'p0.jpg'), path.join(at, `copy${i}.jpg`));
+    const m = fresh(), id = await m.start(config);
+    await until(m, id, s => s.phase === 'compare');
+    m.abort(id);
+    const { interimFile } = m.get(id), before = saved(interimFile);
+    expect(m.get(id)).toMatchObject({ status: 'aborted', canContinue: true });
+    expect(before.same.length).toBe(6);
+    await m.start(config, id);
+    await until(m, id, s => s.phase === 'collect' || s.phase === 'hash');
+    m.abort(id);
+    expect(saved(m.get(id).interimFile).same.length).toBe(6);
+    await m.start(config, id);
+    await until(m, id, s => s.status === 'done');
+    expect(fs.existsSync(path.join(dir, 'scans', interimFile))).toBe(false);
+    require('../../src/core/hashCache').close();
+  }, 60000);
+
   test('files that are known are only read again when that is asked for', async () => {
     const at = await pictures(6), config = { folders: [{ path: at, active: true, recursive: true }], filters: { minSizeKB: 0, extensions: [] }, settings: {}, scan: { scanType: 'images' } };
     const m = fresh(), known = async readAgain => {

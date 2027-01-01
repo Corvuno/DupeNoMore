@@ -2,13 +2,14 @@
 /** Scans that wait for their turn run one after another with nobody there, and never behind the user's back. */
 const fs = require('fs'), os = require('os'), path = require('path');
 
-let dir;
-beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-queue-')); });
+let dir, settings, lowered;
+beforeEach(() => { settings = {}; lowered = []; dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-queue-')); });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); jest.resetModules(); });
 
 const open = () => {
   jest.resetModules();
-  jest.doMock('../../src/core/config', () => ({ ...jest.requireActual('../../src/core/config'), getScansDir: () => path.join(dir, 'scans'), getDataDir: () => dir }));
+  jest.doMock('../../src/core/config', () => ({ ...jest.requireActual('../../src/core/config'), getScansDir: () => path.join(dir, 'scans'), getDataDir: () => dir, load: () => ({ settings }), saveApp: s => { settings = s; } }));
+  jest.doMock('../../src/core/background', () => ({ setBackground: async on => { lowered.push(on); return true; } }));
   const m = require('../../src/core/scanManager');
   m.restore();
   return m;
@@ -90,7 +91,7 @@ test('the queue is still there after the app closed, waits for Continue, and the
   await m.add(scan(at[0]), ids[0]);
   await until(() => status(m, ...ids).every(s => s === 'done'));
   expect(m.get(ids[2]).startedAt).toBeLessThanOrEqual(m.get(ids[1]).startedAt);
-  expect(open().queue()).toEqual({ held: false, waiting: [] });
+  expect(open().queue()).toMatchObject({ held: false, waiting: [] });
 });
 
 test('a waiting scan keeps its own settings, can be removed, and an unfinished one can wait too', async () => {
@@ -109,4 +110,39 @@ test('a waiting scan keeps its own settings, can be removed, and an unfinished o
   m.resume(m.getAll().find(s => s.status === 'paused').id);
   await until(() => status(m, ids[0], ids[2], four).every(s => s === 'done'));
   expect(status(m, ids[1])).toEqual(['gone']);
+});
+
+test('a waiting scan can go first: the one going on steps aside and goes on right after it', async () => {
+  const m = open(), { at, ids } = await three(m), began = [];
+  m.on('scan:started', ({ id }) => began.push(id));
+  m.startNow(ids[2]);
+  await until(() => status(m, ...ids).every(s => s === 'done'));
+  expect(began).toEqual([ids[2], ids[0], ids[1]]);
+  expect(m.get(ids[0]).groupCount).toBe(1);
+  // A new scan can do the same, without standing in the queue first
+  const long = (await m.add(scan(at[0]))).id;
+  m.pause(long); began.length = 0;
+  const quick = await m.add(scan(at[1]), null, true);
+  expect(quick.queued).toBe(false);
+  await until(() => status(m, long, quick.id).every(s => s === 'done'));
+  expect(began).toEqual([quick.id, long]);
+});
+
+test('a scan that stepped aside is still in the queue after a crash', async () => {
+  let m = open();
+  const { ids } = await three(m);
+  m.startNow(ids[1]); m.pause(ids[1]);
+  m = open();
+  expect(m.queue()).toMatchObject({ held: true, waiting: [{ id: ids[0], goesOn: true }, { id: ids[2] }] });
+});
+
+test('in the background the priority is lowered while a scan goes on, and back to normal after the last one', async () => {
+  let m = open();
+  m.setBackground(true);
+  const { ids } = await three(m);
+  await until(() => lowered.length);
+  m.resume(ids[0]);
+  await until(() => status(m, ...ids).every(s => s === 'done') && lowered.length > 1);
+  expect(lowered).toEqual([true, false]);
+  expect(open().queue().background).toBe(true);
 });
