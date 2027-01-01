@@ -421,7 +421,7 @@ class ScanManager extends EventEmitter {
       const start = Date.now(), unread = {}, noPicture = [];
       let done = 0, reused = 0;
       const time = state.time = this._timeLeft(state, files, videos > 1 && matcher.ffmpeg);
-      ticker = setInterval(() => { if (!state.paused) { this._tellTime(state); this._emit(state, 'progress'); } }, 2000);
+      ticker = setInterval(() => { if (!state.paused) { this._tellTime(state); this._emit(state, 'progress'); this._logProgress(state); } }, 2000);
       ticker.unref();
       await matcher.read(files, hashCache, (file, facts, fromCache) => {
         done++;
@@ -460,6 +460,7 @@ class ScanManager extends EventEmitter {
         await matcher.timelines(hashCache.timelinesDir(), (current, total, file) => {
           time.done(lookAt({ path: file }));
           this._setProgress(state, 'hash', Math.round(current / total * 100), current, total);
+          state.progress.part = 'videos';
           this._emit(state, 'progress');
         });
         this._log(state, `Looked through the videos in ${fmtDur(Date.now() - began)}`);
@@ -511,6 +512,7 @@ class ScanManager extends EventEmitter {
         this._log(state, `Measuring the quality of ${alike.length} pictures that have a lookalike`);
         const quality = await matcher.measure(alike, hashCache, (current, total) => {
           this._setProgress(state, 'compare', share(2, current, total), current, total);
+          state.progress.part = 'quality';
           if (current % 25 === 0) this._emit(state, 'progress');
         });
         alike.forEach(f => { f.quality = quality.get(f.md5) || null; });
@@ -699,6 +701,13 @@ class ScanManager extends EventEmitter {
     }
     return time;
   }
+  /** A line in the log when nothing was said for a while, so that it shows that the scan goes on. */
+  _logProgress(state) {
+    const { phase, current, total, part, left } = state.progress, last = state.log.at(-1);
+    if (!total || !current || current >= total || (last && Date.now() - last.ts < QUIET)) return;
+    const what = part ? { clips: 'Clips', quality: 'Quality', videos: 'Videos' }[part] : phase === 'hash' ? 'Hashing' : 'Comparing';
+    this._log(state, `${what}: ${current}/${total} (${Math.floor(current / total * 100)}%)${left ? `, about ${fmtDur(left)} left` : ''}`);
+  }
   _clock(state) { return new TimeLeft(() => (state.pausedAt || Date.now()) - (state.pausedFor || 0)); }
   _tellTime(state) { if (state.time) Object.assign(state.progress, state.time.look()); }
 
@@ -724,6 +733,7 @@ class ScanManager extends EventEmitter {
   }
 }
 
+const QUIET = 30000;           // ms the log may stand still during a long step
 const queueFile = () => path.join(configMgr.getDataDir(), 'queue.json');
 const missing = folder => `${folder} can't be found. Is its drive connected? You can continue the scan when it is back.`;
 /** A name for a result that no other has, in the order they were made: short scans can end within the same second. */

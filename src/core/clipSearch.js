@@ -18,8 +18,7 @@
 'use strict';
 const fs   = require('fs');
 const path = require('path');
-const https  = require('https');
-const http   = require('http');
+const { pipeline } = require('stream/promises');
 const crypto = require('crypto');
 const configMgr = require('./config');
 
@@ -57,29 +56,19 @@ let textSession   = null;
 let tokenizer     = null;
 
 // ── Download helper ───────────────────────────────────────────────────────────
-function download(url, dest, onProgress) {
-  return new Promise((resolve, reject) => {
-    const file   = fs.createWriteStream(dest + '.tmp');
-    const client = url.startsWith('https') ? https : http;
-    function request(url) {
-      client.get(url, (res) => {
-        if (res.statusCode === 301 || res.statusCode === 302) {
-          return request(res.headers.location);
-        }
-        if (res.statusCode !== 200) {
-          reject(new Error(`HTTP ${res.statusCode} for ${url}`)); return;
-        }
-        const total = parseInt(res.headers['content-length'] || '0');
-        let done = 0;
-        res.on('data', chunk => { done += chunk.length; onProgress?.(done, total); });
-        res.pipe(file);
-        res.on('end', () => {
-          file.close(() => { fs.renameSync(dest + '.tmp', dest); resolve(); });
-        });
-      }).on('error', reject);
-    }
-    request(url);
-  });
+/** Fetch a file, wherever its address sends us on to. It only gets its name once it is there completely. */
+async function download(url, dest, onProgress, token) {
+  const res = await fetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : {})
+    .catch(e => { throw new Error(`${new URL(url).host} could not be reached (${e.cause?.code || e.message})`); });
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  const total = Number(res.headers.get('content-length')) || 0, tmp = dest + '.tmp';
+  let done = 0;
+  const count = async function* (parts) { for await (const part of parts) { done += part.length; onProgress?.(done, total); yield part; } };
+  try {
+    await pipeline(res.body, count, fs.createWriteStream(tmp));
+    if (total && done !== total && !res.headers.get('content-encoding')) throw new Error(`The download broke off: ${url}`);
+    fs.renameSync(tmp, dest);
+  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
 }
 
 // ── Model availability ────────────────────────────────────────────────────────
@@ -89,24 +78,24 @@ function isAvailable() {
     .every(f => fs.existsSync(modelPath(f)));
 }
 
-async function ensureModel(onProgress, hfToken) {
+/** addressOf: where a file is, for the tests. */
+async function ensureModel(onProgress, hfToken, addressOf = name => MODEL_FILES[name]) {
   if (!ort) throw new Error('onnxruntime-node is not installed. Run: npm install onnxruntime-node');
   fs.mkdirSync(modelDir(), { recursive: true });
 
   const missing = Object.keys(MODEL_FILES).filter(f => !fs.existsSync(modelPath(f)));
   if (!missing.length) return { alreadyDownloaded: true };
 
-  const headers = hfToken ? `?token=${hfToken}` : '';
   let totalBytes = 0;
   let doneBytes  = 0;
 
   for (const filename of missing) {
-    const url  = MODEL_FILES[filename] + headers;
+    const url  = addressOf(filename);
     const dest = modelPath(filename);
     onProgress?.(`Downloading ${filename}…`, doneBytes, totalBytes);
     await download(url, dest, (done, total) => {
       onProgress?.(`Downloading ${filename}: ${(done/1e6).toFixed(1)}MB${total?' / '+(total/1e6).toFixed(1)+'MB':''}`, done, total);
-    });
+    }, hfToken);
     doneBytes += fs.statSync(dest).size;
     onProgress?.(`Downloaded ${filename}`, doneBytes, totalBytes);
   }

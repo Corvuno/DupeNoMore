@@ -106,6 +106,17 @@ describe('Auto-select best', () => {
   });
 });
 
+test('the log goes on by itself when a step takes long, and not when it already speaks', () => {
+  const manager = require('../../src/core/scanManager'), lines = s => s.log.map(l => l.message);
+  const at = (ts, progress) => ({ id: 'x'.repeat(8), status: 'running', log: [{ ts, message: 'before' }], progress });
+  const late = at(Date.now() - 31000, { phase: 'compare', current: 5134, total: 7349, part: 'clips', left: 21 * 60000 });
+  manager._logProgress(late); manager._logProgress(late);
+  expect(lines(late)).toEqual(['before', 'Clips: 5134/7349 (69%), about 21m 0s left']);
+  const soon = at(Date.now() - 5000, { phase: 'compare', current: 1, total: 2 });
+  manager._logProgress(soon);
+  expect(lines(soon)).toEqual(['before']);
+});
+
 test('the likeliest longer video is always looked at, others only when much points to them', () => {
   const { worthChecking } = require('../../src/core/clips');
   const g = (video, weight) => ({ video, start: 0, weight });
