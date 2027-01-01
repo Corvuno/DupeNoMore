@@ -40,6 +40,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - Selecting is layered. Rules such as Best lie underneath, what the user sets by file, folder or name lies on top. Lock means keep, and nothing gets past it. Best itself is good as it is; only between identical files the name decides, because nothing else differs.
 
+- Folders can be turned off in the results, because a big scan is worked through in subsets. Off means out of the results and out of reach of every button and Run; nothing is lost. Folders are the ones the user scanned, subfolders included. What is hidden that way is always told at the group and before removing one-file groups. Comparing folders against each other is a view to call, never the start (within, pairs in ui/js/state.js).
+
 - A button does what it says and no more. Taking Keep off a file never keeps another one. A folder is that folder alone. Buttons for the whole portion leave alone what is filtered out or collapsed. Keep on a folder or name means "these are the ones", so a rule keeps nothing beside them, before or after; Keep on a single file adds that file.
 
 - The time left counts the work ahead by size and only what still has to be read, looking through the videos included, at the speed of the last while; pauses don't count (src/core/timeLeft.js).
