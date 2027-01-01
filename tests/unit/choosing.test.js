@@ -167,6 +167,7 @@ describe('the match filter goes by file', () => {
     open(apart); ui.S.f = { ...ui.emptyFilter(), from: 90, count: new Set(['3-5']) }; ui.refilter(); expect(ui.S.portion).toHaveLength(1);
     ui.S.f.count = new Set(['2']); ui.refilter(); expect(ui.S.portion).toHaveLength(0);
   });
+});
 
 test('after only the similar groups, the filters are as they were', () => {
   ui.S.f.text = 'one'; ui.S.f.count.add('3-5'); ui.refilter();
