@@ -390,6 +390,10 @@ The way of working: filter to a portion of the groups, decide what to do with th
 ### US-110: Keyboard
 
 **Acceptance Criteria:**
+- Comparing shows two or three files large, each with the whole group in a strip under it: a click there puts that file in that place. One shown already trades places
+- The verdicts are left is better, right is better, keep both and remove both. After one, the next files come up; a file swapped away without a verdict comes back at the end. When one file is left after remove both, it comes up alone and waits for its own verdict. Nothing is kept or removed by itself
+- Videos and GIFs play at the same moment on one line, silent. The app lines them up to the picture, also when one starts later or is a part of the other, and the offset can be changed. Where the picture doesn't tell, the offset stays as it was
+- A video the browser can't play is made playable in pieces while it plays (needs ffmpeg). The stills before playing show the same moment too
 - Everything needed to go through the groups and to compare has a key. "Shortcuts" lists them
 
 ### US-112: Saving

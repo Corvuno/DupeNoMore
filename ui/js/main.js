@@ -26,7 +26,7 @@ function drawScanName() {
   b.innerHTML = '<span>' + (s && Scan.isLive(s) && s.interimFile === SCAN.file ? 'Now scanning' : esc(Scans.now?.name || 'Scans')) + '</span>' + icon('down');
 }
 const KEYS = [['', 'Results'], ['← → ↑ ↓', 'to the next picture'], ['Space', 'keep or remove'], ['U', 'unselect'], ['O', 'keep only this one'], ['X', 'keep and lock, or unlock'], ['P', 'pick'], ['A', 'keep best in this group'], ['L', 'ignore this group'], ['J K', 'next, previous group'], ['N', 'next group without selection'], ['[ ]', 'previous, next page'], ['Enter', 'compare'], ['Z', 'undo last selection'], ['', 'All groups shown'], ['B', 'keep best'], ['R', 'run'], ['.', 'next set'], ['F', 'show or hide filters'],
-  ['', 'Compare'], ['T', 'two or three'], ['← →', 'that one is better'], ['← ↓ →', 'of three, that one is best'], ['↑', 'keep all of them'], ['F G', 'hold to overlay the others'], ['W R', 'fit, 1:1'], ['Enter', 'next group'], ['Backspace', 'undo']];
+  ['', 'Compare'], ['T', 'two or three'], ['← →', 'that one is better'], ['← ↓ →', 'of three, that one is best'], ['↑', 'keep all of them'], ['Del', 'remove all of them'], ['P', 'play or pause'], [', .', 'previous, next frame'], ['F G', 'hold to overlay the others'], ['W R', 'fit, 1:1'], ['Enter', 'next group'], ['Backspace', 'undo']];
 const LOOKS = { 1: ['Grey', '#212121', '#383838', '#f1f1f1'], 3: ['Green', '#08272c', '#4a63d8', '#ffffff'], 4: ['Grey blue', '#1b2027', '#3a69dc', '#a9c8ff'] };
 function setLook(k) { document.documentElement.dataset.look = k; kept.set('dnm-look', k); if (HERE === 'results') draw(); else go(HERE, true); }
 function setTheme(v) { document.documentElement.dataset.theme = v; kept.set('dnm-theme', v); }

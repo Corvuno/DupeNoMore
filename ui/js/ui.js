@@ -13,6 +13,7 @@ const ICON = {
 };
 Object.assign(ICON, {
   open: '<path d="M9.500 2.500h4v4M13.500 2.500 8.500 7.500M12 9.500v4H2.500V4h4"/>', folder: '<path d="M2 12.500v-9h4l1.500 2H14v7z"/>', name: '<path d="M2 12 5 4l3 8M3 9.500h4"/><path d="M10 8h4.500M12.700 6l2 2-2 2"/>', hide: '<path d="M2 8s2.200-3.800 6-3.800S14 8 14 8s-2.200 3.800-6 3.800S2 8 2 8z"/><path d="m3 13.500 10-11"/>', off: '<circle cx="8" cy="8" r="5.500" stroke-dasharray="2.400 2.200"/>',
+  back1: '<path d="M12 3.500 6.500 8l5.500 4.500zM4 3.500v9" fill="currentColor"/>', fwd1: '<path d="M4 3.500 9.500 8 4 12.500zM12 3.500v9" fill="currentColor"/>',
   pause: '<path d="M5.500 3.500v9M10.500 3.500v9"/>', plus: '<path d="M8 3v10M3 8h10"/>', trash: '<path d="M3 4.500h10M6 4.500v-2h4v2M4.500 4.500l.600 9h5.800l.600-9"/>', warn: '<path d="M8 2.500 14 13H2z"/><path d="M8 6.500v3M8 11.200v.100"/>',
 });
 const icon = (name, cls = '') => '<svg class="i ' + cls + '" viewBox="0 0 16 16" aria-hidden="true">' + ICON[name] + '</svg>';
