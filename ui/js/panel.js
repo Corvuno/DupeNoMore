@@ -30,9 +30,9 @@ function buildPanel() {
   </div></section>`;
   const side = (id, name, html) => { const d = document.createElement('div'); d.id = 'p-' + id; d.className = 'beside'; d.hidden = true; d.setAttribute('role', 'group'); d.setAttribute('aria-label', name); d.innerHTML = '<header><b>' + name + '</b><button class="icon" data-shut aria-label="Close" title="Close (Esc)">' + icon('cross') + '</button></header>' + html; $('#results').append(d); };
   side('checks', 'Checks', `      ${Grouping.CHECKS.map((c, i) => `<div class="check" data-c="${i}" title="${esc(c.hint)}">
-        <label><input type="checkbox" data-on> <span>${c.name}</span></label><button data-only>only this</button>
-        <input type="range" data-slide min="${c.least}" max="100" aria-label="${c.name}, at least"><input type="number" data-num min="${c.least}" max="100" aria-label="${c.name}, at least, in percent"></div>`).join('')}
-      <div class="agree"><span>Must agree</span><div class="seg" id="agree">${[1, 2, 3, 4].map(k => `<button data-v="${k}">${k}</button>`).join('')}</div><button id="standard">Back to standard</button></div>
+        <b>${c.name}</b><div class="seg" role="group" aria-label="${c.name}">${[['must', 'Must agree'], ['on', 'Counts'], ['off', 'Off']].map(([v, w]) => `<button data-v="${v}">${w}</button>`).join('')}</div>
+        <button data-only>only this</button><input type="range" data-slide min="${c.least}" max="100" aria-label="${c.name}, at least"><input type="number" data-num min="${c.least}" max="100" aria-label="${c.name}, at least, in percent"></div>`).join('')}
+      <div class="agree"><span>At least</span><div class="seg" id="agree">${[1, 2, 3, 4].map(k => `<button data-v="${k}">${k}</button>`).join('')}</div><span>agree</span><button id="standard">Back to standard</button></div>
 `);
   side('show', 'More filters', `<div class="ruler">
       <div class="row"><span>Match of each file</span><span class="nums"><input type="number" id="f-from" min="0" max="100" aria-label="From, percent"> to <input type="number" id="f-to" min="0" max="100" aria-label="To, percent"> %</span></div>
@@ -65,9 +65,14 @@ function buildPanel() {
   $('#dirs').onchange = e => { const i = e.target.dataset.dir, d = dirs()[i], off = new Set(S.off); e.target.checked ? off.delete(d) : off.add(d); scope(off); $('[data-dir="' + i + '"]')?.focus(); };
   $('#f-left').onclick = e => { const b = e.target.closest('button'); if (b) askLeft(b); };
   const rule = () => Grouping.tidy(SCAN.checks), put = r => { SCAN.checks = Grouping.isStandard(r) ? null : Grouping.tidy(r); regroup(); };
+  let together = null;
   $$('.check').forEach(row => { const i = Number(row.dataset.c);
-    $('[data-on]', row).onchange = e => { const r = rule(); r.on = r.on.slice(); r.on[i] = e.target.checked; if (!r.on.includes(true)) r.on[i] = true; put(r); };
-    $('[data-only]', row).onclick = () => { const r = rule(), alone = r.on.every((x, k) => x === (k === i)); put({ ...r, on: r.on.map((x, k) => alone || k === i), agree: alone ? 3 : 1 }); };
+    $$('.seg button', row).forEach(b => b.onclick = () => { const r = rule(); r.on[i] = b.dataset.v !== 'off'; r.must[i] = b.dataset.v === 'must'; if (r.on.includes(true)) put(r); });
+    // One check by itself is a look: after it the others come back as they were set
+    $('[data-only]', row).onclick = () => { const r = rule(), alone = r.on.every((x, k) => x === (k === i));
+      if (alone) return put(together?.file === SCAN.file ? { ...together.rule, need: r.need } : { need: r.need });
+      if (r.on.filter(Boolean).length > 1) together = { file: SCAN.file, rule: r };
+      put({ need: r.need, on: r.on.map((x, k) => k === i), agree: 1 }); };
     const num = v => { const r = rule(); r.need = r.need.slice(); r.need[i] = Grouping.needFor(Number(v), S.level); put(r); };
     $('[data-slide]', row).oninput = e => num(e.target.value);
     $('[data-num]', row).onchange = e => num(e.target.value);
@@ -206,11 +211,11 @@ function drawPanel() {
   const on = rule.on.filter(Boolean).length, std = Grouping.isStandard(rule);
   $('[data-side=checks] span').textContent = rule.agree + ' of ' + on + ' must agree' + (std ? '' : ', set by you'); $('[data-side=checks]').classList.toggle('set', !std);
   $$('.check').forEach(row => { const i = Number(row.dataset.c), v = Grouping.numberAt(rule, i, S.level), slide = $('[data-slide]', row), num = $('[data-num]', row);
-    row.classList.toggle('off', !rule.on[i]); $('[data-on]', row).checked = rule.on[i];
+    row.classList.toggle('off', !rule.on[i]); $$('.seg button', row).forEach(b => { const now = b.dataset.v === (rule.must[i] ? 'must' : rule.on[i] ? 'on' : 'off'); b.classList.toggle('on', now); b.setAttribute('aria-pressed', now); });
     if (document.activeElement !== slide) slide.value = v; if (document.activeElement !== num) num.value = v;
     slide.style.setProperty('--at', (v - slide.min) / (100 - slide.min));
     $('[data-only]', row).textContent = rule.on[i] && on === 1 ? 'all again' : 'only this'; });
-  segOn('agree', rule.agree); $$('#agree button').forEach(b => { b.disabled = fixed || Number(b.dataset.v) > on; }); $('#standard').hidden = std;
+  segOn('agree', rule.agree); $$('#agree button').forEach(b => { b.disabled = fixed || Number(b.dataset.v) > on || Number(b.dataset.v) < rule.must.filter(Boolean).length; }); $('#standard').hidden = std;
 
   const kinds = all.filter(g => passes(g, f, 'kinds')), counts = all.filter(g => passes(g, f, 'count')), marks = all.filter(g => passes(g, f, 'state'));
   $('#f-kinds').innerHTML = [['same', 'Identical files'], ['alike', 'Similar'], ['clip', 'Clips']].filter(([k]) => all.some(g => kindOf(g) === k) || f.kinds.has(k)).map(([k, w]) => opt('kinds', k, w, kinds.filter(g => kindOf(g) === k).length, f.kinds.has(k))).join('');
