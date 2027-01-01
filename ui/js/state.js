@@ -102,9 +102,44 @@ const states = {
 const heavier = (g, times) => { const a = filesOf(g), px = f => (f.width || 0) * (f.height || 0);
   return a.some(x => a.some(y => px(x) < px(y) * 0.95 && x.size > y.size * times)); };
 
+/* The match filter goes by file, not by group: a file outside the percentages is left out, and the rest of its group
+   stays. A file's match is with the first one of its group. Files that are not like the first but are like each
+   other go on as a group of their own, so nothing alike enough disappears. whole: the group as it is without the filter */
+let _cut = { of: null };
+function cut(list, { from, to }) {
+  if (from === null && to === null) return list;
+  const id = from + ' ' + to + ' ' + S.rev; if (_cut.of === list && _cut.id === id) return _cut.list;
+  const view = SCAN.live ? Grouping.viewer(SCAN) : null;
+  return (_cut = { of: list, id, list: list.flatMap(g => cutGroup(g, from ?? 0, to ?? 100, view)) }).list;
+}
+function cutGroup(g, from, to, view) {
+  const inside = m => { const k = Grouping.percent(m); return k !== null && k >= from && k <= to; };
+  const all = filesOf(g), out = [];
+  // Files that were put in by hand have no percentage. They stay with the first one
+  const put = (source_info, matches, more) => { out.push({ ...g, source: source_info.path, source_info, matches, whole: g, files: null, least: undefined, ...more }); };
+  const near = g.matches.filter(inside), by = g.matches.filter(m => Grouping.percent(m) === null);
+  if (near.length && near.length + by.length === g.matches.length) return [g];
+  if (near.length) put(all[0], g.matches.filter(m => near.includes(m) || by.includes(m)));
+  if (!view || g.isFixed || isClip(g)) return out;
+  const rest = all.slice(near.length ? 0 : 1).filter(f => !near.includes(f) && !(near.length && (f.isSource || by.includes(f))));
+  if (rest.length < 2) return out;
+  const beside = new Map(rest.map(own => [own, rest.filter(f => f !== own).map(f => ({ f, seen: view(own, f) })).filter(x => x.seen && inside(x.seen))]));
+  for (;;) {
+    const [own, like] = [...beside].reduce((a, b) => b[1].length > a[1].length ? b : a, [null, []]); if (!own) break;
+    const bare = ({ isSource, md5_match, score, found, overlap, differs, like: l, byHand, ...f }) => f;
+    put(bare(own), like.map(x => ({ ...bare(x.f), ...x.seen })).sort((x, y) => y.score - x.score), { id: g.id + ' ' + out.length });
+    const taken = new Set([own, ...like.map(x => x.f)]); taken.forEach(f => beside.delete(f));
+    for (const [f, list] of beside) beside.set(f, list.filter(x => !taken.has(x.f)));
+  }
+  return out;
+}
+const wholeOf = g => g.whole || g;
+const leftOut = g => g.whole ? filesOf(g.whole).length - filesOf(g).length : 0;
+/* All groups of a list that pass, cut to the files that do */
+const passing = (all, f) => cut(all, f).filter(g => passes(g, f));
+
 const TESTS = {
   kinds: (g, f) => !f.kinds.size || f.kinds.has(kindOf(g)),
-  match: (g, f) => (f.from === null || least(g) >= f.from) && (f.to === null || least(g) <= f.to),
   count: (g, f) => !f.count.size || [...f.count].some(c => inCount[c](filesOf(g).length)),
   text: (g, f) => !f.text.trim() || paths(g).some(p => fits(p, f.text)),
   state: (g, f) => !f.state || states[f.state][1](g),
@@ -124,7 +159,6 @@ function meant(list, text) {
   return list.filter(p => isFolder ? plainPath(folder(p)) === dir : fits(p, w));
 }
 const passes = (g, f, but) => Object.keys(TESTS).every(k => k === but || TESTS[k](g, f));
-const countIf = (all, but, change) => { const f = { ...S.f, ...change }; return all.filter(g => passes(g, f, but)).length; };
 
 const SORTS = {
   together: ['Similar groups together', (a, b) => newest(b) - newest(a)],
@@ -143,7 +177,7 @@ const spare = g => { const a = filesOf(g).map(f => f.size || 0); return a.reduce
 function refilter() {
   _pool = null; const all = pool(), cmp = SORTS[S.sort][1];
   families(all);
-  const list = all.filter(g => passes(g, S.f)).sort(cmp);
+  const list = passing(all, S.f).sort(cmp);
   if (S.sort === 'together') {          // a family stands where its largest group would stand
     const at = new Map(); list.forEach((g, i) => { if (!at.has(g.fam ?? g)) at.set(g.fam ?? g, i); });
     const place = new Map(list.map((g, i) => [g, at.get(g.fam ?? g) * 1e6 + i])); list.sort((a, b) => place.get(a) - place.get(b));
@@ -196,7 +230,9 @@ function endRule(p) {
 /* Keep by folder or name: these are the ones to keep, so what a rule keeps beside them makes way, used before or after.
    Keep on one file only adds that file */
 function keepThese(list) {
-  const these = new Set(list), homes = new Set(S.batch ? shown() : list.map(homeOf));
+  const these = new Set(list), cutOff = S.portion.filter(g => g.whole && paths(g).some(p => these.has(p))), inCut = new Set(cutOff.flatMap(paths));
+  // Files that the match filter leaves out are not touched
+  const homes = new Set(S.batch ? shown() : [...cutOff, ...list.filter(p => !inCut.has(p)).map(homeOf)]);
   list.forEach(p => { setMark(p, 'keep'); if (!S.locked.has(p)) S.own[p] = 'only'; });
   for (const g of homes) if (g) { giveWay(g, f => these.has(f.path)); settle(g); }
 }
@@ -350,13 +386,13 @@ function ready() {
   const all = pool(), out = [], put = (name, change, list) => { if (list.length) out.push({ name, change, list }); };
   put('Identical files', { kinds: new Set(['same']) }, all.filter(isSame));
   const alike = all.filter(g => kindOf(g) === 'alike');
-  STRETCHES.forEach(s => put(stretchName(s), { kinds: new Set(['alike']), from: s[0] || null, to: s[1] }, alike.filter(g => least(g) >= s[0] && least(g) <= s[1])));
+  STRETCHES.forEach(s => put(stretchName(s), { kinds: new Set(['alike']), from: s[0] || null, to: s[1] }, cut(alike, { from: s[0] || null, to: s[1] })));
   put('Clips', { kinds: new Set(['clip']) }, all.filter(isClip));
   return out;
 }
 /* Same filters, one step on: a lower stretch, or the next number of files */
 function nextPortion() {
-  _pool = null; const f = S.f, all = pool(), tryOut = (name, change) => { const g = { ...f, ...change }; const list = all.filter(x => passes(x, g)); return list.length ? { name, change, list, onTop: true } : null; };
+  _pool = null; const f = S.f, all = pool(), tryOut = (name, change) => { const g = { ...f, ...change }; const list = passing(all, g); return list.length ? { name, change, list, onTop: true } : null; };
   if (f.from !== null || f.to !== null) {
     const width = Math.max(4, (f.to ?? 100) - (f.from ?? 0));
     for (let to = (f.from ?? 1) - 1; to >= 40; to -= width + 1) { const hit = tryOut((Math.max(0, to - width)) + ' to ' + to + '% match', { from: Math.max(0, to - width), to }); if (hit) return hit; }

@@ -22,6 +22,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - What pictures are to each other (duplicate, variant, not related) is told once and holds in every scan, whatever the job. A mark never says which is better or what was thrown away: a picture can be the lesser in one batch and the keeper in the next. The app never sets one itself. Hidden known variants are out of Run's reach.
 
+- The match filter goes by file: what is outside the percentages is left out and the rest of the group stays, because a person who filters is after the pictures, not the group. Files that are only like each other go on as a group of their own. A run never touches what the filter leaves out; ignoring or removing a group is about all of it (cut in ui/js/state.js).
+
 - Setting a group aside means "look at this later", which is another need than a mark. It always has a way back, under Exceptions.
 
 - A clip is part of a longer video and not a copy of it. The two are shown together in a group of its own kind, or mentioned at the group of copies one of them is in. Nothing there is marked for removal by itself, and choices that keep one file skip it, except Best: it marks clips as long as their longer video stays (Kuno, 2026-12-26: "Clips are just to compare right? They can be removed."). Looking for clips takes the longest of a big scan with many videos, because every possible place opens both videos again; so only the likeliest longer video and places many details point to are checked (worthChecking in src/core/clips.js), and the scan page shows how many and how long. Changes to finding clips are measured on real videos first (the clip proof in tests/proof).

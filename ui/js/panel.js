@@ -22,8 +22,8 @@ function buildPanel() {
   <section>${paneHead('show', 'Show')}<div id="p-show">
     <div class="opts" id="f-kinds"></div>
     <div class="ruler">
-      <div class="row"><span>Lowest match in the group</span><span class="nums"><input type="number" id="f-from" min="0" max="100" aria-label="From, percent"> to <input type="number" id="f-to" min="0" max="100" aria-label="To, percent"> %</span></div>
-      <div id="bars" role="group" aria-label="Groups by match percentage, drag to select a range"></div>
+      <div class="row"><span>Match of each file</span><span class="nums"><input type="number" id="f-from" min="0" max="100" aria-label="From, percent"> to <input type="number" id="f-to" min="0" max="100" aria-label="To, percent"> %</span></div>
+      <div id="bars" role="group" aria-label="Files by match percentage, drag to select a range"></div>
       <div class="scale" id="bar-scale"></div>
     </div>
     <div class="line"><span>Files</span><div class="opts" id="f-count"></div></div>
@@ -141,7 +141,7 @@ function drawSelect() {
   $('[data-pane=select] span').textContent = all[1] ? all[0] + ' selected, ' + all[1] + ' locked' : all[0] ? all[0] + ' selected' : 'nothing selected';
 }
 
-/* The ruler: every group stands at its least alike percentage; drag over a stretch to take it */
+/* The ruler: every file stands at its match with the first of its group; drag over a stretch to see only those files */
 let _lo = 60;
 const barAt = x => { const r = $('#bars').getBoundingClientRect(); return Math.max(_lo, Math.min(100, _lo + Math.floor((x - r.left) / r.width * (101 - _lo)))); };
 function wireBars(again) {
@@ -153,12 +153,12 @@ function wireBars(again) {
     if (one && was[0] === S.f.from && was[1] === S.f.to) { S.f.from = S.f.to = null; again(); } };
 }
 function drawBars(all) {
-  const list = all.filter(g => kindOf(g) !== 'clip' && passes(g, S.f, 'match'));
+  const list = all.filter(g => kindOf(g) !== 'clip' && passes(g, S.f));
   _lo = Math.max(35, Math.min(80, Math.floor((Math.round(S.level * 100) - 15) / 5) * 5));
-  const at = {}; list.forEach(g => { const v = Math.max(_lo, least(g)); at[v] = (at[v] || 0) + 1; });
+  const at = {}; list.forEach(g => shares(g.matches).forEach(k => { const v = Math.max(_lo, k); at[v] = (at[v] || 0) + 1; }));
   const top = Math.max(1, ...Object.values(at)), { from, to } = S.f; let html = '';
   $('#bars').classList.toggle('cut', from !== null || to !== null);
-  for (let v = _lo; v <= 100; v++) html += '<i class="' + ((from !== null && v < from) || (to !== null && v > to) ? 'off' : '') + (at[v] ? '' : ' none') + '" style="--h:' + (at[v] ? Math.max(.16, Math.sqrt(at[v] / top)) : 0) + '" title="' + v + '%: ' + n(at[v] || 0, 'group') + '"></i>';
+  for (let v = _lo; v <= 100; v++) html += '<i class="' + ((from !== null && v < from) || (to !== null && v > to) ? 'off' : '') + (at[v] ? '' : ' none') + '" style="--h:' + (at[v] ? Math.max(.16, Math.sqrt(at[v] / top)) : 0) + '" title="' + v + '%: ' + n(at[v] || 0, 'file') + '"></i>';
   $('#bars').innerHTML = html;
   $('#bar-scale').innerHTML = [_lo, Math.round((_lo + 100) / 2), 100].map(v => '<span style="left:' + (v - _lo + .5) / (101 - _lo) * 100 + '%">' + v + '</span>').join('');
 }
@@ -167,7 +167,7 @@ const opt = (what, v, words, count, on) => '<button data-pick="' + what + ':' + 
 
 function drawPanel() {
   const fixed = !SCAN.live; $('#fixed-say').hidden = !fixed; $('.level').classList.toggle('fixed', fixed); $$('.level input, .level button').forEach(x => { x.disabled = fixed; });
-  const f = S.f, all = pool(), rule = Grouping.tidy(SCAN.checks), stop = Grouping.STOPS.find(s => s.level === S.level);
+  const f = S.f, every = pool(), all = cut(every, f), rule = Grouping.tidy(SCAN.checks), stop = Grouping.STOPS.find(s => s.level === S.level);
   const near = Grouping.STOPS.reduce((a, b) => Math.abs(b.level - S.level) < Math.abs(a.level - S.level) ? b : a);
   $('#level-name').innerHTML = S.level === 1 ? 'Identical files' : (stop ? stop.name : 'Around ' + near.name.toLowerCase()) + '<span>' + Math.round(S.level * 100) + '% match</span>';
   if (document.activeElement !== $('#level')) $('#level').value = Grouping.placeOf(S.level) * 1000;
@@ -184,7 +184,7 @@ function drawPanel() {
 
   const kinds = all.filter(g => passes(g, f, 'kinds')), counts = all.filter(g => passes(g, f, 'count')), marks = all.filter(g => passes(g, f, 'state'));
   $('#f-kinds').innerHTML = [['same', 'Identical files'], ['alike', 'Similar'], ['clip', 'Clips']].filter(([k]) => all.some(g => kindOf(g) === k) || f.kinds.has(k)).map(([k, w]) => opt('kinds', k, w, kinds.filter(g => kindOf(g) === k).length, f.kinds.has(k))).join('');
-  drawBars(all);
+  drawBars(every);
   if (document.activeElement !== $('#f-from')) $('#f-from').value = f.from ?? ''; if (document.activeElement !== $('#f-to')) $('#f-to').value = f.to ?? '';
   $('#f-count').innerHTML = [['1', '0 or 1'], ['2', '2'], ['3-5', '3-5'], ['6+', '6+']].map(([k, w]) => opt('count', k, w, k === '1' ? counts.filter(g => g.isOne).length + S.left.filter(p => !p).length : counts.filter(g => inCount[k](filesOf(g).length)).length, f.count.has(k))).join('');
   $('#f-state').innerHTML = Object.entries(states).map(([k, [w, test, short]]) => [k, short || w, marks.filter(test).length]).map(([k, w, c]) => opt('state', k, w, c, f.state === k)).join('');
@@ -208,12 +208,12 @@ function drawFoot() {
   const foot = $('#foot'), k = list.length, moves = S.dest.keep === 'move', ripe = !p.untouched || moves, set = k - p.untouched, L = x => x.toLocaleString('en');
   const same = all.filter(isSame), spareSame = plan(same).remove.length;
   const dest = 'removed, ' + (S.dest.by ? 'set per match type' : { trash: 'to the trash', move: 'to ' + esc(S.dest.removeTo), delete: 'deleted permanently', nothing: 'not moved' }[S.dest.remove]);
-  const mine = new Set(list), hidden = plan(all.filter(g => !mine.has(g))).remove.length;
+  const hidden = plan(all).remove.length - p.remove.length;
   const note = p.none.length ? '<button data-do="none" class="warn">' + n(p.none.length, 'group') + ' with all files removed. Show</button>'
     : [p.protect.length ? n(p.protect.length, 'file') + ' protected' : '', p.untouched && p.untouched < k && !moves ? n(p.untouched, 'group') + ' without selection not included' : '', shut ? n(shut, 'collapsed group') + ' not included' : ''].filter(Boolean).join(', ');
   const trashButton = '<button data-do="runs" aria-haspopup="menu">Trash ' + L(S.trash.count) + icon('down') + '</button>';
   foot.innerHTML = `
-  <div class="count"><h2>${S.batch ? n(files, 'file') : whole.length === all.length ? L(whole.length) + (whole.length === 1 ? ' group' : ' groups') : L(whole.length) + ' of ' + L(all.length) + ' groups'}</h2><span>${S.batch ? 'viewed separately' : on.length ? '' : L(files) + ' files'}</span>
+  <div class="count"><h2>${S.batch ? n(files, 'file') : whole.length >= all.length ? L(whole.length) + (whole.length === 1 ? ' group' : ' groups') : L(whole.length) + ' of ' + L(all.length) + ' groups'}</h2><span>${S.batch ? 'viewed separately' : on.length ? '' : L(files) + ' files'}</span>
     <div class="count-b">${S.batch ? '' : on.length ? '<button data-do="all">Show all</button>' : ''}<button data-do="groups" aria-haspopup="menu">${S.batch ? 'Files' : 'Groups'}${icon('down')}</button></div></div>
   <div class="chips">${on.length && !S.batch ? on.map(([w], i) => '<button data-off="' + i + '" title="Clear this filter">' + esc(w) + icon('cross') + '</button>').join('') : '<span>' + (S.batch ? 'Group view' : 'No filters') + '</span>'}</div>
   <div class="deed">
@@ -286,17 +286,20 @@ function groupsMenu(b, list) {
     ['Remove ' + t + ' from this scan', () => takeOut(list)], w ? ['Remove groups with files in ' + w, () => takeOut(with_), { note: String(with_.length) }] : false, null,
     ['Remove empty and one-file groups', dropLeft, { note: String(leftOver()), off: !leftOver() }], ['Check files on disk', checkDisk], ['Auto-rename…', renameList], null, ['Move ' + n(list.reduce((a, g) => a + filesOf(g).length, 0), 'file') + ' to a folder…', () => moveFiles(list.flatMap(paths))]].filter(Boolean));
 }
+/* Ignoring a group or taking it out is about all of it, also the files a filter leaves out */
+const wholes = list => [...new Set(list.map(wholeOf))];
 const letGo = list => list.flatMap(paths).forEach(p => S.picked.delete(p));
 /* The lists of what is out: every change goes to the app first, then the page follows */
 const ignoring = async lists => { await API.post('/ignore', { groups: lists.map(p => ({ paths: p, codes: p.map(x => fileOf(x).md5 || null) })) }); };
 const unignore = async lists => { await API.post('/ignore/restore', { groups: lists.map(p => ({ paths: p })) }); };
-function setAside(list) {
+function setAside(some) {
+  const list = wholes(some);
   return attempt(async () => {
     const lists = list.map(paths), keys = new Set(lists.map(keyOf)); await ignoring(lists); letGo(list); S.aside.unshift(...lists.map(p => ({ paths: p }))); S.next = nextPortion(); refilter(); draw();
     toast(n(list.length, 'group') + ' ignored. See Exceptions.', 'Undo', () => attempt(async () => { await unignore(lists); S.aside = S.aside.filter(a => !keys.has(keyOf(a.paths))); refilter(); draw(); }));
   });
 }
-function takeOut(list) { letGo(list); S.out.unshift(...list.map(g => ({ paths: paths(g) }))); S.next = nextPortion(); refilter(); draw(); Saver.soon(); toast(n(list.length, 'group') + ' removed from this scan.', 'Undo', () => { S.out.splice(0, list.length); refilter(); draw(); Saver.soon(); }); }
+function takeOut(some) { const list = wholes(some); letGo(list); S.out.unshift(...list.map(g => ({ paths: paths(g) }))); S.next = nextPortion(); refilter(); draw(); Saver.soon(); toast(n(list.length, 'group') + ' removed from this scan.', 'Undo', () => { S.out.splice(0, list.length); refilter(); draw(); Saver.soon(); }); }
 /* Sorting: straight to a folder, whatever the marks say */
 function moveFiles(list) {
   const free = list.filter(p => !staysPut(fileOf(p))), held = list.length - free.length; if (!free.length) return toast('Locked and protected files are not moved.');
