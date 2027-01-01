@@ -110,6 +110,35 @@ describe('the check settings', () => {
     expect(paths(G.groupsAt(r, 0.9))).toEqual(['/a/b']);
   });
 
+  test('a check that must agree is never outvoted', () => {
+    const r = mixed(), must = (...i) => [0, 1, 2, 3].map(k => i.includes(k));
+    // c and d agree on look and colors, but hardly have a matching spot
+    expect(paths(G.groupsAt({ ...r, checks: rule({ agree: 2, must: must(0) }) }, 0.9)).sort()).toEqual(['/a/b', '/c/d']);
+    expect(paths(G.groupsAt({ ...r, checks: rule({ agree: 2, must: must(0, 2) }) }, 0.9))).toEqual(['/a/b']);
+    // the one that must agree is not enough by itself: the others still count
+    expect(G.scoreOf([0, 1, 98, 0, 0, 0, 100, 100, 0, 0], rule({ agree: 2, must: must(0) }))).toBeLessThan(G.FLOOR);
+    // and it never lets in what the same settings without it keep out
+    for (const p of [[97, 40, 20, 98], [60, 90, 70, 97], [92, 86, 40, 99], [100, 30, 55, 91]]) for (let i = 0; i < 4; i++) {
+      const pair = [0, 1, ...p, 100, 100, 0, 0];
+      expect(G.scoreOf(pair, rule({ agree: 2, must: must(i) }))).toBeLessThanOrEqual(G.scoreOf(pair, rule({ agree: 2 })));
+    }
+  });
+
+  test('a look at one check leaves the rest as it was set', () => {
+    const set = { on: [true, false, true, true], must: [true, false, false, false], agree: 2 }, look = rule({ ...set, only: 3 });
+    expect(paths(G.groupsAt({ ...mixed(), checks: look }, 0.9))).toEqual(paths(G.groupsAt({ ...mixed(), checks: rule(only(3)) }, 0.9)));
+    expect(G.tidy({ ...look, only: null })).toEqual(rule(set));
+    expect(G.isStandard({ only: 1 })).toBe(false);
+    expect(G.tidy({ only: 7 })).toEqual(G.STANDARD);
+  });
+
+  test('when a check that must agree can\'t tell, all the others must', () => {
+    const r = rule({ agree: 2, must: [false, false, true, false] }), plain = (...x) => [0, 1, x[0], x[1], G.UNKNOWN, x[2], 100, 100, 0, 0];
+    expect(G.scoreOf(plain(95, 90, 98), r)).toBeGreaterThanOrEqual(0.9);
+    expect(G.scoreOf(plain(95, 20, 98), r)).toBeLessThan(G.FLOOR);
+    expect(G.scoreOf(plain(95, 20, 98), rule({ agree: 2 }))).toBeGreaterThanOrEqual(0.9);
+  });
+
   test('a check counts exactly when it reaches the number on screen, at every level', () => {
     for (let i = 0; i < 4; i++) for (const level of [0.55, 0.6, 0.75, 0.9, 0.97, 0.99]) for (let found = 0; found <= 100; found++) {
       const p = [0, 1, 0, 0, 0, 0, 100, 100, 0, 0]; p[2 + i] = found;
@@ -127,6 +156,11 @@ describe('the check settings', () => {
   test('saved settings that make no sense are put right', () => {
     expect(G.tidy({ on: [false, false, false, false], agree: 9, need: ['x'] })).toEqual({ ...G.STANDARD, agree: 4 });
     expect(G.tidy({ ...only(1), agree: 3 }).agree).toBe(1);
+    // as many agree as there are that must, and one that is off can't be asked to
+    expect(G.tidy({ agree: 1, must: [true, false, true, false] })).toMatchObject({ agree: 2, must: [true, false, true, false] });
+    expect(G.tidy({ ...only(1, 3), must: [true, true, false, false] }).must).toEqual([false, true, false, false]);
+    expect(G.isStandard({ must: [true, false, false, false] })).toBe(false);
+    expect(G.isStandard({ on: [true, true, true, true], need: [90, 85, 50, 95], agree: 3 })).toBe(true);   // saved before there was a must
     expect(G.isStandard(undefined)).toBe(true);
     expect(G.isStandard({ agree: 2 })).toBe(false);
   });

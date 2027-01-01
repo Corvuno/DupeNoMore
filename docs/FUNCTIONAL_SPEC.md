@@ -95,13 +95,15 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - Marked stops explain in plain words what each place on the slider means
 - The place I leave it at is remembered per result
 - Files I marked keep their mark when the groups change
-- Under the slider are the four checks behind it. Each can be on or off, has its own number that moves along with the slider, and can be shown by itself; how many must agree is set there too. A card shows what every check found
+- Under the slider are the four checks behind it. Each has three positions (must agree, counts, off), has its own number that moves along with the slider, and can be shown by itself; how many must agree is set there too. A card shows what every check found
 - Moving any of these never marks a file for removal that is not a byte-identical copy, and never leaves a group with everything marked for removal
 - A file that a rule set to Keep stays kept when its group joins another one; a group that falls apart keeps a file in every part
 
 **Solution:**
 - Four stops: Identical files, Sure (where a new result opens), Less sure, Slightly sure
 - Four checks compare each pair: overall look, fine details, matching spots, colors. The percentage is the strictest level at which three of them agree, never the best one alone
+- A check set to "must agree" can't be outvoted: without it a pair doesn't match, however many others agree. When it can't tell (a plain picture has no matching spots), all the other checks must agree. At least as many checks must agree as are set to must
+- "only this" is a look at one check; "all again" brings back the settings from before it
 - A scan stores what each check found per pair; the groups follow from that
 - Clean-up acts on the groups as they are on screen
 - Results from older versions have fixed groups; the page says so and asks for a new scan
@@ -209,6 +211,7 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - The page of the running scan shows what waits and how the scans before it ended. Waiting scans can be dragged into another order or removed
 - When a scan is done, fails or is discarded, the next one starts by itself. A failed one stays in sight with its reason and Continue
 - Nothing starts while a scan is paused, after "Stop", or when the application was closed: continuing a scan, adding to the queue, or "Start queue" sets it going again. Starting another scan meanwhile doesn't
+- When the application itself crashes during a scan, the queue goes on by itself: first the scans that waited, then the one that was running, from where it was. If it crashes that scan again without getting further, the scan stays in sight with the reason and Continue
 - "Start now" on a waiting scan, or "Scan now" for a new one, lets it go first. The running scan, paused or not, steps aside with its progress and results saved, and goes on right after it
 - A scan whose folder was there when it was queued and is away when its turn comes fails, and can be continued when the folder is back
 
@@ -387,6 +390,10 @@ The way of working: filter to a portion of the groups, decide what to do with th
 ### US-110: Keyboard
 
 **Acceptance Criteria:**
+- Comparing shows two or three files large, each with the whole group in a strip under it: a click there puts that file in that place. One shown already trades places
+- The verdicts are left is better, right is better, keep both and remove both. After one, the next files come up; a file swapped away without a verdict comes back at the end. When one file is left after remove both, it comes up alone and waits for its own verdict. Nothing is kept or removed by itself
+- Videos and GIFs play at the same moment on one line, silent. The app lines them up to the picture, also when one starts later or is a part of the other, and the offset can be changed. Where the picture doesn't tell, the offset stays as it was
+- A video the browser can't play is made playable in pieces while it plays (needs ffmpeg). The stills before playing show the same moment too
 - Everything needed to go through the groups and to compare has a key. "Shortcuts" lists them
 
 ### US-112: Saving

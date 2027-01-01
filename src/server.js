@@ -180,6 +180,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('  Close this window (or Ctrl+C) to stop the server.');
   console.log('');
   if (!findFfmpeg()) console.log('  ffmpeg was not found, so videos have no previews. Put ffmpeg.exe next to start.bat and start again.\n');
+  scanManager.carryOn();
   console.log('  Waiting for scan activity...');
   console.log('  ─────────────────────────────────────────────────────────────────────────────');
 });

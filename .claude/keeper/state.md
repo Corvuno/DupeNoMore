@@ -30,7 +30,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The finding comes first and has to be trusted: a picture is in a group only when it resembles the whole group, and one that also fits elsewhere is shown there, never settled silently. A change to the matching is measured on the large proof before it lands, because small sets hide big wrong groups.
 
-- A scan saves what every check found, and everything about the checks is set on the results: which count, the number each has to reach, how many must agree. The big slider moves all those numbers together, so it shows what it adjusts. Marks a user gave go by the standard settings, so they never wander.
+- A scan saves what every check found, and everything about the checks is set on the results: which must agree, which count and which are off, the number each has to reach, how many must agree. "Must agree" instead of a first and second place, because with places two weak checks still outvote a strong one. The big slider moves all those numbers together, so it shows what it adjusts. Marks a user gave go by the standard settings, so they never wander.
 
 - Best keeps the file that holds the most of the picture, measured in the scan, not the most pixels. A change to it is measured on versions of public pictures first (the quality proof in tests/proof). It can't tell an enlargement by AI from a picture that really has that detail; that is accepted. A file that shows only a part of the picture loses to the whole one, by how much is missing: the saved pairs know that. Of moving pictures a shorter one loses in the same way; how smoothly it moves doesn't count. Length says nothing between a moving and a still one.
 
@@ -46,6 +46,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The time left counts the work ahead by size and only what still has to be read, looking through the videos included, at the speed of the last while; pauses don't count (src/core/timeLeft.js).
 
+- In the compare view every side has the whole group in a strip under it, so any two files can be put beside each other in plain sight. The fourth verdict is remove both. Nothing is kept or removed without a verdict: one swapped away undecided comes back, and the last file after remove both comes up alone. Videos and GIFs follow one clock and wait for each other (ui/js/player.js); the scan knows the start of a clip only to about a second, so the app lines the pictures up itself (lineUp in src/core/playing.js) and leaves the offset alone where nothing stands out. They play without sound.
+
 - A video is gone through once, while it is read: its exact-copy code, the pictures it is compared by and what finding clips needs come out of that one time (lookThrough in src/core/clips.js). Every change there has to give byte for byte the same pictures, or what earlier scans kept is of no use any more. A file that can't be read while many others are is tried again after them, alone.
 
 - Words in the app are the normal ones of an application: Restore, Invert, Exceptions. Nothing clever, literal or wordy.
@@ -56,7 +58,7 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - A run is undone as a whole, and takes exactly the files the page showed: the page sends them. The server only refuses: a locked file, or the last copy when the file to keep is gone from the disk.
 
-- One scan runs at a time, because each uses the whole processor; others wait in a queue and start by themselves, for a user who is away. A failed scan stays with its reason and the next one starts. A pause, a stop and a closed app hold the queue, so nothing starts behind the user's back. A waiting or new scan can go first, for a quick look at something in between large ones: the running one is stopped and put right behind it, which frees its memory too, and goes on by itself (src/core/scanManager.js, tests/unit/queue.test.js).
+- One scan runs at a time, because each uses the whole processor; others wait in a queue and start by themselves, for a user who is away. A failed scan stays with its reason and the next one starts. A pause, a stop and a closed app hold the queue, so nothing starts behind the user's back. Only a crash of the app doesn't: the user is away and wants it all done, so the next ones go first and the scan that was running goes on after them, until it crashes twice at the same point (tests/integration/crash.test.js). A waiting or new scan can go first, for a quick look at something in between large ones: the running one is stopped and put right behind it, which frees its memory too, and goes on by itself (src/core/scanManager.js, tests/unit/queue.test.js).
 
 - Being continuable is a state a scan is in, not a way of ending it: there is one Stop, which saves the results so far to work in, and Continue stays.
 

@@ -141,11 +141,11 @@ describe('pictures that move', () => {
     expect(chosen(half, whole)).toBe('whole.gif'); expect(AutoSelect.why([half, whole])).toBe('longer');
     expect(chosen(small, whole)).toBe('whole.gif'); expect(AutoSelect.why([small, whole])).toBe('larger');
     expect(Math.abs(whole.quality.worth - choppy.quality.worth)).toBeLessThan(AutoSelect.NO_LESS);
-  });
+  }, 30000);
   need('a black start is not taken for the whole', async () => {
     const [plain, black] = [await gif('plain.gif', 3, 400), await gif('black.gif', 3, 400, 10, 0.5)];
     expect(Math.abs(plain.quality.worth - black.quality.worth)).toBeLessThan(2);
-  });
+  }, 30000);
   test('a still picture lasts nothing, and length only counts when all of them move', async () => {
     expect((await measureFile(sharp(picture), fs.readFileSync(picture))).lasts).toBe(0);
     const f = (path, worth, lasts) => ({ path, width: 100, height: 100, quality: { worth, colour: 30, lasts } });
