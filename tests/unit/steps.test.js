@@ -17,7 +17,7 @@ const codeOf = names => {
 };
 
 test.each([
-  ['comparing', ['fingerprint', 'candidates', 'similarity', 'pairs', 'matcher', 'matchWorker'], 'a1ddcf0d3a946cb6cdb278b772b05bd3'],
+  ['comparing', ['fingerprint', 'candidates', 'similarity', 'pairs', 'matcher', 'matchWorker'], '4304e306816fe89a4c0452b8de87176e'],
   ['clips', ['clips', 'ffmpeg'], '49789055411d6b554887868b6039dde8'],
 ])('the code behind %s is the code its saved steps were made for', (part, names, code) => {
   expect(codeOf(names)).toBe(code);

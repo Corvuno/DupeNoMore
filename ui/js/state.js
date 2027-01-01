@@ -43,6 +43,8 @@ const base = p => p.slice(cutAt(p) + 1);
 const folder = p => p.slice(0, Math.max(0, cutAt(p)));
 const plainPath = p => p.toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '');
 const inFolder = (p, dir) => (plainPath(p) + '/').startsWith(plainPath(dir) + '/');
+/* Of a GIF an older scan doesn't know how long it is */
+const unmeasured = f => f.quality === undefined || !!f.quality && f.quality.lasts === undefined && /\.gif$/i.test(f.path);
 const isVideo = p => /\.(mp4|mov|avi|mkv|wmv|flv|webm|m4v|mpe?g|3gp|3g2|m?ts|m2ts|vob|ogv|mxf|f4v)$/i.test(p);
 const n = (k, one, many) => k.toLocaleString('en') + ' ' + (k === 1 ? one : many || one + 's');
 const mb = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1073741824).toFixed(1) + ' GB';

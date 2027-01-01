@@ -17,6 +17,7 @@ const AutoSelect = (() => {
   const SMALLER = 0.7;      // an enlargement has at least this much more pixels; a cut-off edge makes less difference
   const CUT     = 6;        // what a picture loses each time half of it is cut off
   const TRIM    = 0.93;     // showing this much or more of the other is only a trimmed edge
+  const SIZE    = 4.86;     // what twice the size is worth, as in src/core/quality.js
   const GREY = 4, COLOURED = 10;
 
   // Of files that are equally good: taken by a camera, the oldest, the folder highest in the list
@@ -26,14 +27,31 @@ const AutoSelect = (() => {
   /**
    * What each file holds of the picture: its measured worth, less for one that shows only a part.
    * overlap says how much of a file, and of the first one in the group, the two have in common.
-   * An even border around a picture is not a part of it.
+   * An even border around a picture is not a part of it. Of pictures that all move, a shorter one shows only a part too.
    */
-  function holds(files) {
+  function holds(files) { return looked(files).map(x => x.held); }
+
+  function looked(files) {
     const first = f => f.isSource || f.md5_match, own = files.find(first) || files[0];
     const known = files.every(f => first(f) || f.overlap);           // not of files put together by hand
     const shows = f => !known || first(f) ? 1 : (f.overlap[1] / (own.quality.filled || 1)) / (f.overlap[0] / (f.quality.filled || 1)) || 1;
     const all = files.map(shows), most = Math.max(...all);
-    return files.map((f, i) => f.quality.worth - (all[i] < most * TRIM ? CUT * Math.log2(most / all[i]) : 0));
+    const moves = files.every(f => f.quality.lasts > 0), longest = Math.max(...files.map(f => f.quality.lasts || 0));
+    const less = (part, whole) => part < whole * TRIM ? CUT * Math.log2(whole / part) : 0;
+    return files.map((f, i) => {
+      const cut = less(all[i], most), short = moves ? less(f.quality.lasts, longest) : 0;
+      return { cut, short, held: f.quality.worth - cut - short };
+    });
+  }
+
+  /** What the best file has over the next one, in two words. Nothing when they hold the same. */
+  function why(files) {
+    const seen = looked(files), top = seen.reduce((a, x) => x.held > a.held ? x : a), rest = seen.filter(x => top.held - x.held > NO_LESS);
+    if (!rest.length) return '';
+    const next = rest.reduce((a, x) => x.held > a.held ? x : a), gap = top.held - next.held, edge = x => { const f = files[seen.indexOf(x)]; return Math.max(f.width || 1, f.height || 1); };
+    if (next.short - top.short > gap / 2) return 'longer';
+    if (next.cut - top.cut > gap / 2) return 'shows more';
+    return SIZE * Math.log2(edge(top) / edge(next)) > gap / 2 ? 'larger' : 'more detail';
   }
 
   /**
@@ -120,7 +138,7 @@ const AutoSelect = (() => {
     return out;
   }
 
-  return { NO_LESS, holds, best, named, keepBest, marks, pictures };
+  return { NO_LESS, holds, why, best, named, keepBest, marks, pictures };
 })();
 
 if (typeof module !== 'undefined') module.exports = AutoSelect;

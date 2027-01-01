@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
-const { measurePicture } = require('../../src/core/quality');
+const { measurePicture, measureFile } = require('../../src/core/quality');
 const AutoSelect = require('../../ui/js/autoselect');
 
 const dir = path.join(__dirname, '../fixtures/genneration/images');
@@ -119,4 +119,43 @@ describe('a file that shows only a part of the picture', () => {
     expect(AutoSelect.best([{ ...f('a', 80), isSource: true }, f('b', 82, [100, 40]), f('c', 79)]).path).toBe('b');
     expect(AutoSelect.best([{ ...f('a', 80), isSource: true }, f('b', 82, [100, 40])]).path).toBe('a');
   });
+});
+
+describe('pictures that move', () => {
+  const { spawnSync } = require('child_process'), os = require('os'), ffmpeg = require('../../src/core/ffmpeg').findFfmpeg();
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), 'dnm-gif-'));
+  afterAll(() => fs.rmSync(at, { recursive: true, force: true }));
+  // The picture sliding by; black: seconds of black before it
+  const gif = async (name, seconds, width, rate = 10, black = 0) => {
+    const file = path.join(at, name), slide = `crop=600:400:x='min(iw-600,40*t)':y=100,scale=${width}:-2${black ? `,tpad=start_duration=${black}:color=black` : ''}`;
+    const r = spawnSync(ffmpeg, ['-v', 'error', '-y', '-loop', '1', '-r', String(rate), '-t', String(seconds), '-i', picture, '-vf', slide, file]);
+    if (r.status) throw new Error(String(r.stderr));
+    const bytes = fs.readFileSync(file), { width: w, height: h } = await sharp(bytes).metadata();
+    return { path: name, width: w, height: h, size: bytes.length, quality: await measureFile(sharp(bytes), bytes) };
+  };
+  const need = ffmpeg ? test : test.skip;
+
+  need('the longer one wins, then the larger one; how smoothly it moves makes no difference', async () => {
+    const [whole, half, small, choppy] = [await gif('whole.gif', 4, 400), await gif('half.gif', 2, 400), await gif('small.gif', 4, 200), await gif('choppy.gif', 4, 400, 5)];
+    expect([whole, half, choppy].map(f => Math.round(f.quality.lasts))).toEqual([4, 2, 4]);
+    expect(chosen(half, whole)).toBe('whole.gif'); expect(AutoSelect.why([half, whole])).toBe('longer');
+    expect(chosen(small, whole)).toBe('whole.gif'); expect(AutoSelect.why([small, whole])).toBe('larger');
+    expect(Math.abs(whole.quality.worth - choppy.quality.worth)).toBeLessThan(AutoSelect.NO_LESS);
+  }, 30000);
+  need('a black start is not taken for the whole', async () => {
+    const [plain, black] = [await gif('plain.gif', 3, 400), await gif('black.gif', 3, 400, 10, 0.5)];
+    expect(Math.abs(plain.quality.worth - black.quality.worth)).toBeLessThan(2);
+  }, 30000);
+  test('a still picture lasts nothing, and length only counts when all of them move', async () => {
+    expect((await measureFile(sharp(picture), fs.readFileSync(picture))).lasts).toBe(0);
+    const f = (path, worth, lasts) => ({ path, width: 100, height: 100, quality: { worth, colour: 30, lasts } });
+    expect(AutoSelect.holds([f('still', 80, 0), f('moves', 75, 5)])).toEqual([80, 75]);
+  });
+});
+
+test('what the best one has over the next', () => {
+  const f = (worth, more = {}) => ({ path: 'x', width: 1000, height: 1000, quality: { worth, colour: 30 }, ...more });
+  expect(AutoSelect.why([f(80), f(76)])).toBe('more detail');
+  expect(AutoSelect.why([f(80, { isSource: true }), f(80, { overlap: [100, 50] })])).toBe('shows more');
+  expect(AutoSelect.why([f(80), f(79.8)])).toBe('');
 });

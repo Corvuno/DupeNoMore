@@ -128,7 +128,7 @@ function sheet(g, rows) {
     + (near ? '<button class="like" data-g-do="like">' + near + ' similar elsewhere</button>' : '')
     + (g.isBatch ? '' : '<span class="g-tools">' + B('best', 'Best') + B('off', 'Unselect') + B('later', 'Ignore group', 'Hide this group. Restore it under Exceptions') + B('only', 'View group', 'Show only this group') + (can && files.length > 1 ? '<i></i><span>Mark all as</span><button class="as" data-g-do="as" aria-haspopup="menu">Mark all as' + icon('down') + '</button>' + B('duplicate', 'Duplicates', 'Mark all as duplicates, in every scan') + B('variant', 'Variants', 'Mark all as variants, in every scan') + B('unrelated', 'Not related', 'Mark all as not related, in every scan') : '') + '<button class="icon" data-g-do="more" aria-haspopup="menu" title="More" aria-label="More for this group">' + icon('dots') + '</button></span>') + '</header>';
   if (isCollapsed(g)) { s.classList.add('shut'); return s; }
-  const px = files.map(f => (f.width || 0) * (f.height || 0)), sizes = files.map(f => Math.round((f.size || 0) / 5120)), worth = quality(g);
+  const px = files.map(f => (f.width || 0) * (f.height || 0)), sizes = files.map(f => Math.round((f.size || 0) / 5120)), worth = quality(g), why = worth.length ? AutoSelect.why(files) : '';
   for (const [list, h] of rows) {
     const r = document.createElement('div'); r.className = 'pics';
     for (const f of list) {
@@ -137,7 +137,7 @@ function sheet(g, rows) {
       const date = madeOn(f) ? new Date(madeOn(f)).toLocaleDateString('sv') : '', takenOn = f.exif_date ? String(f.exif_date).slice(0, 10) : '', odd = takenOn && date && Math.abs(Date.parse(takenOn) - madeOn(f)) > 30 * 864e5;
       const differs = (all, v) => new Set(all).size > 1 ? v === Math.max(...all) ? 'more' : 'less' : '';
       const alike = Grouping.percent(f), facts = f.seconds ? ['<span>' + icon('play') + (f.clip ? 'from ' + clock(f.clip.start) + ', ' + clock(f.clip.seconds) + ' long' : clock(f.seconds) + ' long') + '</span>', '<span>' + mb(f.size) + '</span>']
-        : [...(f.width ? ['<span class="' + differs(px, px[i]) + '">' + f.width + '×' + f.height + '</span>'] : []), '<span class="' + differs(sizes, sizes[i]) + '">' + mb(f.size) + '</span>', ...(worth[i] && w > 200 ? ['<span class="' + (worth[i] === 'best quality' ? 'more' : 'less') + '">' + worth[i] + '</span>'] : [])];
+        : [...(f.width ? ['<span class="' + differs(px, px[i]) + '">' + f.width + '×' + f.height + '</span>'] : []), '<span class="' + differs(sizes, sizes[i]) + '">' + mb(f.size) + '</span>', ...(worth[i] && w > 200 ? ['<span class="' + (worth[i] === 'best quality' ? 'more' : 'less') + '">' + (why && w < 260 && worth[i] === 'best quality' ? 'best' : worth[i]) + '</span>' + (why && worth[i] === 'best quality' ? '<span class="why">' + why + '</span>' : '')] : [])];
       const A = (d, ic, word, tip, cls = '') => '<button data-do="' + d + '" tabindex="-1" class="' + cls + '" title="' + tip + '" aria-label="' + tip + '">' + icon(ic) + '<span>' + word + '</span></button>';
       $('figcaption', t).innerHTML = '<div class="c1"><button class="mk" data-do="mark" tabindex="-1"></button>' + longName(f.path) + '</div>'
         + '<div class="c2">' + (f.picture ? '<span class="var">Variant ' + f.picture + '</span>' : '') + facts.join('') + ((several || g.isOne && dirs().length > 1) && !S.details ? '<span class="dir" title="' + esc(folder(f.path)) + '">' + esc(dirName(dirOf(f.path))) + '</span>' : '') + '</div>'
@@ -151,7 +151,7 @@ function sheet(g, rows) {
 }
 const clock = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
 function quality(g) {
-  if (isClip(g)) return []; const files = filesOf(g); if (!files.every(f => f.quality) || (g.isBatch && files.length > 1)) return [];
+  if (isClip(g)) return []; const files = filesOf(g); if (!files.every(f => f.quality && !unmeasured(f)) || (g.isBatch && files.length > 1)) return [];
   const held = AutoSelect.holds(files), top = Math.max(...held);
   if (top - Math.min(...held) <= .05) return [];
   return held.map(h => top - h < .01 ? 'best quality' : top - h <= AutoSelect.NO_LESS ? 'equal quality' : top - h <= 2 ? 'slightly lower' : 'lower quality');
