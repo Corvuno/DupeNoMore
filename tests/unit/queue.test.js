@@ -94,6 +94,44 @@ test('the queue is still there after the app closed, waits for Continue, and the
   expect(open().queue()).toMatchObject({ held: false, waiting: [] });
 });
 
+/** As if the app went down while the first scan was running; `as` changes what was saved then. */
+async function crash(as = {}, mark = {}) {
+  const { ids } = await three(open()), q = path.join(dir, 'queue.json'), c = path.join(dir, 'checkpoints', ids[0] + '.json');
+  const change = (file, more) => fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), ...more }));
+  change(q, { going: ids[0], ...as }); change(c, mark);
+  const m = open(), began = [];
+  m.on('scan:started', ({ id }) => began.push(id));
+  m.carryOn();
+  return { m, ids, began };
+}
+
+test('after a crash the queue goes on by itself, and the scan that was running comes last', async () => {
+  const { m, ids, began } = await crash();
+  await until(() => status(m, ...ids).every(s => s === 'done'));
+  expect(began).toEqual([ids[1], ids[2], ids[0]]);
+});
+
+test('a scan that gets no further than at the crash before is left with its reason, and the others still run', async () => {
+  const { m, ids, began } = await crash({}, { progress: { phase: 'hash', percent: 40 }, crashedAt: { phase: 'hash', percent: 40 } });
+  await until(() => status(m, ids[1], ids[2]).every(s => s === 'done'));
+  expect(began).toEqual([ids[1], ids[2]]);
+  expect(m.get(ids[0])).toMatchObject({ status: 'error', canContinue: true, error: expect.stringContaining('twice') });
+});
+
+test('nothing goes on by itself when the app was closed, the scan was paused, or the user started the app', async () => {
+  for (const as of [{ going: null }, { starter: -1 }]) {
+    const { m, ids, began } = await crash(as);
+    await new Promise(r => setTimeout(r, 50));
+    expect(began).toEqual([]); expect(status(m, ...ids)).toEqual(['interrupted', 'waiting', 'waiting']);
+    fs.rmSync(dir, { recursive: true }); fs.mkdirSync(dir);
+  }
+  const m = open(), saved = () => JSON.parse(fs.readFileSync(path.join(dir, 'queue.json'), 'utf8')).going;
+  const { ids } = await three(m);
+  expect(saved()).toBe(null);
+  m.resume(ids[0]); expect(saved()).toBe(ids[0]);
+  m.closing(); expect(saved()).toBe(null);
+});
+
 test('a waiting scan keeps its own settings, can be removed, and an unfinished one can wait too', async () => {
   const m = open(), { at, ids } = await three(m), config = scan(folder('four'));
   const four = (await m.add(config)).id;

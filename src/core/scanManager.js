@@ -62,10 +62,26 @@ class ScanManager extends EventEmitter {
   /** Bring back the scans that did not get to their end before the app closed. Called once, at the start. */
   restore() {
     listCheckpoints(configMgr.getDataDir()).forEach(c => this._bringBack(c));
-    const { waiting = [], after } = readJSON(queueFile(), {});
+    const { waiting = [], after, going, starter } = readJSON(queueFile(), {});
     this.waiting = waiting.filter(w => w.config || this.scans.has(w.id));
     // Nothing starts by itself when the app opens
     this.held = this.waiting.length ? (this.scans.has(after) ? after : 'closed') : null;
+    // The same starter brought the app back and nobody had closed it, so it went down by itself
+    this.crashed = going && starter === process.ppid ? going : null;
+  }
+
+  /** After a crash the queue goes on with nobody there: first the scans that waited, then the one that
+      was going on. A scan that gets no further than at its crash before is left for the user, so this ends. */
+  carryOn() {
+    const id = this.crashed, s = this.scans.get(id);
+    this.crashed = null;
+    if (!id || this._live()) return;
+    if (s?.crashedAt && ahead(s.crashedAt, s.progress) >= 0) {
+      s.status = 'error'; s.error = 'The app stopped twice at the same point of this scan';
+      this._remember(s, true);
+    } else if (s) this.waiting = [...this.waiting.filter(w => w.id !== s.id), { id: s.id, at: Date.now(), crashedAt: s.progress }];
+    console.warn('[queue] The app stopped unexpectedly. The queue goes on.');
+    this.startQueue();
   }
 
   _bringBack(c) {
@@ -74,7 +90,7 @@ class ScanManager extends EventEmitter {
     this.scans.set(c.scanId, {
       id: c.scanId, status: c.error ? 'error' : 'interrupted', inLine: !!c.inLine, phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, soFarSize: c.soFarSize || 0, soFarGroups: c.soFarGroups || 0, found: c.found || 0,
       startedAt: c.startedAt || Date.parse(c.savedAt) || Date.now(), finishedAt: Date.parse(c.savedAt) || Date.now(),
-      groupCount: 0, error: c.error || null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
+      groupCount: 0, error: c.error || null, crashedAt: c.crashedAt || null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
     });
   }
   /** A deleted scan whose saved progress was put back: list it again. */
@@ -155,11 +171,15 @@ class ScanManager extends EventEmitter {
     this._queueChanged();
   }
   _queueChanged() {
-    const after = this.held || this._live()?.id || null;
-    try { if (this.waiting.length || fs.existsSync(queueFile())) writeJSON(queueFile(), { after, waiting: this.waiting }); }
-    catch (e) { console.warn('[queue] Could not save the queue:', e.message); }
+    this._saveQueue();
     this._pace();
     this.emit('queue', this.queue());
+  }
+  /** going: the scan that has to go on by itself if the app goes down now. */
+  _saveQueue(closing = false) {
+    const live = this._live(), after = this.held || live?.id || null, going = !closing && !this.held && live?.status === 'running' ? live.id : null;
+    try { if (this.waiting.length || live || fs.existsSync(queueFile())) writeJSON(queueFile(), { after, going, starter: process.ppid, waiting: this.waiting }); }
+    catch (e) { console.warn('[queue] Could not save the queue:', e.message); }
   }
 
   // ── Full speed, or in the background ─────────────────────────────────────────
@@ -188,6 +208,7 @@ class ScanManager extends EventEmitter {
   /** The app is about to close on purpose. */
   closing() {
     for (const s of this.scans.values()) if (s.status === 'running' || s.status === 'paused') this._remember(s, true);
+    this._saveQueue(true);
   }
 
   async start(config, resumeCheckpointId = null, waited = null) {
@@ -224,6 +245,7 @@ class ScanManager extends EventEmitter {
       pauseResolve: null,
       checkpointId: id,
       reached:     waited?.reached,
+      crashedAt:   waited?.crashedAt || null,
       inLine:      !!waited || this.waiting.length > 0
     };
 
@@ -235,6 +257,7 @@ class ScanManager extends EventEmitter {
     const startTs = new Date().toISOString().slice(11, 23);
     process.stdout.write(`\n[${startTs}] ━━ Scan started: ${id.slice(0,8)} ━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`);
     this._emit(state, 'started');
+    if (state.crashedAt) this._log(state, '⚠ The app stopped unexpectedly during this scan. It goes on by itself');
 
     this._runScan(state, resumeCheckpointId).catch(err => {
       if (state.aborted) return;            // stopping makes the work in progress fail; that is no error
@@ -255,6 +278,7 @@ class ScanManager extends EventEmitter {
     if (s && s.status === 'running') {
       s.paused = true; s.status = 'paused'; s.pausedAt = Date.now();
       this._emit(s, 'paused');
+      this._queueChanged();
     }
   }
   resume(id)  {
@@ -263,6 +287,7 @@ class ScanManager extends EventEmitter {
       s.paused = false; s.status = 'running'; s.pausedFor = (s.pausedFor || 0) + Date.now() - s.pausedAt; s.pausedAt = null;
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
       this._emit(s, 'resumed');
+      this._queueChanged();
     }
   }
   /** Stop a scan. What it found is saved, and it can go on later. keep: false when it is given up. */
@@ -350,7 +375,7 @@ class ScanManager extends EventEmitter {
     try {
       saveCheckpoint(configMgr.getDataDir(), s.id, {
         config: s.config, progress: s.progress, phase: s.phase, startedAt: s.startedAt, savedAt: s.savedAt,
-        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, soFarSize: s.soFarSize, soFarGroups: s.soFarGroups, found: s.found, error: s.error, inLine: !!s.inLine
+        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, soFarSize: s.soFarSize, soFarGroups: s.soFarGroups, found: s.found, error: s.error, crashedAt: s.crashedAt, inLine: !!s.inLine
       });
     } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
   }
