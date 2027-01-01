@@ -101,6 +101,13 @@ const Scans = {
     const back = Places.use(filename); await loadRuns(); refilter(); Saver.opened(); Scan.seen(filename);
     await this.load(); go('results', quiet); back(); lookMissing(filename);
   },
+  /* A scan in the list gives its results, also while it runs or when it broke off. The scan page is for one without any yet */
+  view(s) {
+    if (s === this.now) return go('results');
+    if (s.scan && Scan.isLive(s.scan) && s.scan.found) return Scan.look();
+    if (s.file && !(s.scan && Scan.isLive(s.scan))) return attempt(() => this.open(s.file));
+    Scan.shown = s.scan.id; go('run');
+  },
   drop(id) {
     const s = this.get(id), mine = s === this.now;
     ask({ title: 'Delete this scan?', body: '<p>' + esc(s.name) + ', ' + n(s.groups, 'group') + '. Its results and your selection in it are deleted. Your files are not changed.</p>', yes: 'Delete scan', danger: true, then: () => attempt(async () => {
@@ -227,5 +234,5 @@ async function scanPicker(b) {
     m.onclick = e => { const x = e.target.closest('button'); if (!x) return $('.sub', m)?.remove(); const d = x.dataset;
       if (d.m) { const s = Scans.get(d.m), save = fmt => () => { location.href = API.exportUrl(s.file, fmt); }; return subMenu(x, [s.name, ...['HTML', 'CSV', 'JSON', 'TXT', 'ZIP'].map(w => ['Export as ' + w, save(w.toLowerCase())]), null, ['Check files on disk', async () => { if (s !== Scans.now) await attempt(() => Scans.open(s.file)); checkDisk(); }], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]]); }
       closeMenu(); if (d.n !== undefined) go('new'); else if (d.d) Scans.drop(d.d); else if (d.c) Scan.resume(d.c);
-      else if (d.o) { const s = Scans.get(d.o); if (s.scan) { Scan.shown = s.scan.id; go('run'); } else if (s !== Scans.now) attempt(() => Scans.open(s.file)); else go('results'); } }; }, { wide: true });
+      else if (d.o) { Scans.view(Scans.get(d.o)); } }; }, { wide: true });
 }
