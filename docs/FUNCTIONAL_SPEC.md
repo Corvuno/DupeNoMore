@@ -262,7 +262,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 - Groups that hold similar pictures stand together and can be viewed as one. Six other ways to sort
 - 25, 50, 100 or 250 groups a page, or all
 - A video shows a still and its length. A clip shows the moment it has in the longer video
-- "View group" shows one group alone; "Back to all groups" is at the top
+- "View group" shows one group alone, and the button on similar groups shows only those. Both have "Back to all groups" at the top, and Esc; the filters are as they were before
 
 ### US-041: Narrowing down
 

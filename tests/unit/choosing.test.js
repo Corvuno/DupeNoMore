@@ -6,7 +6,7 @@ const { pair } = require('../helpers/pairs');
 
 // The page loads these as plain scripts that share their names
 const source = ['relations', 'grouping', 'autoselect', 'reviewFilters', 'names', 'state'].map(n => fs.readFileSync(path.join(__dirname, '../../ui/js', n + '.js'), 'utf8').replace("'use strict';", '')).join('\n');
-const page = () => new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, lock, markRule, markBest, stepBack, remember, plan, passes, emptyFilter, choices, takeChoices, dropFiles, leftOver, firstMarks, paths, wholeOf, leftOut };')(undefined);
+const page = () => new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, lock, markRule, markBest, stepBack, remember, plan, passes, emptyFilter, choices, takeChoices, dropFiles, leftOver, firstMarks, paths, wholeOf, leftOut, viewOnly, leaveOnly };')(undefined);
 
 // a to d are one group; a is the largest, d the newest
 const sizes = { a: 40, b: 30, c: 20, d: 10 };
@@ -167,4 +167,16 @@ describe('the match filter goes by file', () => {
     open(apart); ui.S.f = { ...ui.emptyFilter(), from: 90, count: new Set(['3-5']) }; ui.refilter(); expect(ui.S.portion).toHaveLength(1);
     ui.S.f.count = new Set(['2']); ui.refilter(); expect(ui.S.portion).toHaveLength(0);
   });
+
+test('after only the similar groups, the filters are as they were', () => {
+  ui.S.f.text = 'one'; ui.S.f.count.add('3-5'); ui.refilter();
+  ui.viewOnly([g], g); expect(ui.S.f.text).toBe(''); expect(ui.S.portion).toEqual([g]);
+  ui.S.f.heavy = true; ui.viewOnly([g], g);                        // once more from there: still back to the start
+  expect(ui.leaveOnly()).toBe(g);
+  expect([ui.S.f.only, ui.S.f.text, [...ui.S.f.count], ui.S.f.heavy]).toEqual([null, 'one', ['3-5'], false]);
+});
+
+test('similar groups left open by an older version: only that filter goes', () => {
+  ui.S.f.only = new Set(['gone']); ui.S.f.text = 'one'; ui.refilter(); expect(ui.S.portion).toEqual([]);
+  ui.leaveOnly(); expect(ui.S.portion).toEqual([g]); expect(ui.S.f.text).toBe('one');
 });
