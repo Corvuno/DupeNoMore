@@ -334,6 +334,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 
 **Acceptance Criteria:**
 - "Ignore group", or "Ignore these groups" for all groups the filters show, takes whole groups out of this result and later ones. Run doesn't touch them
+- What can be done with all groups the filters show is one menu in the bar above the pictures, named after them ("All 55 groups"). It is about every page and leaves collapsed groups out
 - "Exceptions" lists every ignored group with its pictures. "Restore" returns it to the results
 - A picture can be ignored in every scan. It is listed under Exceptions too
 - A file that was moved or renamed is found again by what is in it after the next scan. A copy elsewhere doesn't count as the file set aside while that file is still there

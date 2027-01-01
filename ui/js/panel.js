@@ -247,7 +247,7 @@ function drawFoot() {
   const trashButton = '<button data-do="runs" aria-haspopup="menu">Trash ' + L(S.trash.count) + icon('down') + '</button>';
   foot.innerHTML = `
   <div class="count"><h2>${S.batch ? n(files, 'file') : whole.length >= all.length ? L(whole.length) + (whole.length === 1 ? ' group' : ' groups') : L(whole.length) + ' of ' + L(all.length) + ' groups'}</h2><span>${S.batch ? 'viewed separately' : on.length ? '' : L(files) + ' files'}</span>
-    <div class="count-b">${S.batch ? '' : on.length ? '<button data-do="all">Show all</button>' : ''}<button data-do="groups" aria-haspopup="menu">${S.batch ? 'Files' : 'Groups'}${icon('down')}</button></div></div>
+    <div class="count-b">${S.batch ? '' : on.length ? '<button data-do="all">Show all</button>' : ''}</div></div>
   <div class="chips">${S.off.size && !S.batch ? '<button data-do="dirs" title="Show all folders">' + esc(S.pair ? pairName(S.pair) : n(S.off.size, 'folder') + ' off') + icon('cross') + '</button>' : ''}${on.length && !S.batch ? on.map(([w], i) => '<button data-off="' + i + '" title="Clear this filter">' + esc(w) + icon('cross') + '</button>').join('') : S.off.size && !S.batch ? '' : '<span>' + (S.batch ? 'Group view' : 'No filters') + '</span>'}</div>
   <div class="deed">
     <button data-do="remove" aria-haspopup="menu" class="d-remove${p.remove.length ? '' : ' zero'}"><b>${L(p.remove.length)}</b><span>${dest}</span><em>${p.remove.length ? mb(p.bytes) : ''}</em>${icon('down')}</button>
@@ -262,7 +262,7 @@ function drawFoot() {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'run') return tryRun(list);
     ({ dirs: () => { if (S.pair) leavePair(); else { setOff([]); S.page = 0; refilter(); } draw(true); Saver.soon(); }, all: () => { S.f = emptyFilter(); S.next = null; S.page = 0; refilter(); draw(true); },
-      back: () => { S.batch = null; draw(); }, groups: () => groupsMenu(b, list), remove: () => removeMenu(b), keep: () => keepMenu(b), runs: () => runsMenu(b),
+      back: () => { S.batch = null; draw(); }, remove: () => removeMenu(b), keep: () => keepMenu(b), runs: () => runsMenu(b),
       none: () => { S.f.state = 'none'; S.page = 0; refilter(); draw(true); }, scope: () => scopeMenu(b, list, all, hidden), undo: undoLast, next: takeNext,
       same: () => tryRun(same, { dest: { remove: 'trash', keep: 'stay', by: null } }) })[b.dataset.do]?.();
   };
@@ -312,12 +312,14 @@ function emptyTrash(then) {
   ask({ title: 'Empty the trash', body: '<p>' + n(S.trash.count, 'file') + ' will be deleted permanently. This cannot be undone.</p>', yes: 'Empty the trash', danger: true,
     then: () => attempt(async () => { const { deleted } = await API.del('/trash'); await loadRuns(); if (HERE === 'results') drawFoot(); then?.(); toast(n(deleted, 'file') + ' deleted.'); }) });
 }
-function groupsMenu(b, list) {
+// What the menu above the pictures is about: every group the filters show, on all pages, without the collapsed ones
+const allName = () => { const k = inSight().length; return S.batch ? 'These ' + n(S.batch.length, 'file') : k === 1 ? 'This group' : (k < shown().length ? '' : 'All ') + k.toLocaleString('en') + (k < shown().length ? ' open groups' : ' groups'); };
+function allMenu(b, list) {
   const t = thePortion(list.length), w = S.where.trim(), hit = w ? new Set(targets()) : null, with_ = hit ? pool().filter(g => paths(g).some(p => hit.has(p))) : [];
   if (S.batch) return menu(b, [['Move these files to a folder…', () => moveFiles(S.batch.slice())], ['Ignore their groups', () => { const p = S.batch; S.batch = null; setAside(pool().filter(g => paths(g).some(x => p.includes(x)))); }]]);
-  menu(b, [['Ignore ' + t, () => setAside(list)],
-    ['Remove ' + t + ' from this scan', () => takeOut(list)], w ? ['Remove groups with files in ' + w, () => takeOut(with_), { note: String(with_.length) }] : false, null,
-    ['Remove empty and one-file groups', () => askLeft($('[data-do=groups]')), { note: String(leftOver()), off: !leftOver() }], ['Check files on disk', checkDisk], ['Auto-rename…', renameList], null, ['Move ' + n(list.reduce((a, g) => a + filesOf(g).length, 0), 'file') + ' to a folder…', () => moveFiles(list.flatMap(paths))]].filter(Boolean));
+  menu(b, [S.sheets.length > 1 && 'On ' + S.sheets.length + ' pages', ['Ignore ' + t, () => setAside(list)],
+    ['Remove ' + t + ' from this scan', () => takeOut(list)], ['Move ' + n(list.reduce((a, g) => a + filesOf(g).length, 0), 'file') + ' to a folder…', () => moveFiles(list.flatMap(paths))], w ? ['Remove groups with files in ' + w, () => takeOut(with_), { note: String(with_.length) }] : false, null,
+    ['Remove empty and one-file groups', () => askLeft($('#t-all')), { note: String(leftOver()), off: !leftOver() }], ['Check files on disk', checkDisk], ['Auto-rename…', renameList]]);
 }
 /* Ignoring a group or taking it out is about all of it, also the files a filter leaves out */
 const wholes = list => [...new Set(list.map(wholeOf))];
