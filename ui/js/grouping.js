@@ -27,9 +27,10 @@ const Grouping = (() => {
     { name: 'Colors',         at: 5, need: 95, least: 90, hint: 'Which colors, and how much of each' },
   ];
   const AGREE   = 3;       // so many checks must agree; one alone is right too often by chance
-  // The check settings of a result: per check whether it counts and the number it has to
-  // reach at the default level, and how many must agree. Moving the level moves all numbers.
-  const STANDARD = Object.freeze({ on: CHECKS.map(() => true), need: CHECKS.map(c => c.need), agree: AGREE });
+  // The check settings of a result: per check whether it counts, the number it has to
+  // reach at the default level and whether it must be among those that agree, and how many must agree.
+  // only: the one check that is looked at by itself, while the rest stays as it was set. Moving the level moves all numbers.
+  const STANDARD = Object.freeze({ on: CHECKS.map(() => true), need: CHECKS.map(c => c.need), must: CHECKS.map(() => false), agree: AGREE, only: null });
   const FLOOR   = 0.55;    // the loosest level that is worth looking at
   const DEFAULT = 0.9;
   const SLACK   = 0.15;    // how much less alike two may be when others already join them
@@ -59,8 +60,9 @@ const Grouping = (() => {
     const on = CHECKS.map((c, i) => rule?.on?.[i] !== false);
     if (!on.includes(true)) on.fill(true);
     const need = CHECKS.map((c, i) => Number.isFinite(rule?.need?.[i]) ? rule.need[i] : c.need);
+    const must = on.map((x, i) => x && rule?.must?.[i] === true), count = list => list.filter(Boolean).length;
     const agree = Math.round(Number(rule?.agree)) || AGREE;
-    return { on, need, agree: Math.max(1, Math.min(on.filter(Boolean).length, agree)) };
+    return { on, need, must, agree: Math.max(1, count(must), Math.min(count(on), agree)), only: [0, 1, 2, 3].includes(rule?.only) ? rule.only : null };
   }
   const isStandard = rule => JSON.stringify(tidy(rule)) === JSON.stringify(STANDARD);
 
@@ -75,20 +77,25 @@ const Grouping = (() => {
    * How alike a pair is: the strictest level at which enough checks agree, so never the
    * outcome of the most favourable check alone. When a check can't tell (a plain picture has no
    * distinct points), all the others must agree, and there must be two at least, unless one
-   * check was asked for. Below 1, which is kept for byte-for-byte copies.
+   * check was asked for. A check that must agree is never outvoted: the pair is no more alike
+   * than that check says, and when it can't tell, all the others must agree. Below 1, which is kept for byte-for-byte copies.
    */
   function scoreOf(p, rule = STANDARD) {
-    const room = [];
+    const room = [], alone = rule.only !== null, agree = alone ? 1 : rule.agree;
+    let most = 100, blind = false;   // what the checks that must agree leave room for
     for (let i = 0; i < CHECKS.length; i++) {
       const found = p[CHECKS[i].at];
-      if (!rule.on[i] || found === UNKNOWN) continue;
+      if (alone ? i !== rule.only : !rule.on[i]) continue;
+      if (found === UNKNOWN) { blind = blind || rule.must[i]; continue; }
       // No difference at all is enough however high the number is set, and below least it's never enough
-      room.push(found >= 100 ? 100 : found < CHECKS[i].least ? -100 : found - rule.need[i]);
+      const left = found >= 100 ? 100 : found < CHECKS[i].least ? -100 : found - rule.need[i];
+      room.push(left);
+      if (rule.must[i]) most = Math.min(most, left);
     }
-    const votes = Math.max(Math.min(2, rule.agree), Math.min(rule.agree, room.length));
+    const votes = Math.max(Math.min(2, agree), blind ? room.length : Math.min(agree, room.length));
     if (room.length < votes) return 0;
     room.sort((x, y) => y - x);
-    return Math.max(0, Math.min(0.99, Math.round(DEFAULT * 100 + room[votes - 1]) / 100));
+    return Math.max(0, Math.min(0.99, Math.round(DEFAULT * 100 + Math.min(most, room[votes - 1])) / 100));
   }
 
   // Everything the checks found together, to settle pairs with the same score
