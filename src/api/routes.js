@@ -30,6 +30,7 @@ function isPathAllowed(filePath) {
 const scanManager= require('../core/scanManager');
 const { getResultFiles, loadResult, saveView, saveQuality, deleteResult, findMissing, dropMissing, saveChoicesOf, loadChoices, deleteChoices, markOpened } = require('../core/results');
 const deleted = require('../core/deleted');
+const playing = require('../core/playing');
 const { check } = require('../core/scanCheck');
 const { LOOK_ONLY, run, undoRun, listRuns, runsAsText, rename, listTrash, emptyTrash, trashDir } = require('../core/actions');
 const { look } = require('../core/folderLook');
@@ -615,40 +616,30 @@ router.delete('/relations/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// ─── Stream video file (for browser <video> thumbnail) ───────────────────────
-router.get('/stream', (req, res) => {
-  const filePath = req.query.path;
-  if (!isPathAllowed(filePath)) return res.status(403).end();
-  if (!filePath || !fs.existsSync(filePath)) return res.status(404).end();
-
-  const stat = fs.statSync(filePath);
-  const ext  = path.extname(filePath).toLowerCase();
-  const mime = { '.mp4':'video/mp4', '.webm':'video/webm', '.mov':'video/quicktime',
-                 '.avi':'video/x-msvideo', '.mkv':'video/x-matroska', '.gif':'image/gif' }[ext] || 'application/octet-stream';
-
-  // Support range requests so browser can seek to first frame
-  const range = req.headers.range;
-  if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end   = parts[1] ? parseInt(parts[1], 10) : Math.min(start + 2 * 1024 * 1024, stat.size - 1); // max 2MB chunk
-    res.writeHead(206, {
-      'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-      'Accept-Ranges': 'bytes',
-      'Content-Length': end - start + 1,
-      'Content-Type': mime
-    });
-    fs.createReadStream(filePath, { start, end }).pipe(res);
-  } else {
-    // Send first 2MB only (enough for first frame) to keep it fast
-    const end = Math.min(2 * 1024 * 1024, stat.size) - 1;
-    res.writeHead(200, {
-      'Content-Length': end + 1,
-      'Content-Type': mime,
-      'Accept-Ranges': 'bytes'
-    });
-    fs.createReadStream(filePath, { start: 0, end }).pipe(res);
-  }
+// ─── Playing files beside each other ─────────────────────────────────────────
+const PLAYED_AS = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.ogv': 'video/ogg', '.avi': 'video/x-msvideo', '.gif': 'image/gif', '.webp': 'image/webp' };
+const playable = (req, res, next) => {
+  if (!isPathAllowed(req.query.path)) return res.status(403).end();
+  if (!fs.existsSync(req.query.path)) return res.status(404).json({ error: 'Not found on disk' });
+  next();
+};
+router.get('/stream', playable, (req, res) => {
+  const file = path.resolve(req.query.path);
+  res.sendFile(file, { dotfiles: 'allow', headers: { 'Content-Type': PLAYED_AS[path.extname(file).toLowerCase()] || 'application/octet-stream' } });
+});
+router.get('/moving', playable, async (req, res) => {
+  try { res.json(await playing.facts(req.query.path)); } catch (e) { res.json({ seconds: 0 }); }
+});
+router.get('/line-up', playable, async (req, res) => {
+  const { path: a, with: b } = req.query, [guess, la, lb] = ['guess', 'la', 'lb'].map(k => Number(req.query[k]) || 0);
+  if (!isPathAllowed(b)) return res.status(403).end();
+  try { res.json({ start: await playing.lineUp(a, b, guess, la, lb) }); } catch (e) { res.json({ start: null }); }
+});
+router.get('/piece', playable, async (req, res) => {
+  try {
+    const { file, type } = await playing.piece(req.query.path, Math.max(0, Number(req.query.from) || 0));
+    res.sendFile(file, { dotfiles: 'allow', headers: { 'Content-Type': type } });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 // ─── Open file in Explorer ────────────────────────────────────────────────────

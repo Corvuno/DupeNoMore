@@ -46,6 +46,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The time left counts the work ahead by size and only what still has to be read, looking through the videos included, at the speed of the last while; pauses don't count (src/core/timeLeft.js).
 
+- In the compare view every side has the whole group in a strip under it, so any two files can be put beside each other in plain sight. The fourth verdict is remove both. Nothing is kept or removed without a verdict: one swapped away undecided comes back, and the last file after remove both comes up alone. Videos and GIFs follow one clock and wait for each other (ui/js/player.js); the scan knows the start of a clip only to about a second, so the app lines the pictures up itself (lineUp in src/core/playing.js) and leaves the offset alone where nothing stands out. They play without sound.
+
 - A video is gone through once, while it is read: its exact-copy code, the pictures it is compared by and what finding clips needs come out of that one time (lookThrough in src/core/clips.js). Every change there has to give byte for byte the same pictures, or what earlier scans kept is of no use any more. A file that can't be read while many others are is tried again after them, alone.
 
 - Words in the app are the normal ones of an application: Restore, Invert, Exceptions. Nothing clever, literal or wordy.
