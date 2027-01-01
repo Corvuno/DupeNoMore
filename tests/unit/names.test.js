@@ -14,3 +14,7 @@ test('nothing changes when no name says more', () => {
   expect(Names.better('IMG_1234', ['DSC00012'])).toBeNull();
   expect(Names.better('IMG_1234', [])).toBeNull();
 });
+test.each([
+  ["innadunas - you don't have a soul", '508384582_18512679442_4648530_n'], ['Holiday Rome 2019', 'IMG_1234'], ['sunset harbour (1)', '508384582_4648530_n'],
+  ['Москва зимой', 'DSC00012'], ['20261201_224519', 'd4870a43-a246-47bf-a142-683883b10503'], ['Rome', 'x7kqplm2z'], ['sunset harbour', 'sunset harbour (1)'],
+])('%s says more than %s', (more, less) => expect(Names.worth(more)).toBeGreaterThan(Names.worth(less)));

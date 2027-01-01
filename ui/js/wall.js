@@ -78,6 +78,8 @@ function shelf(s) {
   return row;
 }
 const collapsed = new Set(), isCollapsed = g => collapsed.has(g.source) && !g.isBatch;
+/* What the buttons for the whole portion work on: every page of it, but not what is collapsed */
+const inSight = () => shown().filter(g => !isCollapsed(g));
 
 /* Groups that resemble each other, side by side under one line */
 function famHead(set, whole) {
