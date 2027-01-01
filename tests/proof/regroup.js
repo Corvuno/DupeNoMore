@@ -17,6 +17,9 @@ const RULES = {
   standard: {}, 'any 2': { agree: 2 }, 'any 1': { agree: 1 }, 'all 4': { agree: 4 },
   ...Object.fromEntries(Grouping.CHECKS.map((c, i) => [c.name, { ...only(i), agree: 1 }])),
   'look + colors': { ...only(0, 3), agree: 2 },
+  // must: the check that is never outvoted
+  '3, look + spots must': { must: [true, false, true, false] }, 'any 2, look must': { agree: 2, must: [true, false, false, false] },
+  'any 2, spots must': { agree: 2, must: [false, false, true, false] }, 'any 2, look + spots must': { agree: 2, must: [true, false, true, false] },
 };
 const kept = saved.pairs.filter(p => Grouping.scoreOf(p) >= Grouping.FLOOR - Grouping.SLACK).length;
 console.log(`pictures ${files.length}, pairs ${saved.pairs.length} (${Math.round(JSON.stringify(saved.pairs).length / 1e6)} MB), useful for the standard settings ${kept}`);

@@ -32,4 +32,4 @@ jobs:
       - run: choco install ffmpeg -y --no-progress
       - run: npm ci --no-audit --no-fund
       - run: ffmpeg -version
-      - run: npx jest --runInBand --forceExit tests/integration/update.test.js tests/unit/clips.test.js tests/unit/readers.test.js tests/unit/background.test.js
+      - run: npx jest --runInBand --forceExit tests/integration/update.test.js tests/integration/crash.test.js tests/unit/clips.test.js tests/unit/readers.test.js tests/unit/background.test.js
