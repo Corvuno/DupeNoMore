@@ -41,7 +41,7 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && k !== 'z') return; if (e.target.matches('input[type=range]') && k.startsWith('arrow')) return;
   const t = document.activeElement?.closest?.('.tile'), all = $$('#wall .tile'), list = onPage(), onButton = e.target.matches('button, input') && (k === ' ' || k === 'enter'), did = () => e.preventDefault();
   const g = t ? list.find(x => x.source === t.closest('.sheet').dataset.g) : null, at = g ? list.indexOf(g) : -1;
-  if (k === 'escape') { if (S.picked.size) { S.picked.clear(); paint(); drawPickbar(); } else if (S.batch) leaveGroup(); return; }
+  if (k === 'escape') { if (S.picked.size) { S.picked.clear(); paint(); drawPickbar(); } else if (S.batch || S.f.only) leaveGroup(); return; }
   if (onButton) return;
   if (k === 'z') { did(); return stepBack() ? (paint(), drawPanel(), Saver.soon()) : toast('Nothing to undo.'); }
   if (k === 'b') { did(); return keepByRule('Best'); }
