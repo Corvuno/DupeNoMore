@@ -65,7 +65,7 @@ class ScanManager extends EventEmitter {
       if (this.scans.has(c.scanId)) continue;
       const progress = c.progress || { phase: c.phase || 'hash', percent: 0, current: 0, total: c.fileCount };
       this.scans.set(c.scanId, {
-        id: c.scanId, status: c.error ? 'error' : 'interrupted', inLine: !!c.inLine, phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, soFarSize: c.soFarSize || 0, found: c.found || 0,
+        id: c.scanId, status: c.error ? 'error' : 'interrupted', inLine: !!c.inLine, phase: progress.phase, progress, log: [], resultFile: null, interimFile: c.interimFile || null, soFarSize: c.soFarSize || 0, soFarGroups: c.soFarGroups || 0, found: c.found || 0,
         startedAt: c.startedAt || Date.parse(c.savedAt) || Date.now(), finishedAt: Date.parse(c.savedAt) || Date.now(),
         groupCount: 0, error: c.error || null, config: c.config || configMgr.load(), checkpointId: c.scanId, saved: true, stopped: !!c.stopped, savedAt: c.savedAt
       });
@@ -204,7 +204,8 @@ class ScanManager extends EventEmitter {
       resultFile:  null,
       interimFile: existing?.interimFile || null,
       soFarSize:   existing?.soFarSize || 0,
-      found:       0,
+      found:       existing?.found || 0,
+      soFarGroups: existing?.soFarGroups || 0,
       startedAt:   Date.now(),
       finishedAt:  null,
       groupCount:  0,
@@ -262,6 +263,7 @@ class ScanManager extends EventEmitter {
     if (s) {
       if (keep && s === this._live()) try { this.soFar(id, true); } catch (e) { this._log(s, `⚠ The results so far could not be saved: ${e.message}`); }
       if (s === this._live()) this.held = this.held || id;      // what waits must not start behind the user's back
+      if (s.wasAt && ahead(s.wasAt, s.progress) > 0) { s.progress = s.wasAt; s.phase = s.wasAt.phase; }      // stopped again before it was back where it was
       s.aborted = true; s.status = 'aborted'; s.finishedAt = Date.now(); s.stopped = true;
       this._remember(s, true);
       if (s.pauseResolve) { s.pauseResolve(); s.pauseResolve = null; }
@@ -306,6 +308,7 @@ class ScanManager extends EventEmitter {
       replaceResult(file, file + '.next', configMgr.getDataDir(), file);
     } else writeJSON(file, result);
     s.interimFile = name; s.soFarSize = size;
+    s.found = s.soFarGroups = Grouping.countAt(result, Grouping.DEFAULT).groups;
     this._remember(s, true);
     return name;
   }
@@ -326,7 +329,8 @@ class ScanManager extends EventEmitter {
     const now = Date.now();
     if (now < (s.countAgain || 0)) return;
     const { same, pairs } = s.matcher.soFar();
-    s.found = Grouping.countAt(packResult(s.files.filter(f => f.md5), { same, pairs }), Grouping.DEFAULT).groups;
+    // Those that were saved before the scan went on are still there to look at
+    s.found = Math.max(s.soFarGroups || 0, Grouping.countAt(packResult(s.files.filter(f => f.md5), { same, pairs }), Grouping.DEFAULT).groups);
     s.countAgain = Date.now() + Math.max(2000, (Date.now() - now) * 30);
   }
 
@@ -338,7 +342,7 @@ class ScanManager extends EventEmitter {
     try {
       saveCheckpoint(configMgr.getDataDir(), s.id, {
         config: s.config, progress: s.progress, phase: s.phase, startedAt: s.startedAt, savedAt: s.savedAt,
-        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, soFarSize: s.soFarSize, found: s.found, error: s.error, inLine: !!s.inLine
+        fileCount: s.fileCount || 0, stopped: !!s.stopped, pictures: s.pictures || null, reached: s.reached, interimFile: s.interimFile, soFarSize: s.soFarSize, soFarGroups: s.soFarGroups, found: s.found, error: s.error, inLine: !!s.inLine
       });
     } catch (e) { console.warn('[checkpoint] Could not save how far the scan is:', e.message); }
   }
@@ -357,6 +361,7 @@ class ScanManager extends EventEmitter {
     state.steps = new Steps(dataDir, state.id);
     state.saved = true;
     if (before) {
+      state.wasAt = before.progress || null;
       if (before.progress) { state.progress = before.progress; state.phase = before.phase || before.progress.phase; }
       state.found = before.found || 0;
       // Without this, a drive that is not connected would look like everything on it was deleted.
@@ -769,6 +774,8 @@ function newResult() {
   const name = `duplicates_${stamp()}`;
   for (let k = 1; ; k++) { const file = inScans(name + (k > 1 ? `x${k}` : '') + '.json'); if (!fs.existsSync(file)) return file; }
 }
+const STEPS = ['collect', 'hash', 'compare', 'save'];
+const ahead = (a, b) => STEPS.indexOf(a.phase) - STEPS.indexOf(b.phase) || a.percent - b.percent;
 const lookAt = f => 'look ' + f.path;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 

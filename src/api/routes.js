@@ -617,7 +617,7 @@ router.get('/open-image', (req, res) => {
   const filePath = req.query.path;
   if (!isPathAllowed(filePath)) return res.status(403).json({ error: 'Path not allowed' });
   if (filePath && process.platform === 'win32') {
-    exec(`start "" "${filePath.replace(/"/g, '')}"`, () => {});
+    exec(`start "" /normal "${filePath.replace(/"/g, '')}"`, () => {});
   } else if (filePath && process.platform === 'linux') {
     exec(`xdg-open "${filePath.replace(/"/g, '')}"`, () => {});
   } else if (filePath && process.platform === 'darwin') {

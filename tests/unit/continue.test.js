@@ -123,9 +123,13 @@ describe('Scans', () => {
     const { interimFile } = m.get(id), before = saved(interimFile);
     expect(m.get(id)).toMatchObject({ status: 'aborted', canContinue: true });
     expect(before.same.length).toBe(6);
+    const { found } = m.get(id);
+    expect(found).toBeGreaterThan(0);
     await m.start(config, id);
-    await until(m, id, s => s.phase === 'collect' || s.phase === 'hash');
+    expect(m.get(id).found).toBe(found);
+    await until(m, id, s => s.phase === 'hash');
     m.abort(id);
+    expect(m.get(id)).toMatchObject({ found, progress: { phase: 'compare' } });
     expect(saved(m.get(id).interimFile).same.length).toBe(6);
     await m.start(config, id);
     await until(m, id, s => s.status === 'done');

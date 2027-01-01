@@ -21,11 +21,12 @@ test('in the background fewer files are open at once, videos fewest, and full sp
   const idle = 'setInterval(()=>{},1e3);', start = code => `require('child_process').spawn(process.execPath,['-e',${JSON.stringify(code)}]).pid`;
   const a = spawn(process.execPath, ['-e', `${idle}console.log(${start(idle)});process.stdin.once('data',()=>console.log(${start(`${idle}process.stdout.write('');` + start(idle))}))`]);
   const line = () => new Promise(r => a.stdout.once('data', d => r(Number(String(d)))));
-  const facts = pid => JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', `
+  const facts = pid => JSON.parse(execFileSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(`
+    $ProgressPreference = 'SilentlyContinue'
     Add-Type -Namespace Q -Name P -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtQueryInformationProcess(IntPtr h, int what, ref int value, int size, IntPtr got);'
     $all = Get-CimInstance Win32_Process; $ids = @(${pid}); $new = $ids
     while ($new.Count) { $new = @($all | ? { $new -contains $_.ParentProcessId -and $_.Name -eq 'node.exe' } | % { [int]$_.ProcessId }); $ids += $new }
-    ConvertTo-Json -Compress @($ids | % { $p = Get-Process -Id $_; $d = 0; $m = 0; [void][Q.P]::NtQueryInformationProcess($p.Handle, 33, [ref]$d, 4, 0); [void][Q.P]::NtQueryInformationProcess($p.Handle, 39, [ref]$m, 4, 0); "$($p.PriorityClass) $d $m" })`.replace(/"/g, '\\"')], { encoding: 'utf8' }));
+    ConvertTo-Json -Compress @($ids | % { $p = Get-Process -Id $_; $d = 0; $m = 0; [void][Q.P]::NtQueryInformationProcess($p.Handle, 33, [ref]$d, 4, 0); [void][Q.P]::NtQueryInformationProcess($p.Handle, 39, [ref]$m, 4, 0); "$($p.PriorityClass) $d $m" })`, 'utf16le').toString('base64')], { encoding: 'utf8' }));
   try {
     await line();
     expect(facts(a.pid)).toEqual(Array(2).fill('Normal 2 5'));

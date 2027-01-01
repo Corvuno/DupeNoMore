@@ -76,7 +76,7 @@ const Scans = {
   now: null,
   get(id) { return this.list.find(s => s.id === id); },
   /* What Review opens when no result is open: the one that was, else the newest, else what the running scan has found so far */
-  last() { return this.list.find(s => s.file && s.file === Where.get().file) || this.list.find(s => s.file && !s.scan) || (Scan.live()?.found ? {} : null); },
+  last() { return this.list.find(s => s.file && s.file === Where.get().file) || this.list.find(s => s.file && !s.scan) || this.list.find(s => s.file && !Scan.isLive(s.scan)) || (Scan.live()?.found ? {} : null); },
   async load() {
     const saved = (await API.getResults()).map(r => ({ id: r.filename, file: r.filename, name: r.scannedAt ? when(r.scannedAt) : r.filename, dirs: r.folders, groups: r.groupCount, sample: r.sample, at: Date.parse(r.scannedAt) || 0 }));
     const open = [...Scan.all.values()].filter(s => Scan.isLive(s) || s.canContinue).map(s => ({ id: s.id, file: s.interimFile, name: when(s.startedAt), dirs: s.folders, groups: s.found, sample: [], at: s.startedAt, scan: s }));
@@ -104,7 +104,7 @@ const Scans = {
   /* A scan in the list gives its results, also while it runs or when it broke off. The scan page is for one without any yet */
   view(s) {
     if (s === this.now) return go('results');
-    if (s.scan && Scan.isLive(s.scan) && s.scan.found) return Scan.look();
+    if (s.scan && Scan.isLive(s.scan) && (s.scan.found || s.file)) return Scan.look();
     if (s.file && !(s.scan && Scan.isLive(s.scan))) return attempt(() => this.open(s.file));
     Scan.shown = s.scan.id; go('run');
   },
@@ -206,7 +206,8 @@ const Queue = {
     const at = e => { const li = e.target.closest('[data-w]'); return li ? li.dataset.w : null; };
     box.ondragstart = e => { this.from = at(e); }; box.ondragover = e => { if (this.from !== null) e.preventDefault(); }; box.ondragend = () => { this.from = null; this.draw(); };
     box.ondrop = e => { const to = at(e), from = this.from; this.from = null; if (to === null || from === null || to === from) return; e.preventDefault(); const at_ = id => this.waiting.findIndex(w => w.id === id), i = at_(from), k = at_(to); if (i < 0 || k < 0) return this.draw(); this.waiting.splice(k, 0, this.waiting.splice(i, 1)[0]); this.draw(); attempt(() => API.tellQueue('order', { ids: this.waiting.map(w => w.id) })); };
-    box.onclick = e => { const b = e.target.closest('[data-q]'); if (!b) return; const { q, id } = b.dataset, s = Scan.all.get(id);
+    // The rows move after a click, so a second one that comes right behind it would hit another scan
+    box.onclick = e => { const b = e.target.closest('[data-q]'); if (!b || Date.now() - (this.clicked || 0) < 700) return; this.clicked = Date.now(); const { q, id } = b.dataset, s = Scan.all.get(id);
       if (q === 'start') attempt(() => API.tellQueue('start')); else if (q === 'now') attempt(async () => { const was = Scan.busy(); await Saver.quietly(); await API.tellQueue(id + '/now'); if (was) toast('Started. The other scan continues after it.'); }); else if (q === 'cut') attempt(async () => { await API.unqueue(id); toast('Removed from the queue.'); }); else if (q === 'view') attempt(() => Scans.open(Scan.fileOf(s))); else if (q === 'again') Scan.resume(id); else Scan.discard(s); };
   },
 };
