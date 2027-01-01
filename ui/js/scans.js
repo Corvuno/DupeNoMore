@@ -17,6 +17,8 @@ const Saver = (() => {
       unsaved = false;
     } catch (e) {
       if (e.status === 409 && file === SCAN.file) { saved = text; unsaved = false; attempt(() => Scans.open(file, { quiet: true })).then(() => toast('Changed in another window. The selection was loaded again.', null, null, 9000)); throw e; }
+      // Deleted in another window: there is nothing left to save for, and it must not hold up opening another one
+      if (e.status === 410) { if (file === SCAN.file) { unsaved = false; closeResult(); Scans.load().catch(() => {}).then(() => { if (HERE === 'results') go('results'); toast('This scan was deleted in another window.', null, null, 9000); }); } return; }
       if (!unsaved) toast('Your selection could not be saved yet. It is saved when the app is back.', null, null, 6000);
       unsaved = true; throw e;
     }
@@ -78,7 +80,7 @@ const Scans = {
   /* What Review opens when no result is open: the one that was, else the newest, else what the running scan has found so far */
   last() { return this.list.find(s => s.file && s.file === Where.get().file) || this.list.find(s => s.file && !s.scan) || (Scan.live()?.found ? {} : null); },
   async load() {
-    const saved = (await API.getResults()).map(r => ({ id: r.filename, file: r.filename, name: r.scannedAt ? when(r.scannedAt) : r.filename, dirs: r.folders, groups: r.groupCount, sample: r.sample, at: Date.parse(r.scannedAt) || 0 }));
+    const saved = (await API.getResults()).map(r => ({ id: r.filename, file: r.filename, name: r.scannedAt ? when(r.scannedAt) : r.filename, dirs: r.folders, deep: r.deep, kind: r.kind, partial: r.partial, opened: r.opened, groups: r.groupCount, sample: r.sample, at: Date.parse(r.scannedAt) || 0 }));
     const open = [...Scan.all.values()].filter(s => Scan.isLive(s) || s.canContinue).map(s => ({ id: s.id, file: s.interimFile, name: when(s.startedAt), dirs: s.folders, groups: s.found, sample: [], at: s.startedAt, scan: s }));
     this.list = [...open, ...saved].sort((a, b) => b.at - a.at);
     this.now = this.list.find(s => s.file && s.file === SCAN.file) || null;
@@ -108,15 +110,32 @@ const Scans = {
     if (s.file && !(s.scan && Scan.isLive(s.scan))) return attempt(() => this.open(s.file));
     Scan.shown = s.scan.id; go('run');
   },
-  drop(id) {
-    const s = this.get(id), mine = s === this.now;
-    ask({ title: 'Delete this scan?', body: '<p>' + esc(s.name) + ', ' + n(s.groups, 'group') + '. Its results and your selection in it are deleted. Your files are not changed.</p>', yes: 'Delete scan', danger: true, then: () => attempt(async () => {
-      if (s.scan) await API.dismissScan(s.scan.id); else await API.deleteResult(s.file);
-      if (mine) closeResult();
-      await this.load(); toast('Scan deleted.');
-      if (mine) { const next = this.list.find(x => x.file && !x.scan); return next ? this.open(next.file) : go('new'); }
-      if (HERE !== 'results') go(HERE, true);
-    }) });
+  /* Without a question: what is deleted can be brought back. Returns whether the open result went too */
+  async remove(ids) {
+    const list = ids.map(id => this.get(id)).filter(s => s && !(s.scan && Scan.isLive(s.scan)));
+    if (!list.length) return false;
+    await Saver.now();          // so it comes back with what was selected a moment ago
+    const keyOf = s => s.scan ? 'scan-' + s.scan.id : s.file, open = list.find(s => s === this.now || (s.file && s.file === SCAN.file));
+    const { keys, failed } = await API.deleteScans(list.filter(s => !s.scan).map(s => s.file), list.filter(s => s.scan).map(s => s.scan.id));
+    list.filter(s => s.scan && keys.includes(keyOf(s))).forEach(s => Scan.all.delete(s.scan.id));
+    const mine = !!open && keys.includes(keyOf(open)), file = mine ? open.file : null;
+    if (mine) closeResult();
+    await this.load(); await MANAGE.changed(); drawBar();
+    if (keys.length) toast(n(keys.length, 'scan') + ' deleted.', 'Undo', () => attempt(() => this.restore(keys, file)));
+    if (failed) toast(failed, null, null, 8000);
+    return mine;
+  },
+  /* reopen: the result that was on screen when it was deleted from the list, shown again */
+  async restore(keys, reopen) {
+    const { scans, failed } = await API.restoreScans(keys); scans.forEach(s => Scan.all.set(s.id, s));
+    await this.load(); await MANAGE.changed(); drawBar();
+    if (reopen && HERE !== 'scans' && this.list.some(s => s.file === reopen)) await this.open(reopen);
+    toast(failed || n(keys.length, 'scan') + ' brought back.', null, null, failed ? 8000 : 0);
+  },
+  /* What "..." holds for a saved result, in the list and on the page of all scans */
+  rows(s) {
+    const save = fmt => () => { location.href = API.exportUrl(s.file, fmt); };
+    return [...['HTML', 'CSV', 'JSON', 'TXT', 'ZIP'].map(w => ['Export as ' + w, save(w.toLowerCase())]), null, ['Check files on disk', async () => { if (s !== this.now) await attempt(() => this.open(s.file)); checkDisk(); }], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]];
   },
 };
 function closeResult() { SCAN.file = null; SCAN.files = []; SCAN.pairs = []; delete SCAN.fixed; delete SCAN.groups; Object.assign(S, freshChoices(), { batch: null, known: null, f: emptyFilter() }); indexFiles(); _key = ''; Scans.now = null; refilter(); }
@@ -159,7 +178,7 @@ const Scan = {
     if (s.status === 'error') toast('The scan failed: ' + s.error, null, null, 8000);
     this.shown = s.id; Scans.load().then(() => this.redraw()).catch(() => {});
   },
-  redraw() { if (this.frame) return; this.frame = requestAnimationFrame(() => { this.frame = 0; drawBar(); if (HERE === 'run') PAGES.run().live(); if (HERE === 'new') NEW.button(); if (HERE === 'results') drawGrow(); }); },
+  redraw() { if (this.frame) return; this.frame = requestAnimationFrame(() => { this.frame = 0; drawBar(); if (HERE === 'scans') MANAGE.live(); if (HERE === 'run') PAGES.run().live(); if (HERE === 'new') NEW.button(); if (HERE === 'results') drawGrow(); }); },
 
   /* While a scan is going on, another one waits its turn, and you stay where you are to add more */
   start() { if (this.asked) return; this.asked = true; return attempt(async () => { await NEW.saved(); const { queued } = await API.startScan(); NEW.file.readAgain = false; if (queued) { Queue.said(); return HERE === 'new' && rebuild('.newp'); } this.shown = null; go('run'); }).finally(() => { this.asked = false; }); },
@@ -220,19 +239,25 @@ let appVersion = null;
 WS.on('init', m => { const other = appVersion && m.version !== appVersion; appVersion = m.version; if (other) Saver.now().then(() => location.reload(), () => {}); });
 WS.on('init', m => { const was = Scan.down; Scan.down = false; Scan.all.clear(); (m.scans || []).forEach(s => Scan.all.set(s.id, s)); if (Saver.unsaved) Saver.quietly(); Scan.redraw(); if (was && HERE === 'run') go('run', true); });
 
-/* The picker: every scan with what is in it */
-async function scanPicker(b) {
+/* The picker: every scan with what is in it. at: the search and the place it was left at, when it is built again */
+async function scanPicker(b, at) {
   await attempt(() => Scans.load()); if (!b.isConnected) b = $('#t-scan');
-  const strip = s => s.sample.filter(f => !HID.pic(f.path)).slice(0, 8).map(f => { if (!fileAt.has(f.path)) EXTRA.set(f.path, f); return '<img alt="" src="' + imgOf(f.path) + '">'; }).join('');
-  const rows = Scans.list.map(s => { const run = s.scan && Scan.isLive(s.scan), mine = s === Scans.now, c = mine ? pool().length : s.groups;
-    const words = run ? 'Scanning, ' + Math.round(Scan.part(s.scan) * 100) + '%' : s.scan && Queue.has(s.scan.id) ? 'In the queue' : s.scan ? 'Unfinished, ' + Math.round(Scan.part(s.scan) * 100) + '% done' : n(c, 'group') + (mine && c < groups().length ? ' left' : '');
-    return '<li class="' + (mine ? 'on' : '') + '"><button class="s-open" data-o="' + esc(s.id) + '"><span><b>' + esc(s.name) + '</b><em>' + words + '</em><em title="' + esc(s.dirs.join(', ')) + '">' + esc(s.dirs.map(lastPart).join(', ')) + '</em></span><span class="strip">' + strip(s) + '</span></button>'
-      + (s.scan && !run && !Queue.has(s.scan.id) ? '<button class="go" data-c="' + s.id + '">Continue</button>' : '') + (s.scan ? '' : '<button class="icon" data-m="' + esc(s.id) + '" aria-label="Export and more" title="Export and more">' + icon('dots') + '</button>') + (run ? '' : '<button class="icon" data-d="' + esc(s.id) + '" aria-label="Delete this scan" title="Delete this scan">' + icon('trash') + '</button>') + '</li>'; }).join('');
-  pop(b, '<input class="find" type="search" placeholder="Search scans by folder, file or date" aria-label="Search scans" spellcheck="false"><ol class="picker">' + rows + '</ol><button class="wide-b" data-n>' + icon('plus') + 'New scan</button>', m => {
-    const say = s => [s.name, ...s.dirs, ...s.sample.map(f => f.path)].join('\n').toLowerCase(), lines = $$('li', m);
-    $('.find', m).oninput = e => { const w = e.target.value.trim().toLowerCase(); lines.forEach((li, i) => { li.hidden = !say(Scans.list[i]).includes(w); }); };
-    m.onclick = e => { const x = e.target.closest('button'); if (!x) return $('.sub', m)?.remove(); const d = x.dataset;
-      if (d.m) { const s = Scans.get(d.m), save = fmt => () => { location.href = API.exportUrl(s.file, fmt); }; return subMenu(x, [s.name, ...['HTML', 'CSV', 'JSON', 'TXT', 'ZIP'].map(w => ['Export as ' + w, save(w.toLowerCase())]), null, ['Check files on disk', async () => { if (s !== Scans.now) await attempt(() => Scans.open(s.file)); checkDisk(); }], ['Scan these folders again', () => { NEW.use(s.dirs); go('new'); }]]); }
-      closeMenu(); if (d.n !== undefined) go('new'); else if (d.d) Scans.drop(d.d); else if (d.c) Scan.resume(d.c);
-      else if (d.o) { Scans.view(Scans.get(d.o)); } }; }, { wide: true });
+  const fill = (m, { find = '', top = 0 } = {}) => {
+    const rows = Scans.list.map(s => { const f = MANAGE.facts(s), short = f.bare, mine = s === Scans.now;
+      return '<li data-id="' + esc(s.id) + '" class="' + (mine ? 'on' : '') + (short ? ' e' : '') + '" title="' + esc(s.dirs.join('\n')) + '"><button class="s-open" data-o="' + esc(s.id) + '"><span><b>' + esc(s.name) + '</b><em>' + esc(s.dirs.map(lastPart).join(', ') + ', ' + f.words) + '</em></span>' + (short ? '' : '<span class="strip whole">' + MANAGE.strip(s, 8) + '</span>') + '</button>'
+        + (f.state === 'unfinished' ? '<button class="go" data-c="' + s.scan.id + '">Continue</button>' : '') + (s.scan ? '' : '<button class="icon" data-m="' + esc(s.id) + '" aria-label="Export and more" title="Export and more">' + icon('dots') + '</button>') + (f.state === 'running' ? '' : '<button class="icon" data-d="' + esc(s.id) + '" aria-label="Delete this scan" title="Delete this scan">' + icon('trash') + '</button>') + '</li>'; }).join('');
+    m.innerHTML = '<input class="find" type="search" placeholder="Search scans by folder, file or date" aria-label="Search scans" spellcheck="false"><ol class="picker">' + rows + '</ol><footer class="p-foot"><button class="wide-b" data-n>' + icon('plus') + 'New scan</button><button class="wide-b" data-all>Manage scans</button></footer>';
+    const input = $('.find', m), search = () => { const w = input.value.trim().toLowerCase(); $$('li', m).forEach(li => { li.hidden = !MANAGE.says(Scans.get(li.dataset.id)).includes(w); }); };
+    input.value = find; input.oninput = search; search(); $('ol', m).scrollTop = top;
+    m.onclick = e => { const x = e.target.closest('button'); if (!x) return $('.sub', m)?.remove(); const d = x.dataset, was = () => ({ find: input.value, top: $('ol', m).scrollTop });
+      if (d.m) { const s = Scans.get(d.m); return subMenu(x, [s.name, ...Scans.rows(s)]); }
+      // Deleting leaves the list open where it was
+      if (d.d) return attempt(async () => { const place = was(); if (!await Scans.remove([d.d])) return m.isConnected && !m.hidden && fill(m, place);
+        const next = Scans.list.find(s => s.file && !s.scan); if (next) await Scans.open(next.file); else go('new');
+        if (next) await scanPicker($('#t-scan'), place); });
+      closeMenu(); if (d.n !== undefined) go('new'); else if (d.all !== undefined) go('scans'); else if (d.c) Scan.resume(d.c); else if (d.o) Scans.view(Scans.get(d.o)); };
+  };
+  pop(b, '', m => fill(m, at), { wide: true });
+  // What is on the disk is looked up in the background, and the words follow
+  MANAGE.check().then(() => { const m = $('#menu'), list = $('.picker', m); if (!list || m.hidden || $('.sub', m)) return; const focus = document.activeElement?.classList.contains('find'); fill(m, { find: $('.find', m).value, top: list.scrollTop }); if (focus) $('.find', m).focus(); });
 }

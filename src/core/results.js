@@ -4,6 +4,7 @@ const path = require('path');
 const Grouping = require('../../ui/js/grouping');
 const relations = require('./relations');
 const { readJSON, writeJSON } = require('./safeFile');
+const { isGone } = require('./disk');
 const { getDataDir } = require('./config');
 
 // The lines of the result list, kept until a file changes: reading a large result takes a moment
@@ -11,19 +12,32 @@ const listed = new Map();
 function summary(full) {
   const changed = fs.statSync(full).mtimeMs;
   if (listed.get(full)?.changed === changed) return listed.get(full);
-  const line = { changed, groupCount: 0, scannedAt: null, totalFiles: 0, folders: [], sample: [] };
+  const line = { changed, groupCount: 0, scannedAt: null, totalFiles: 0, folders: [], deep: [], kind: null, partial: false, sample: [] };
   try {
     const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
     line.groupCount = parsed.groupCount || parsed.groups?.length || 0;
     line.scannedAt = parsed.scannedAt || null;
     line.totalFiles = parsed.totalFiles || 0;
-    line.folders = (parsed.scanConfig?.folders || []).filter(f => f?.active !== false).map(f => f?.path || f).filter(p => typeof p === 'string');
+    const looked = (parsed.scanConfig?.folders || []).filter(f => f?.active !== false && typeof (f?.path || f) === 'string');
+    line.folders = looked.map(f => f.path || f);
+    line.deep = looked.map(f => f.recursive !== false);
+    line.kind = kindOf(parsed.scanConfig);
+    line.partial = parsed.readFiles !== undefined;      // only results so far have it
     // A few pictures from all over it, to know a scan by
     const shown = (parsed.files || []).filter(f => f.width && !f.seconds && !f.out);
     line.sample = shown.filter((f, i) => i % Math.ceil(shown.length / 24) === 0).map(f => ({ path: f.path, md5: f.md5 }));
   } catch {}
   listed.set(full, line);
   return line;
+}
+
+// What a scan looked for, to tell whether another one looked for the same: the kind of scan and the rules for files
+function kindOf(config) {
+  if (!config?.filters) return null;
+  const { readAgain, onlyNew, dateType, extensions = [], excludePatterns = [], ...rules } = config.filters;
+  const all = { ...rules, onlyNew: !!onlyNew, dateType: rules.dateFrom || rules.dateTo ? dateType : null, extensions: [...extensions].sort(), excludePatterns: [...excludePatterns].sort() };
+  const type = config.scan?.scanType || 'images';
+  return JSON.stringify([type, type === 'images' ? null : config.scan.fileScanOptions || null, Object.keys(all).sort().map(k => [k, all[k]])]);
 }
 
 function getResultFiles(scansDir) {
@@ -33,7 +47,7 @@ function getResultFiles(scansDir) {
     .filter(f => f.endsWith('.json') && (f.startsWith('duplicates_') || f.startsWith('imported_') || f.startsWith('filescan_')))
     .map(f => {
       const full = path.join(scansDir, f), { changed, ...line } = summary(full);
-      return { filename: f, path: full, ...line, groupCount: views[f]?.groupCount ?? line.groupCount };
+      return { filename: f, path: full, ...line, groupCount: views[f]?.groupCount ?? line.groupCount, opened: views[f]?.opened || null };
     })
     .sort((a, b) => (b.filename || '').localeCompare(a.filename || ''));
 }
@@ -47,8 +61,14 @@ function readViews(dir) {
 }
 function writeView(filePath, view) {
   const dir = path.dirname(filePath), views = readViews(dir), name = path.basename(filePath);
-  if (view) views[name] = view; else if (views[name]) delete views[name]; else return;
+  if (view) views[name] = { opened: views[name]?.opened, ...view }; else if (views[name]) delete views[name]; else return;
   writeJSON(viewsPath(dir), views, 2);
+}
+
+/** When a result was last opened. Kept with the views: looking never writes to a result. */
+function markOpened(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  writeView(filePath, { ...readViews(path.dirname(filePath))[path.basename(filePath)], opened: Date.now() });
 }
 
 // ── What a scan saves ────────────────────────────────────────────────────────
@@ -152,9 +172,7 @@ function deleteResult(filePath) {
 /** Which files of a result are no longer on the disk. away: drives that are not connected. */
 async function findMissing(filePath) {
   const result = loadResult(filePath), all = [...new Set(everyFile(result).filter(f => !f.out).map(f => f.path))], gone = new Set();
-  for (let i = 0; i < all.length; i += 64) await Promise.all(all.slice(i, i + 64).map(async p => {
-    try { await fs.promises.access(p); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') gone.add(p); }
-  }));
+  for (let i = 0; i < all.length; i += 64) await Promise.all(all.slice(i, i + 64).map(async p => { if (await isGone(p)) gone.add(p); }));
   // A drive that isn't connected would look as if everything on it was deleted
   const away = [...new Set([...gone].map(p => path.parse(p).root))].filter(root => !fs.existsSync(root));
   return { gone: [...gone], away };
@@ -242,4 +260,4 @@ function replaceResult(from, to, dataDir, name = to) {
   deleteResult(from); deleteChoices(dataDir, from);
 }
 
-module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, markGone, bringBack, findMissing, dropMissing, renameIn, replaceResult, deleteResult, saveChoices, saveChoicesOf, restoreChoices, loadChoices, deleteChoices };
+module.exports = { packResult, saveQuality, getResultFiles, loadResult, saveView, readViews, writeView, markOpened, everyFile, choicesPath, markGone, bringBack, findMissing, dropMissing, renameIn, replaceResult, deleteResult, saveChoices, saveChoicesOf, restoreChoices, loadChoices, deleteChoices };
