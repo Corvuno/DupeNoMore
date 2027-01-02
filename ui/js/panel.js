@@ -1,8 +1,9 @@
 'use strict';
 /* The panel: how alike, which groups, which folders, what to select. The foot under it stays: the portion, and the run.
-   Nothing here folds by itself. Only the list of folders folds, by hand; what is used less opens beside the panel */
+   Checks, folders and more filters fold open under their own name, by hand only: none of them closes another, and they stay
+   how they were left. What is open may be more than fits, so the kinds stay in sight while the rest scrolls */
 const RULE_KEYS = [['Best'], ['Largest file', 0], ['Most pixels', 1], ['Newest', 2], ['Oldest', 3], ['Shortest name', 7], ['Priority folder', 6], ['Taken first', 5], ['Taken last', 4]];
-const sideHead = (id, name) => '<button class="pane-h side" data-side="' + id + '" aria-controls="p-' + id + '" aria-expanded="false"><b>' + name + '</b><span></span>' + icon('right') + '</button>';
+const foldHead = (id, name) => '<button class="pane-h" data-fold="' + id + '" aria-controls="p-' + id + '">' + icon('right') + '<b>' + name + '</b><span></span></button>';
 function buildPanel() {
   const stops = Grouping.STOPS.map(s => '<button style="left:' + Grouping.placeOf(s.level) * 100 + '%" data-stop="' + s.level + '">' + s.name.replace(' ', '<br>') + '</button>').join('');
   $('#filters').innerHTML = `
@@ -11,30 +12,23 @@ function buildPanel() {
     <input type="range" id="level" min="0" max="1000" aria-label="How alike">
     <div class="stops">${stops}</div>
     <p id="fixed-say" class="say" hidden>The groups of this scan are fixed: it was made by an older version, or it compared files by name or content. Scan the folders again to change them.</p>
-    ${sideHead('checks', 'Checks')}
-  </section>
-  <section class="pin">
-    <div class="opts pair" id="f-kinds"></div>
-    <div class="opts pair" id="f-where"></div>
-    <div id="f-dirs"><div class="dirs-h"><button class="pane-h" id="dirs-fold" aria-controls="dirs">${icon('right')}<b>Folders</b><span></span></button><button id="dirs-all">All</button><button id="dirs-none">None</button><button id="dirs-grid" title="See which folders have files in the same groups">Overview</button></div>
-      <ul id="dirs"></ul></div>
-    ${sideHead('show', 'More filters')}
-    <div id="f-left" hidden><span></span><button data-left aria-haspopup="menu">Remove</button></div>
-  </section>
-  <section><div id="p-select">
-    <p class="say"><span>Keep one per group</span><span id="s-say"></span></p>
-    <div class="grid3" id="rules">${RULE_KEYS.map(([w], i) => '<button data-rule="' + i + '">' + w + '</button>').join('')}</div>
-    <div class="where"><span>In</span><input id="s-where" spellcheck="false" aria-label="Which files: a folder, or a name with * and ?"><button class="icon" id="s-folders" aria-haspopup="menu" aria-label="Choose a folder" title="Choose a folder">${icon('folder')}</button></div>
-    <div class="grid3" id="verbs"><button data-v="keep">${icon('tick', 'k')}Keep</button><button data-v="remove">${icon('cross', 'r')}Remove</button><button data-v="off">${icon('off')}Unselect</button><button data-v="turn">Invert</button><button data-v="lock">${icon('lock')}Lock</button><button data-v="unlock">Unlock</button></div>
-    <div class="grid2"><button data-x="rename" title="Kept files that can get a better name from a removed file">Auto-rename…</button><button data-x="disk" title="Find files that were moved or deleted since the scan">Check files on disk</button></div>
-  </div></section>`;
-  const side = (id, name, html) => { const d = document.createElement('div'); d.id = 'p-' + id; d.className = 'beside'; d.hidden = true; d.setAttribute('role', 'group'); d.setAttribute('aria-label', name); d.innerHTML = '<header><b>' + name + '</b><button class="icon" data-shut aria-label="Close" title="Close (Esc)">' + icon('cross') + '</button></header>' + html; $('#results').append(d); };
-  side('checks', 'Checks', `      ${Grouping.CHECKS.map((c, i) => `<div class="check" data-c="${i}" title="${esc(c.hint)}">
+    ${foldHead('checks', 'Checks')}
+    <div id="p-checks" hidden>
+      ${Grouping.CHECKS.map((c, i) => `<div class="check" data-c="${i}" title="${esc(c.hint)}">
         <b>${c.name}</b><div class="seg" role="group" aria-label="${c.name}">${[['must', 'Must agree'], ['on', 'Counts'], ['off', 'Off']].map(([v, w]) => `<button data-v="${v}">${w}</button>`).join('')}</div>
         <button data-only>only this</button><input type="range" data-slide min="${c.least}" max="100" aria-label="${c.name}, at least"><input type="number" data-num min="${c.least}" max="100" aria-label="${c.name}, at least, in percent"></div>`).join('')}
       <div class="agree"><span>At least</span><div class="seg" id="agree">${[1, 2, 3, 4].map(k => `<button data-v="${k}">${k}</button>`).join('')}</div><span>agree</span><button id="standard">Back to standard</button></div>
-`);
-  side('show', 'More filters', `<div class="ruler">
+    </div>
+  </section>
+  <section class="kinds">
+    <div class="opts pair" id="f-kinds"></div>
+    <div class="opts pair" id="f-where"></div>
+  </section>
+  <section>
+    <div id="f-dirs"><div class="dirs-h"><button class="pane-h" id="dirs-fold" aria-controls="dirs">${icon('right')}<b>Folders</b><span></span></button><button id="dirs-all">All</button><button id="dirs-none">None</button><button id="dirs-grid" title="See which folders have files in the same groups">Overview</button></div>
+      <ul id="dirs"></ul></div>
+    ${foldHead('show', 'More filters')}
+    <div id="p-show" hidden><div class="ruler">
       <div class="row"><span>Match of each file</span><span class="nums"><input type="number" id="f-from" min="0" max="100" aria-label="From, percent"> to <input type="number" id="f-to" min="0" max="100" aria-label="To, percent"> %</span></div>
       <div id="bars" role="group" aria-label="Files by match percentage, drag to select a range"></div>
       <div class="scale" id="bar-scale"></div>
@@ -48,18 +42,26 @@ function buildPanel() {
       <div class="line" id="l-typeMode"><span></span><div class="seg" id="f-typeMode"><button data-v="any">Any file</button><button data-v="all">All files</button></div></div>
       <div class="line"><span>Known variants</span><div class="seg" id="f-known"><button data-v="show">Show</button><button data-v="hide">Hide</button><button data-v="only">Only</button></div></div>
       <div class="line"><span></span><label class="tickline"><input type="checkbox" id="f-heavy"> Fewer pixels, but file at least <input type="number" id="f-times" min="1" max="20" step="0.1"> × larger</label></div>
-`);
+    </div>
+    <div id="f-left" hidden><span></span><button data-left aria-haspopup="menu">Remove</button></div>
+  </section>
+  <section><div id="p-select">
+    <p class="say"><span>Keep one per group</span><span id="s-say"></span></p>
+    <div class="grid3" id="rules">${RULE_KEYS.map(([w], i) => '<button data-rule="' + i + '">' + w + '</button>').join('')}</div>
+    <div class="where"><span>In</span><input id="s-where" spellcheck="false" aria-label="Which files: a folder, or a name with * and ?"><button class="icon" id="s-folders" aria-haspopup="menu" aria-label="Choose a folder" title="Choose a folder">${icon('folder')}</button></div>
+    <div class="grid3" id="verbs"><button data-v="keep">${icon('tick', 'k')}Keep</button><button data-v="remove">${icon('cross', 'r')}Remove</button><button data-v="off">${icon('off')}Unselect</button><button data-v="turn">Invert</button><button data-v="lock">${icon('lock')}Lock</button><button data-v="unlock">Unlock</button></div>
+    <div class="grid2"><button data-x="rename" title="Kept files that can get a better name from a removed file">Auto-rename…</button><button data-x="disk" title="Find files that were moved or deleted since the scan">Check files on disk</button></div>
+  </div></section>`;
   const F = () => S.f, again = top => { S.batch = null; S.next = null; if (top !== false) { S.page = 0; S.grid = false; } refilter(); draw(top !== false); Saver.soon(); };
   const level = $('#level');
   let frame = 0;
   const regroup = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; _pool = null; firstMarks(); again(false); }); };
   level.oninput = () => { S.level = Grouping.levelAt(level.value / 1000); regroup(); };
   $$('[data-stop]').forEach(b => b.onclick = () => { S.level = Number(b.dataset.stop); level.value = Grouping.placeOf(S.level) * 1000; regroup(); });
-  $$('[data-side]').forEach(b => b.onclick = () => openSide($('#p-' + b.dataset.side).hidden ? b.dataset.side : null));
-  $$('[data-shut]').forEach(b => b.onclick = () => openSide(null));
-  document.addEventListener('pointerdown', e => { if (!e.target.closest('.beside, #panel, #menu, #toast, #ask')) openSide(null); });
+  $$('[data-fold]').forEach(b => b.onclick = () => { const id = b.dataset.fold, was = S.open.includes(id); S.open = S.open.filter(x => x !== id).concat(was ? [] : id); saveLook(); drawFolds(); if (!was) bring(b, $('#p-' + id)); });
+  drawFolds();
   const scope = off => { if (S.pair) S.f = copyFilter(S.pair.from.f); setOff(off); S.batch = null; S.next = null; S.page = 0; refilter(); draw(true); Saver.soon(); };
-  $('#dirs-fold').onclick = () => { S.folders = !S.folders; saveLook(); drawDirs(); };
+  $('#dirs-fold').onclick = () => { S.folders = !S.folders; saveLook(); drawDirs(); if (S.folders) bring($('#dirs-fold'), $('#dirs')); };
   $('#dirs-all').onclick = () => scope([]); $('#dirs-none').onclick = () => scope(dirs()); $('#dirs-grid').onclick = () => S.grid ? closeGrid() : openGrid();
   $('#dirs').onclick = e => { const b = e.target.closest('[data-only-dir]'); if (b) scope(dirs().filter((d, i) => i !== Number(b.dataset.onlyDir))); };
   $('#dirs').onchange = e => { const i = e.target.dataset.dir, d = dirs()[i], off = new Set(S.off); e.target.checked ? off.delete(d) : off.add(d); scope(off); $('[data-dir="' + i + '"]')?.focus(); };
@@ -114,13 +116,14 @@ async function measured(list) {
   for (const p of Object.keys(found)) for (const f of fileAt.get(p) || []) f.quality = found[p];
   S.rev++; groups(); refilter(); $('#toast').classList.remove('on'); return true;
 }
-/* What is used less stands beside the panel, one at a time */
-function openSide(id) {
-  $$('.beside').forEach(d => { d.hidden = d.id !== 'p-' + id; }); $$('[data-side]').forEach(b => b.setAttribute('aria-expanded', b.dataset.side === id)); if (!id) return;
-  const d = $('#p-' + id), h = $('[data-side=' + id + ']').getBoundingClientRect(), panel = $('#panel').getBoundingClientRect();
-  d.style.left = panel.right + 6 + 'px'; d.style.top = Math.max(56, Math.min(h.top - 8, innerHeight - d.offsetHeight - 12)) + 'px';
+const drawFolds = () => $$('[data-fold]').forEach(b => { const on = S.open.includes(b.dataset.fold); b.setAttribute('aria-expanded', on); $('#p-' + b.dataset.fold).hidden = !on; });
+/* What was just opened comes in sight, as far as its own name stays there too. The kinds cover an end of the panel: the
+   lower one for what comes before them, the upper one for what comes after */
+function bring(head, part) {
+  const box = $('#filters'), view = box.getBoundingClientRect(), kinds = $('.kinds'), before = !!(head.compareDocumentPosition(kinds) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const over = part.getBoundingClientRect().bottom + 8 - view.bottom + (before ? kinds.offsetHeight : 0), room = head.getBoundingClientRect().top - view.top - (before ? 0 : kinds.offsetHeight);
+  if (over > 0) box.scrollTop += Math.max(0, Math.min(over, room));
 }
-const sideOpen = () => $$('.beside').some(d => !d.hidden);
 
 /* ── folders: which of the scanned ones are in the results ── */
 const parentOf = d => { const u = folder(d.replace(/[\\/]+$/, '')); return /:$/.test(u) ? u + '\\' : u; };
@@ -196,7 +199,7 @@ const segOn = (id, v) => $$('#' + id + ' button').forEach(b => { b.classList.tog
 const opt = (what, v, words, count, on) => '<button data-pick="' + what + ':' + v + '" class="' + (on ? 'on' : '') + '" aria-pressed="' + !!on + '"' + (count || on ? '' : ' data-zero') + '>' + words + ' <b>' + count.toLocaleString('en') + '</b></button>';
 
 function drawPanel() {
-  const fixed = !SCAN.live; $('#fixed-say').hidden = !fixed; $('.level').classList.toggle('fixed', fixed); $$('.level input, .level button, #p-checks input, #p-checks button:not([data-shut])').forEach(x => { x.disabled = fixed; });
+  const fixed = !SCAN.live; $('#fixed-say').hidden = !fixed; $('.level').classList.toggle('fixed', fixed); $$('.level input, .level button').forEach(x => { x.disabled = fixed; });
   const f = S.f, every = pool(), all = cut(every, f), rule = Grouping.tidy(SCAN.checks), stop = Grouping.STOPS.find(s => s.level === S.level);
   const near = Grouping.STOPS.reduce((a, b) => Math.abs(b.level - S.level) < Math.abs(a.level - S.level) ? b : a);
   $('#level-name').innerHTML = S.level === 1 ? 'Identical files' : (stop ? stop.name : 'Around ' + near.name.toLowerCase()) + '<span>' + Math.round(S.level * 100) + '% match</span>';
@@ -204,7 +207,7 @@ function drawPanel() {
   $('#level').style.setProperty('--at', Grouping.placeOf(S.level));
   $$('[data-stop]').forEach(b => b.classList.toggle('on', Number(b.dataset.stop) === S.level));
   const on = rule.on.filter(Boolean).length, std = Grouping.isStandard(rule);
-  $('[data-side=checks] span').textContent = rule.only !== null ? 'Only ' + Grouping.CHECKS[rule.only].name.toLowerCase() : 'At least ' + rule.agree + ' of ' + on + (std ? ' agree' : ', set by you'); $('[data-side=checks]').classList.toggle('set', !std);
+  $('[data-fold=checks] span').textContent = rule.only !== null ? 'Only ' + Grouping.CHECKS[rule.only].name.toLowerCase() : 'At least ' + rule.agree + ' of ' + on + (std ? ' agree' : ', set by you'); $('[data-fold=checks]').classList.toggle('set', !std);
   $$('.check').forEach(row => { const i = Number(row.dataset.c), v = Grouping.numberAt(rule, i, S.level), slide = $('[data-slide]', row), num = $('[data-num]', row);
     row.classList.toggle('off', rule.only !== null ? rule.only !== i : !rule.on[i]); $$('.seg button', row).forEach(b => { const now = b.dataset.v === (rule.must[i] ? 'must' : rule.on[i] ? 'on' : 'off'); b.classList.toggle('on', now); b.setAttribute('aria-pressed', now); });
     if (document.activeElement !== slide) slide.value = v; if (document.activeElement !== num) num.value = v;
@@ -222,7 +225,7 @@ function drawPanel() {
   $('#f-state').innerHTML = Object.entries(states).map(([k, [w, test, short]]) => [k, short || w, marks.filter(test).length]).map(([k, w, c]) => opt('state', k, w, c, f.state === k)).join('');
   if (document.activeElement !== $('#f-text')) $('#f-text').value = f.text;
   const set = [[f.from !== null || f.to !== null, 'match'], [f.count.size, 'files'], [f.state, 'selection'], [f.text.trim(), 'name'], [f.min !== null || f.max !== null, 'size'], [f.types.size, 'type'], [f.known !== 'show', 'known variants'], [f.heavy, 'fewer pixels']].filter(x => x[0]).map(x => x[1]);
-  $('[data-side=show] span').textContent = set.length ? set.join(', ') : 'match, files, name, size'; $('[data-side=show]').classList.toggle('set', !!set.length);
+  $('[data-fold=show] span').textContent = set.length ? set.join(', ') : 'match, files, name, size'; $('[data-fold=show]').classList.toggle('set', !!set.length);
   for (const [id, k] of [['#f-min', 'min'], ['#f-max', 'max']]) if (document.activeElement !== $(id)) $(id).value = f[k] ?? '';
   segOn('f-unit', f.unit); segOn('f-sizeMode', f.sizeMode); segOn('f-typeMode', f.typeMode); segOn('f-known', f.known);
   $('#l-sizeMode').hidden = f.min === null && f.max === null; $('#l-typeMode').hidden = !f.types.size;
