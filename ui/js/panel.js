@@ -199,7 +199,7 @@ const segOn = (id, v) => $$('#' + id + ' button').forEach(b => { b.classList.tog
 const opt = (what, v, words, count, on) => '<button data-pick="' + what + ':' + v + '" class="' + (on ? 'on' : '') + '" aria-pressed="' + !!on + '"' + (count || on ? '' : ' data-zero') + '>' + words + ' <b>' + count.toLocaleString('en') + '</b></button>';
 
 function drawPanel() {
-  const fixed = !SCAN.live; $('#fixed-say').hidden = !fixed; $('.level').classList.toggle('fixed', fixed); $$('.level input, .level button').forEach(x => { x.disabled = fixed; });
+  const fixed = !SCAN.live; $('#fixed-say').hidden = !fixed; $('.level').classList.toggle('fixed', fixed); $$('.level input, .level button:not([data-fold])').forEach(x => { x.disabled = fixed; });
   const f = S.f, every = pool(), all = cut(every, f), rule = Grouping.tidy(SCAN.checks), stop = Grouping.STOPS.find(s => s.level === S.level);
   const near = Grouping.STOPS.reduce((a, b) => Math.abs(b.level - S.level) < Math.abs(a.level - S.level) ? b : a);
   $('#level-name').innerHTML = S.level === 1 ? 'Identical files' : (stop ? stop.name : 'Around ' + near.name.toLowerCase()) + '<span>' + Math.round(S.level * 100) + '% match</span>';
