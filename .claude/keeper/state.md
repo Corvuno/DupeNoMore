@@ -72,6 +72,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - A new version waits beside the installed one and goes in by itself when the user starts or restarts the app, never after a crash and never with a question. Only program files are swapped; one that is damaged or doesn't start leaves the old version running (launch.js, tests/integration/update.test.js). How to put one on the user's computer: `project.md`.
 
+- File names never decide that two pictures are the same: cameras use names again, and a burst has several pictures in one second. They serve where the pictures can't be compared yet: New scan names folders left out of the scan that seem to hold copies, by name only, and adds nothing by itself (src/core/leftOut.js). Whole drives are not searched.
+
 ## Noticed, not yet raised or settled
 
 - The size and quality of a Photoshop file are taken from the small preview inside it, so it can lose from a smaller copy in Auto-select best. Not fixed; ask Kuno first.

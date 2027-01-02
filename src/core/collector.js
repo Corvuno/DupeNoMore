@@ -71,6 +71,13 @@ function passesDateFilter(stat, filters) {
   return true;
 }
 
+/** Whether the size and date of a file are within the rules. */
+function passes(stat, filters) {
+  if (filters.minSizeKB && stat.size / 1024 < filters.minSizeKB) return false;
+  if (filters.maxSizeMB > 0 && stat.size / (1024 * 1024) > filters.maxSizeMB) return false;
+  return passesDateFilter(stat, filters);
+}
+
 async function collectFiles(folders, filters, onProgress) {
   const extensions = getActiveExtensions({ filters });
   const files = [];
@@ -113,12 +120,7 @@ async function walkDir(dirPath, recursive, folder, extensions, filters, results,
       try { stat = fs.statSync(fullPath); }
       catch { continue; }
 
-      const sizeKB = stat.size / 1024;
-      const sizeMB = stat.size / (1024 * 1024);
-
-      if (filters.minSizeKB && sizeKB < filters.minSizeKB) continue;
-      if (filters.maxSizeMB && filters.maxSizeMB > 0 && sizeMB > filters.maxSizeMB) continue;
-      if (!passesDateFilter(stat, filters)) continue;
+      if (!passes(stat, filters)) continue;
 
       results.push({
         path: fullPath,
@@ -134,4 +136,4 @@ async function walkDir(dirPath, recursive, folder, extensions, filters, results,
   }
 }
 
-module.exports = { collectFiles, isExcluded };
+module.exports = { collectFiles, isExcluded, isSystemDir, passes };

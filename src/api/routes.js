@@ -34,6 +34,7 @@ const playing = require('../core/playing');
 const { check } = require('../core/scanCheck');
 const { LOOK_ONLY, run, undoRun, listRuns, runsAsText, rename, listTrash, emptyTrash, trashDir } = require('../core/actions');
 const { look } = require('../core/folderLook');
+const { leftOut, stop: stopLooking } = require('../core/leftOut');
 const hashCache  = require('../core/hashCache');
 const ignoreList = require('../core/ignoreList');
 const relations  = require('../core/relations');
@@ -102,6 +103,15 @@ router.post('/folders/look', async (req, res) => {
   if (!dir) return res.status(400).json({ error: 'path required' });
   await hashCache.ensureInit();
   res.json(await look(dir, recursive !== false, filters || {}));
+});
+
+// Folders outside the scan that seem to hold copies, by file name. A newer question ends an older one
+router.post('/folders/left-out', async (req, res) => {
+  const { folders, known, filters } = req.body || {}, isPath = p => typeof p === 'string' && path.isAbsolute(p);
+  if (!Array.isArray(folders)) return res.status(400).json({ error: 'folders required' });
+  const never = [trashDir(), configMgr.getDataDir()];
+  try { res.json(await leftOut(folders.filter(f => isPath(f?.path)), (known || []).filter(isPath), filters || {}, { never }) || { replaced: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // How much the app keeps, and where
@@ -196,6 +206,7 @@ router.get('/pick-folder', (req, res) => {
 
 // ─── Scans ───────────────────────────────────────────────────────────────────
 router.post('/scans/start', async (req, res) => {
+  stopLooking();      // the disk is for the scan now
   try {
     const config = configMgr.load(); // always fresh from disk
     const started = await scanManager.add(config, null, !!req.body?.now);     // waits its turn while another scan is going on
