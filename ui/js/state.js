@@ -4,7 +4,7 @@
 const SCAN = { files: [], pairs: [], same: [], clips: [], level: Grouping.DEFAULT, checks: null, file: null };
 const DEST = { remove: 'trash', removeTo: '', keep: 'stay', keepTo: '', by: null, tree: false, protect: [] };
 const S = {
-  level: Grouping.DEFAULT, folders: true, per: 50, page: 0, where: '', families: new Map(),
+  level: Grouping.DEFAULT, folders: true, open: [], per: 50, page: 0, where: '', families: new Map(),
   f: null, sort: 'together', size: 2, details: false, panel: true,
   picked: new Set(), aside: [], ignored: [], known: null,
   off: new Set(), grid: false, pair: null,

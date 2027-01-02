@@ -275,7 +275,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 **Acceptance Criteria:**
 - Filters on kind (identical files, similar, clips), match, number of files, name or folder (* and ? work), size, type, known variants, and large files with few pixels
 - The match filter goes by file: a file outside the percentages is left out, and the group stays with its other files as long as two are left. Files that are like each other but not like the first go on as a group of their own. The group says how many files are left out and can show them. What is left out is never in a run; ignoring or removing a group is about all of it
-- The kinds, "Same folder" and "Different folders" are always in sight. The other filters and the checks open beside the panel, so they push nothing away
+- The kinds, "Same folder" and "Different folders" are always in sight. Checks, Folders and More filters fold open in the panel under their own name, several at once. None closes another, and they stay how I left them, also after a restart. What doesn't fit scrolls; the kinds, the group count and Run stay where they are
 - The scanned folders are listed in the panel and can be folded away. Turning one off takes its files out of the results: they are not shown, counted, selected or in a run. The selection they had comes back with the folder
 - A group that has files in a folder that is off says how many and where. Groups with one file left because of that stand at the end
 - "Overview" shows how many groups each two folders share, and how many lie within one folder. A number opens those groups, with the next pair one click away, and the way back leaves filters and folders as they were
