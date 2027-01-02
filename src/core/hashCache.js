@@ -39,6 +39,7 @@ async function init() {
     )`);
     db.run('CREATE INDEX IF NOT EXISTS files_md5 ON files (md5)');
     db.run('CREATE TABLE IF NOT EXISTS quality (md5 TEXT PRIMARY KEY, version INTEGER, found TEXT)');
+    db.run('CREATE TABLE IF NOT EXISTS tails (md5 TEXT PRIMARY KEY, tail TEXT)');
     bin = fs.openSync(binPath(), fs.constants.O_RDWR | fs.constants.O_CREAT);
     binEnd = fs.fstatSync(bin).size;
     timer = setInterval(flush, 5000);
@@ -114,6 +115,14 @@ function setQuality(md5, found) {
   if (!db) return;
   try { db.run('INSERT OR REPLACE INTO quality (md5,version,found) VALUES (?,?,?)', [md5, QUALITY_VERSION, JSON.stringify(found)]); dirty = true; }
   catch (e) { console.warn('[hash_cache] quality error:', e.message); }
+}
+
+/** The code of the last piece of a file (remains.js), by its exact-copy code: '' when that piece says nothing, null when unknown. */
+function getTail(md5) { try { return db ? row('SELECT tail FROM tails WHERE md5=?', [md5])?.tail ?? null : null; } catch { return null; } }
+function setTail(md5, tail) {
+  if (!db) return;
+  try { db.run('INSERT OR REPLACE INTO tails (md5,tail) VALUES (?,?)', [md5, tail]); dirty = true; }
+  catch (e) { console.warn('[hash_cache] tail error:', e.message); }
 }
 
 /** Drop fingerprints that no row points to any more, once they take up most of the file. */
@@ -201,4 +210,4 @@ function stats() {
   return { count: row('SELECT COUNT(*) AS n FROM files', []).n, bytes: binEnd };
 }
 
-module.exports = { has, knows, moveTo, timelinesDir, ensureInit, get, set, getQuality, setQuality, compact, forget, clear, close, stats, codeOf, pathsOf };
+module.exports = { has, knows, moveTo, timelinesDir, ensureInit, get, set, getQuality, setQuality, getTail, setTail, compact, forget, clear, close, stats, codeOf, pathsOf };

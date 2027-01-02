@@ -15,7 +15,7 @@ const S = {
 const freshChoices = () => ({ marks: {}, own: {}, ruled: {}, rule: '', locked: new Set(), out: [], done: [], left: [], history: [] });
 Object.assign(S, freshChoices());
 const emptyFilter = () => ({ kinds: new Set(), from: null, to: null, count: new Set(), text: '', state: null,
-  min: null, max: null, unit: 'MB', sizeMode: 'any', types: new Set(), typeMode: 'any', heavy: false, times: 1.5, known: 'show', where: null, only: null });
+  min: null, max: null, unit: 'MB', sizeMode: 'any', types: new Set(), typeMode: 'any', heavy: false, times: 1.5, known: 'show', where: null, only: null, lost: false });
 S.f = emptyFilter();
 const copyFilter = f => ({ ...f, kinds: new Set(f.kinds), count: new Set(f.count), types: new Set(f.types) });
 
@@ -117,7 +117,11 @@ function within(list, sees, done = doneLists()) {
   }
   return out;
 }
+/* Files that can't be opened and have no whole copy here: a list of their own, never between the groups */
+const lostOnes = () => SCAN.live ? Grouping.lost(SCAN) : [];
+const lostGroups = () => Grouping.toDo(lostOnes().map(([f, ...same]) => ({ id: 'lost' + f.path, source: f.path, source_info: f, matches: same.map(x => ({ ...x, md5_match: true, score: 1 })), alsoLike: [], clips: [], confidenceLabel: 'one', isOne: true, lost: true })), paths, { aside: S.aside.map(a => a.paths), out: S.out.map(o => o.paths), done: S.done });
 function everything() {
+  if (S.f.lost) return lostGroups();
   const list = Grouping.toDo(groups(), paths, { aside: S.aside.map(a => a.paths), out: S.out.map(o => o.paths), done: S.done });
   // What is left of a group when the rest was ignored or is gone from the disk
   const inGroup = S.left.length ? new Set(groups().flatMap(paths)) : null;
@@ -128,12 +132,12 @@ function everything() {
 function dropFiles(gone) {
   const g0 = new Set(gone), hit = inAll().filter(g => paths(g).some(p => g0.has(p)));
   setOut(gone, true); gone.forEach(p => S.picked.delete(p));
-  hit.forEach(g => { const rest = paths(g).filter(p => !g0.has(p)); if (rest.length < 2) S.left.push(rest[0] || null); }); _pool = null;
+  hit.filter(g => !g.lost).forEach(g => { const rest = paths(g).filter(p => !g0.has(p)); if (rest.length < 2) S.left.push(rest[0] || null); }); _pool = null;
 }
 /* Groups with one file left, or none. Of some the other files are only in folders that are off */
 const isAway = g => !!g.isOne && !!g.away;
-const gone = () => pool().filter(g => g.isOne && !g.away).length + S.left.filter(p => !p).length;
-const leftOver = () => gone() + pool().filter(isAway).length;
+const gone = () => S.f.lost ? 0 : pool().filter(g => g.isOne && !g.away).length + S.left.filter(p => !p).length;
+const leftOver = () => S.f.lost ? 0 : gone() + pool().filter(isAway).length;
 /* Takes them out; with all, also those with files in folders that are off, as a whole. Gives the way back */
 function clearLeft(all) {
   const left = S.left, more = all ? pool().filter(isAway).map(g => ({ paths: paths(wholeOf(g)) })) : [];
@@ -340,7 +344,7 @@ const RULES = [
   ['Photo taken last', top1(f => taken(f) ?? -1)], ['Photo taken first', top1(f => -(taken(f) ?? 9e15))],
   ['From the folder highest in the list', top1(f => -(f.folderIndex ?? 99))], ['Shortest name', top1(f => -base(f.path).length)],
 ];
-const PICK = { best: set => AutoSelect.best(set), same: set => AutoSelect.named(set, set[0]), ...Object.fromEntries(RULES.map(([, f], i) => ['r' + i, f])) };
+const PICK = { best: set => AutoSelect.best(set), same: set => AutoSelect.named(set, set[0]), ...Object.fromEntries(RULES.map(([, f], i) => ['r' + i, set => f(AutoSelect.sound(set))])) };
 /* Byte for byte copies are settled from the start. After regrouping every rule goes again over what it was used on: a
    group that fell apart could be left without a file to keep */
 function firstMarks() {
@@ -369,13 +373,16 @@ function plan(list) {
     out.protect.push(...go.filter(f => !gone.has(f)));
     real.forEach(f => { out.remove.push({ ...f, how: howFor(g) }); });
     if (go.length) out.by[kindFor(g)] += real.length;
-    if (real.length === files.length && !files.every(f => longerStays(g, f.path))) out.none.push(g);
+    // Keeping only a damaged file is keeping nothing
+    const good = files.some(f => !f.unopened) ? files.filter(f => !f.unopened) : files;
+    if (real.length && good.every(f => gone.has(f)) && !files.every(f => longerStays(g, f.path))) out.none.push(g);
     out.stay.push(...files.filter(f => !gone.has(f)));
   }
   out.bytes = out.remove.reduce((a, f) => a + (f.size || 0), 0);
   out.acts = out.remove.filter(f => f.how !== 'nothing').length + (S.dest.keep === 'move' ? out.stay.filter(f => !staysPut(f)).length : 0);
   return out;
 }
+const noneWords = list => list.some(g => filesOf(g).some(f => f.unopened && markOf(f.path) !== 'remove')) ? 'No undamaged file kept' : 'All files removed';
 const kindFor = g => g.isBatch || g.isOne ? 'alike' : kindOf(g);
 const howFor = g => S.dest.by ? S.dest.by[kindFor(g)] : S.dest.remove;
 
@@ -497,6 +504,7 @@ function leavePair() { const was = S.pair.from; S.f = copyFilter(was.f); setOff(
 function active() {
   const f = S.f, out = [], put = (words, off) => out.push([words, off]);
   if (f.kinds.size) put([...f.kinds].map(k => ({ same: 'Identical files', alike: 'Similar', clip: 'Clips' })[k]).join(', '), () => f.kinds.clear());
+  if (f.lost) put("Can't be opened", () => { f.lost = false; });
   if (f.from !== null || f.to !== null) put((f.from ?? 0) + ' to ' + (f.to ?? 100) + '% match', () => { f.from = f.to = null; });
   if (f.count.size) put([...f.count].map(c => COUNT_NAMES[c]).join(', '), () => f.count.clear());
   if (f.text.trim()) put('“' + f.text.trim() + '”', () => { f.text = ''; });

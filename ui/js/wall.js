@@ -16,7 +16,7 @@ function tile(f, g) {
   let t = tiles.get(key);
   if (!t) {
     t = document.createElement('figure'); t.className = 'tile'; t.dataset.p = f.path; t.tabIndex = -1;
-    t.innerHTML = '<div class="pic"><img decoding="async" alt="' + esc(base(f.path)) + '" src="' + imgOf(f.path, 'wall', at) + '">' + (at ? '<span class="moment">at ' + clock(at) + '</span>' : '') + '</div><figcaption></figcaption>';
+    t.innerHTML = '<div class="pic">' + (f.unopened ? noPicture(f.path).outerHTML : '<img decoding="async" alt="' + esc(base(f.path)) + '" src="' + imgOf(f.path, 'wall', at) + '">') + (at ? '<span class="moment">at ' + clock(at) + '</span>' : '') + '</div><figcaption></figcaption>';
     tiles.set(key, t);
   }
   return t;
@@ -119,16 +119,16 @@ const relearn = async () => { const file = SCAN.file; if (file) knowNow((await A
 function sheet(g, rows) {
   const s = document.createElement('section'), files = filesOf(g), a = shares(g.matches), lo = Math.min(...a), hi = Math.max(...a);
   s.className = 'sheet'; s.dataset.g = g.source;
-  const how = g.isBatch ? 'viewed separately' : isClip(g) ? 'Clips and their longer video' : isSame(g) ? 'Identical files' : a.length ? (!lo ? 'Up to ' + hi : lo === hi ? lo : lo + ' to ' + hi) + '% match' : g.isOne ? (g.away ? '' : 'the other files are gone') : 'Merged manually';
+  const how = g.isBatch ? 'viewed separately' : isClip(g) ? 'Clips and their longer video' : isSame(g) ? 'Identical files' : a.length ? (!lo ? 'Up to ' + hi : lo === hi ? lo : lo + ' to ' + hi) + '% match' : g.lost ? 'no undamaged copy in this scan' : g.isOne ? (g.away ? '' : 'the other files are gone') : 'Merged manually';
   const near = g.alsoLike.length + g.clips.length, can = canMark(g), inDirs = dirsOf(g), off = g.away ? dirsOf(g.full).filter(d => S.off.has(d)) : [], several = inDirs.length > 1, here = files.length > 1 && dirs().length > 1 && !several, B = (d, w, t = '') => '<button data-g-do="' + d + '"' + (t ? ' title="' + t + '"' : '') + '>' + w + '</button>';
   s.innerHTML = '<header><span class="how">' + files.length + (files.length === 1 ? (isClip(g) ? ' video' : ' file') : isClip(g) ? ' videos' : ' files') + '<em>' + how + '</em>' + (g.variants ? '<em>' + n(g.variants, 'variant') + '</em>' : '') + (here ? '<em title="' + esc(inDirs[0]) + '">' + esc(dirName(inDirs[0])) + '</em>' : several ? '<em class="apart" title="' + esc(inDirs.join('\n')) + '">' + inDirs.length + ' folders</em>' : '') + '</span>'
     + (g.away ? '<span class="away" title="' + esc(off.join('\n')) + '">' + 'Off: ' + g.away + ' more in ' + (off.length === 1 ? esc(dirName(off[0])) : off.length + ' folders') + '</span>' : '')
-    + (g.isOne ? '<button class="rm1" data-g-do="drop" title="Take this group out of this scan. The file stays where it is">Remove group</button>' : '')
+    + (g.isOne && !g.lost ? '<button class="rm1" data-g-do="drop" title="Take this group out of this scan. The file stays where it is">Remove group</button>' : '')
     + (leftOut(g) ? '<button class="like" data-g-do="whole" title="Files the match filter leaves out. Show the whole group">' + leftOut(g) + ' more in this group</button>' : '')
     + (near ? '<button class="like" data-g-do="like">' + near + ' similar elsewhere</button>' : '')
     + (g.isBatch ? '' : '<span class="g-tools">' + B('best', 'Best') + B('off', 'Unselect') + B('later', 'Ignore group', 'Hide this group. Restore it under Exceptions') + B('only', 'View group', 'Show only this group') + (can && files.length > 1 ? '<i></i><span>Mark all as</span><button class="as" data-g-do="as" aria-haspopup="menu">Mark all as' + icon('down') + '</button>' + B('duplicate', 'Duplicates', 'Mark all as duplicates, in every scan') + B('variant', 'Variants', 'Mark all as variants, in every scan') + B('unrelated', 'Not related', 'Mark all as not related, in every scan') : '') + '<button class="icon" data-g-do="more" aria-haspopup="menu" title="More" aria-label="More for this group">' + icon('dots') + '</button></span>') + '</header>';
   if (isCollapsed(g)) { s.classList.add('shut'); return s; }
-  const px = files.map(f => (f.width || 0) * (f.height || 0)), sizes = files.map(f => Math.round((f.size || 0) / 5120)), worth = quality(g), why = worth.length ? AutoSelect.why(files) : '';
+  const px = files.map(f => (f.width || 0) * (f.height || 0)), sizes = files.map(f => Math.round((f.size || 0) / 5120)), worth = quality(g), why = worth.length ? AutoSelect.why(AutoSelect.sound(files)) : '';
   for (const [list, h] of rows) {
     const r = document.createElement('div'); r.className = 'pics';
     for (const f of list) {
@@ -136,7 +136,7 @@ function sheet(g, rows) {
       t.style.width = w + 8 + 'px'; $('.pic', t).style.height = h + 8 + 'px'; t.dataset.w = w < 170 ? 's' : w < 385 ? 'm' : 'l'; t.classList.toggle('clip', !!f.seconds);
       const date = madeOn(f) ? new Date(madeOn(f)).toLocaleDateString('sv') : '', takenOn = f.exif_date ? String(f.exif_date).slice(0, 10) : '', odd = takenOn && date && Math.abs(Date.parse(takenOn) - madeOn(f)) > 30 * 864e5;
       const differs = (all, v) => new Set(all).size > 1 ? v === Math.max(...all) ? 'more' : 'less' : '';
-      const alike = Grouping.percent(f), facts = f.seconds ? ['<span>' + icon('play') + (f.clip ? 'from ' + clock(f.clip.start) + ', ' + clock(f.clip.seconds) + ' long' : clock(f.seconds) + ' long') + '</span>', '<span>' + mb(f.size) + '</span>']
+      const alike = Grouping.percent(f), facts = f.unopened ? ['<span>' + (f.lost ? 'Damaged, first ' + mb(f.lost) + ' missing' : "Can't be opened") + '</span>', '<span>' + mb(f.size) + '</span>'] : f.seconds ? ['<span>' + icon('play') + (f.clip ? 'from ' + clock(f.clip.start) + ', ' + clock(f.clip.seconds) + ' long' : clock(f.seconds) + ' long') + '</span>', '<span>' + mb(f.size) + '</span>']
         : [...(f.width ? ['<span class="' + differs(px, px[i]) + '">' + f.width + '×' + f.height + '</span>'] : []), '<span class="' + differs(sizes, sizes[i]) + '">' + mb(f.size) + '</span>', ...(worth[i] && w > 200 ? ['<span class="' + (worth[i] === 'best quality' ? 'more' : 'less') + '">' + (why && w < 260 && worth[i] === 'best quality' ? 'best' : worth[i]) + '</span>' + (why && worth[i] === 'best quality' ? '<span class="why">' + why + '</span>' : '')] : [])];
       const A = (d, ic, word, tip, cls = '') => '<button data-do="' + d + '" tabindex="-1" class="' + cls + '" title="' + tip + '" aria-label="' + tip + '">' + icon(ic) + '<span>' + word + '</span></button>';
       $('figcaption', t).innerHTML = '<div class="c1"><button class="mk" data-do="mark" tabindex="-1"></button>' + longName(f.path) + '</div>'
@@ -151,10 +151,11 @@ function sheet(g, rows) {
 }
 const clock = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
 function quality(g) {
-  if (isClip(g)) return []; const files = filesOf(g); if (!files.every(f => f.quality && !unmeasured(f)) || (g.isBatch && files.length > 1)) return [];
+  if (isClip(g)) return []; const all = filesOf(g), files = AutoSelect.sound(all); if (!files.every(f => f.quality && !unmeasured(f)) || (g.isBatch && files.length > 1)) return [];
   const held = AutoSelect.holds(files), top = Math.max(...held);
   if (top - Math.min(...held) <= .05) return [];
-  return held.map(h => top - h < .01 ? 'best quality' : top - h <= AutoSelect.NO_LESS ? 'equal quality' : top - h <= 2 ? 'slightly lower' : 'lower quality');
+  const words = held.map(h => top - h < .01 ? 'best quality' : top - h <= AutoSelect.NO_LESS ? 'equal quality' : top - h <= 2 ? 'slightly lower' : 'lower quality');
+  return all.map(f => words[files.indexOf(f)]);
 }
 
 /* Marks only: nothing moves, nothing is rebuilt */

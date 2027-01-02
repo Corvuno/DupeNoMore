@@ -103,5 +103,5 @@ document.addEventListener('error', e => {
   if (box.tagName === 'VIDEO') { box.muted = true; box.preload = 'metadata'; box.src = '/api/stream?path=' + encodeURIComponent(p); box.onerror = () => { const s = noPicture(p); box.replaceWith(s); }; }
   img.replaceWith(box.tagName === 'VIDEO' ? box : noPicture(p));
 }, true);
-const noPicture = p => { const s = document.createElement('span'); s.className = 'nopic'; s.dataset.p = p; s.textContent = (ReviewFilters.extOf(p) || 'file').toUpperCase(); if (SCAN.missing?.has(p)) notThere(s); return s; };
+const noPicture = p => { const s = document.createElement('span'); s.className = 'nopic'; s.dataset.p = p; s.textContent = fileOf(p).unopened ? "Can't be opened" : (ReviewFilters.extOf(p) || 'file').toUpperCase(); if (SCAN.missing?.has(p)) notThere(s); return s; };
 const notThere = s => { s.textContent = 'Not found on disk'; s.classList.add('gone'); };

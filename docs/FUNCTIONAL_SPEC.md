@@ -120,12 +120,14 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - iPhone photos (HEIC), BMP and camera RAW files are compared like any other picture
 - A file that could not be opened while many others were is tried again after them, on its own
 - Files that could not be opened are counted and named after the scan; exact copies of them are still found
+- A damaged file that lost its start is recognised as the rest of a whole one, also when its name differs, and stands in the group of that whole one
 
 **Solution:**
 - Every picture gets one fingerprint: a small grey version plus up to 128 described details. Shared details tell how one picture lies on top of another; what overlaps is compared and gives the score
 - A video is compared as twelve pictures spread over its length (needs ffmpeg)
 
 **Known limits:**
+- A damaged file is only recognised when what is left of it is the same, byte for byte, as the end of the whole file. A whole copy that was saved again doesn't count
 - Nearly plain pictures and soft gradients have too little detail to recognise after a strong crop
 
 ---
@@ -266,6 +268,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 - Groups that hold similar pictures stand together and can be viewed as one. Six other ways to sort
 - 25, 50, 100 or 250 groups a page, or all
 - A video shows a still and its length. A clip shows the moment it has in the longer video
+- A damaged file stands last in its group and says how much of its start is missing
 - "View group" shows one group alone, and the button on similar groups shows only those. Both have "Back to all groups" at the top, and Esc; the filters are as they were before
 - With several scanned folders, each group says which folder it is in or how many, and each picture says in which. Subfolders count as part of the folder that was scanned
 - The button on similar groups opens a box with those groups in it. There they can be viewed together, marked, or compared. Similar files that are in no group, and clips, have their own row
@@ -279,6 +282,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 - The scanned folders are listed in the panel and can be folded away. Turning one off takes its files out of the results: they are not shown, counted, selected or in a run. The selection they had comes back with the folder
 - A group that has files in a folder that is off says how many and where. Groups with one file left because of that stand at the end
 - "Overview" shows how many groups each two folders share, and how many lie within one folder. A number opens those groups, with the next pair one click away, and the way back leaves filters and folders as they were
+- "Can't be opened" lists the files that could not be opened and have no whole copy in the scan. They stand apart from the groups and are in no run unless this list is open
 - Filters on what is selected: nothing, anything, all kept, all removed, more than one kept
 - Every filter shows how many groups it would leave, and what is on can be taken off one by one or all together
 - Marking a file doesn't make its group disappear; the portion changes when a filter does
@@ -289,6 +293,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 
 **Acceptance Criteria:**
 - Best, Largest file, Most pixels, Newest, Oldest, Shortest name, Priority folder, Taken first and Taken last keep one file per group shown and set the others to Remove. They leave alone what I set myself
+- Best and the other rules never keep a damaged file beside one that opens. A group where only damaged files would stay is named before a run, like a group where nothing stays
 - Taking Keep off a file changes that file only. Nothing else is kept in its place until I use a rule again
 - Of identical files, the one whose name says something is kept, before one that is named with a code or numbers. A date counts as a good name
 - Keep, Remove, Unselect, Invert, Lock and Unlock work on all files shown, or on those in a folder or with a name. A folder is that folder alone, not the ones above or in it. \* and ? work in names and in folders, also in a part of a path; a folder with \\\* behind it takes in what is below it

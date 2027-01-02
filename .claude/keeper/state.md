@@ -30,6 +30,8 @@ The overview every conversation starts from. One screen; what is no longer true 
 
 - The finding comes first and has to be trusted: a picture is in a group only when it resembles the whole group, and one that also fits elsewhere is shown there, never settled silently. A change to the matching is measured on the large proof before it lands, because small sets hide big wrong groups.
 
+- A file that can't be opened is looked at by its bytes: when it is the rest of a whole file it belongs to that file's group, and no rule keeps it beside a file that opens. Without a whole copy it is no group but stands in a list of its own, because it may be all that is left of the picture (remains in src/core/matcher.js).
+
 - A scan saves what every check found, and everything about the checks is set on the results: which must agree, which count and which are off, the number each has to reach, how many must agree. "Must agree" instead of a first and second place, because with places two weak checks still outvote a strong one. The big slider moves all those numbers together, so it shows what it adjusts. Marks a user gave go by the standard settings, so they never wander.
 
 - Best keeps the file that holds the most of the picture, measured in the scan, not the most pixels. A change to it is measured on versions of public pictures first (the quality proof in tests/proof). It can't tell an enlargement by AI from a picture that really has that detail; that is accepted. A file that shows only a part of the picture loses to the whole one, by how much is missing: the saved pairs know that. Of moving pictures a shorter one loses in the same way; how smoothly it moves doesn't count. Length says nothing between a moving and a still one.
