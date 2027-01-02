@@ -1,6 +1,6 @@
 {
   "name": "dupenomore",
-  "version": "2.9.102.1223",
+  "version": "2.9.102.1434",
   "description": "Local duplicate image finder with web UI",
   "main": "src/server.js",
   "scripts": {

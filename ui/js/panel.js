@@ -23,6 +23,7 @@ function buildPanel() {
   <section class="kinds">
     <div class="opts pair" id="f-kinds"></div>
     <div class="opts pair" id="f-where"></div>
+    <div class="line" id="l-damaged" hidden><span></span><div class="seg" id="f-damaged" role="group" aria-label="Damaged images">${[['show', 'Show'], ['hide', 'Hide'], ['only', 'Only']].map(([v, w]) => `<button data-v="${v}">${w}</button>`).join('')}</div></div>
   </section>
   <section>
     <div id="f-dirs"><div class="dirs-h"><button class="pane-h" id="dirs-fold" aria-controls="dirs">${icon('right')}<b>Folders</b><span></span></button><button id="dirs-all">All</button><button id="dirs-none">None</button><button id="dirs-grid" title="See which folders have files in the same groups">Overview</button></div>
@@ -86,7 +87,7 @@ function buildPanel() {
     again(); $('[data-pick="' + b.dataset.pick + '"]')?.focus();
   });
   const seg = (id, key) => $$('#' + id + ' button').forEach(b => b.onclick = () => { F()[key] = b.dataset.v; again(); });
-  seg('f-unit', 'unit'); seg('f-sizeMode', 'sizeMode'); seg('f-typeMode', 'typeMode'); seg('f-known', 'known');
+  seg('f-unit', 'unit'); seg('f-sizeMode', 'sizeMode'); seg('f-typeMode', 'typeMode'); seg('f-known', 'known'); seg('f-damaged', 'damaged');
   const number = (id, key) => { $(id).oninput = e => { F()[key] = e.target.value === '' ? null : Number(e.target.value); again(); }; };
   $('#f-from').onchange = e => { F().from = e.target.value === '' ? null : Number(e.target.value); again(); };
   $('#f-to').onchange = e => { F().to = e.target.value === '' ? null : Number(e.target.value); again(); };
@@ -225,6 +226,8 @@ function drawPanel() {
   $('#f-kinds').innerHTML = [['same', 'Identical files'], ['alike', 'Similar'], ['clip', 'Clips']].filter(([k]) => all.some(g => kindOf(g) === k) || f.kinds.has(k)).map(([k, w]) => opt('kinds', k, w, kinds.filter(g => kindOf(g) === k).length, f.kinds.has(k))).join('') + lostButton();
   const wheres = all.filter(g => passes(g, f, 'where') && !g.isOne), apart = wheres.filter(g => dirsOf(g).length > 1).length;
   $('#f-where').hidden = dirs().length < 2; $('#f-where').innerHTML = opt('where', 'same', 'Same folder', wheres.length - apart, f.where === 'same') + opt('where', 'diff', 'Different folders', apart, f.where === 'diff');
+  const hurt = f.lost ? 0 : every.reduce((k, g) => k + filesOf(g).filter(x => x.unopened).length, 0);
+  $('#l-damaged').hidden = !hurt; $('#l-damaged span').textContent = 'Damaged images ' + hurt.toLocaleString('en'); segOn('f-damaged', f.damaged);
   drawBars(every);
   if (document.activeElement !== $('#f-from')) $('#f-from').value = f.from ?? ''; if (document.activeElement !== $('#f-to')) $('#f-to').value = f.to ?? '';
   $('#f-count').innerHTML = [['1', '0 or 1'], ['2', '2'], ['3-5', '3-5'], ['6+', '6+']].map(([k, w]) => opt('count', k, w, k === '1' ? counts.filter(g => g.isOne).length + S.left.filter(p => !p).length : counts.filter(g => inCount[k](filesOf(g).length)).length, f.count.has(k))).join('');

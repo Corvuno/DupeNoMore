@@ -15,7 +15,7 @@ const S = {
 const freshChoices = () => ({ marks: {}, own: {}, ruled: {}, rule: '', locked: new Set(), out: [], done: [], left: [], history: [] });
 Object.assign(S, freshChoices());
 const emptyFilter = () => ({ kinds: new Set(), from: null, to: null, count: new Set(), text: '', state: null,
-  min: null, max: null, unit: 'MB', sizeMode: 'any', types: new Set(), typeMode: 'any', heavy: false, times: 1.5, known: 'show', where: null, only: null, lost: false });
+  min: null, max: null, unit: 'MB', sizeMode: 'any', types: new Set(), typeMode: 'any', heavy: false, times: 1.5, known: 'show', where: null, only: null, lost: false, damaged: 'show' });
 S.f = emptyFilter();
 const copyFilter = f => ({ ...f, kinds: new Set(f.kinds), count: new Set(f.count), types: new Set(f.types) });
 
@@ -163,17 +163,24 @@ const heavier = (g, times) => { const a = filesOf(g), px = f => (f.width || 0) *
    stays. A file's match is with the first one of its group. Files that are not like the first but are like each
    other go on as a group of their own, so nothing alike enough disappears. whole: the group as it is without the filter */
 let _cut = { of: null };
-function cut(list, { from, to }) {
-  if (from === null && to === null) return list;
-  const id = from + ' ' + to + ' ' + S.rev; if (_cut.of === list && _cut.id === id) return _cut.list;
-  const view = SCAN.live ? Grouping.viewer(SCAN) : null;
-  return (_cut = { of: list, id, list: list.flatMap(g => cutGroup(g, from ?? 0, to ?? 100, view)) }).list;
+function cut(list, { from, to, damaged, lost }) {
+  const hide = damaged === 'hide' && !lost, byMatch = from !== null || to !== null; if (!hide && !byMatch) return list;
+  const id = from + ' ' + to + ' ' + hide + ' ' + S.rev; if (_cut.of === list && _cut.id === id) return _cut.list;
+  const view = SCAN.live ? Grouping.viewer(SCAN) : null, seen = hide ? list.flatMap(soundOnly) : list;
+  return (_cut = { of: list, id, list: byMatch ? seen.flatMap(g => cutGroup(g, from ?? 0, to ?? 100, view)) : seen }).list;
+}
+/* A group without its damaged files. With fewer than two others there is nothing left to compare */
+const hasDamaged = g => filesOf(g).some(f => f.unopened);
+function soundOnly(g) {
+  if (!hasDamaged(g)) return [g];
+  const stay = filesOf(g).filter(f => !f.unopened); if (stay.length < 2) return [];
+  return [{ ...g, source: stay[0].path, source_info: stay[0], matches: stay.slice(1), whole: g, files: null, least: undefined }];
 }
 function cutGroup(g, from, to, view) {
   const inside = m => { const k = Grouping.percent(m); return k !== null && k >= from && k <= to; };
   const all = filesOf(g), out = [];
   // Files that were put in by hand have no percentage. They stay with the first one
-  const put = (source_info, matches, more) => { out.push({ ...g, source: source_info.path, source_info, matches, whole: g, files: null, least: undefined, ...more }); };
+  const put = (source_info, matches, more) => { out.push({ ...g, source: source_info.path, source_info, matches, whole: g.whole || g, files: null, least: undefined, ...more }); };
   const near = g.matches.filter(inside), by = g.matches.filter(m => Grouping.percent(m) === null);
   if (near.length && near.length + by.length === g.matches.length) return [g];
   if (near.length) put(all[0], g.matches.filter(m => near.includes(m) || by.includes(m)));
@@ -205,6 +212,7 @@ const TESTS = {
   heavy: (g, f) => !f.heavy || heavier(g, f.times),
   where: (g, f) => !f.where || (!g.isOne && (f.where === 'same') === (dirsOf(g).length < 2)),
   only: (g, f) => !f.only || f.only.has(wholeOf(g).source),
+  damaged: (g, f) => f.damaged !== 'only' || f.lost || hasDamaged(g),
   known: (g, f) => f.known === 'show' || (f.known === 'only') === !!g.variants,
 };
 /* A part of the name or of the folder, * and ? work */
@@ -505,6 +513,7 @@ function active() {
   const f = S.f, out = [], put = (words, off) => out.push([words, off]);
   if (f.kinds.size) put([...f.kinds].map(k => ({ same: 'Identical files', alike: 'Similar', clip: 'Clips' })[k]).join(', '), () => f.kinds.clear());
   if (f.lost) put("Can't be opened", () => { f.lost = false; });
+  if (f.damaged !== 'show' && !f.lost) put('Damaged images: ' + (f.damaged === 'only' ? 'only' : 'hidden'), () => { f.damaged = 'show'; });
   if (f.from !== null || f.to !== null) put((f.from ?? 0) + ' to ' + (f.to ?? 100) + '% match', () => { f.from = f.to = null; });
   if (f.count.size) put([...f.count].map(c => COUNT_NAMES[c]).join(', '), () => f.count.clear());
   if (f.text.trim()) put('“' + f.text.trim() + '”', () => { f.text = ''; });

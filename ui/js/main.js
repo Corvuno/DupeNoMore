@@ -17,8 +17,9 @@ function go(where, quiet) {
 function drawBar() {
   const k = SCAN.file ? pool().length : 0, pill = $('#pill'), s = Scan.now, live = s && Scan.isLive(s), pct = s ? Math.round(Scan.part(s) * 100) : 0;
   $('#review').textContent = !SCAN.file ? 'Review' : k ? 'Review ' + n(k, 'group') : live && Scan.mine(s) ? 'Review' : 'All done'; $('#review').disabled = !SCAN.file && !Scans.last();
-  const words = Scan.down ? 'App not running' : !s ? (Queue.waiting.length ? 'Queue waiting' : '') : live ? (s.status === 'paused' ? 'Paused at ' + pct + '%' : 'Scanning ' + pct + '%') : s.canContinue ? (s.status === 'error' ? 'Scan failed' : 'Continue scan') : s.status === 'done' && !Scan.known.has(s.id) ? 'Scan done' : Queue.waiting.length ? 'Queue waiting' : '';
-  pill.hidden = !words; pill.innerHTML = words + (live && !Scan.down ? '<i style="width:' + pct + '%"></i>' : '');
+  const words = Scan.down ? 'App not running' : !s ? ('') : live ? (s.status === 'paused' ? 'Paused at ' + pct + '%' : 'Scanning ' + pct + '%') : s.canContinue ? (s.status === 'error' ? 'Scan failed' : 'Continue scan') : s.status === 'done' && !Scan.known.has(s.id) ? 'Scan done' : '';
+  const wait = Scan.down ? 0 : Queue.ahead().length, also = wait + ' waiting';
+  pill.hidden = !words && !wait; pill.innerHTML = (!wait ? words : !words || words === 'Continue scan' ? 'Queue, ' + also : words + ', ' + also) + (live && !Scan.down ? '<i style="width:' + pct + '%"></i>' : '');
   drawScanName(); $('#rem-count').textContent = S.aside.length + S.ignored.length || '';
 }
 function drawScanName() {
@@ -67,16 +68,17 @@ $('#theme').innerHTML = icon('theme'); $('#theme').onclick = () => setTheme(docu
 Object.assign(S, kept.get('dnm-view', {})); Object.assign(S.dest, kept.get('dnm-dest', {}));
 buildPanel(); wireWall(); refilter();
 async function start() {
-  const scans = await API.getScans(), asked = location.hash.slice(1), last = Where.get(); scans.forEach(s => Scan.all.set(s.id, s));
+  const [scans, queue] = await Promise.all([API.getScans(), API.get('/queue')]), asked = location.hash.slice(1), last = Where.get(); scans.forEach(s => Scan.all.set(s.id, s)); Queue.set(queue);
   WS.connect(); API.get('/health').then(h => { $('#only-looks').hidden = !h.lookOnly; }).catch(() => {});
   await Scans.load();
   const newest = Scans.list.filter(s => s.file && !s.scan), was = Scans.list.find(s => s.file && s.file === last.file), broke = scans.filter(s => s.canContinue).sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))[0], live = Scan.live();
   const other = PAGES[asked] && asked !== 'run' && asked !== 'cleanup' ? asked : null;
-  // A running scan first, else the result that was open or the scan that broke off, whichever was last
+  // A running scan first, else the scan page when the app was closed there with work left, else the result that was open or the scan that broke off, whichever was last
   const file = was && !(live && last.view !== 'results') ? was.file : live ? null : newest[0]?.file;
   if (file) await Scans.open(file, { stay: true }); else takeAside(await API.get('/ignore'));
   if (other) return go(other);
   if (live && last.view !== 'results') return go('run');
+  if (last.view === 'run' && (broke || Queue.waiting.length)) { Scan.shown = broke?.id; return go('run'); }
   if (broke && !(was && (last.at || 0) > (broke.finishedAt || 0))) { Scan.shown = broke.id; return go('run'); }
   go(file ? 'results' : 'new');
 }

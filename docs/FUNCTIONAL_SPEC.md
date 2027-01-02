@@ -220,6 +220,8 @@ Terms are explained in plain language on first use. Technical terms that appear 
 **Acceptance Criteria:**
 - While a scan runs or is paused, New scan adds to the queue. The scan keeps the folders and rules it was given then
 - The page of the running scan shows what waits and how the scans before it ended. Waiting scans can be dragged into another order or removed
+- The top bar says how many scans wait, such as "Queue, 2 waiting", and opens that page. The page with all scans lists them at the top too, each with "Start now" where the other scans have "Open" or "Continue"
+- When the application was closed on the page of the scan with scans left to do, it opens there again
 - When a scan is done, fails or is discarded, the next one starts by itself. A failed one stays in sight with its reason and Continue
 - Nothing starts while a scan is paused, after "Stop", or when the application was closed: continuing a scan, adding to the queue, or "Start queue" sets it going again. Starting another scan meanwhile doesn't
 - When the application itself crashes during a scan, the queue goes on by itself: first the scans that waited, then the one that was running, from where it was. If it crashes that scan again without getting further, the scan stays in sight with the reason and Continue
@@ -291,6 +293,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 - The scanned folders are listed in the panel and can be folded away. Turning one off takes its files out of the results: they are not shown, counted, selected or in a run. The selection they had comes back with the folder
 - A group that has files in a folder that is off says how many and where. Groups with one file left because of that stand at the end
 - "Overview" shows how many groups each two folders share, and how many lie within one folder. A number opens those groups, with the next pair one click away, and the way back leaves filters and folders as they were
+- "Damaged images" under the kinds shows them with their group, hides them, or shows only the groups that have one. It is there when a group has a damaged file. A hidden file is never in a run, the group says it is left out, and a group with one other file goes out of sight with it
 - "Can't be opened" lists the files that could not be opened and have no whole copy in the scan. They stand apart from the groups and are in no run unless this list is open
 - Filters on what is selected: nothing, anything, all kept, all removed, more than one kept
 - Every filter shows how many groups it would leave, and what is on can be taken off one by one or all together
