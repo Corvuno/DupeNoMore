@@ -209,10 +209,13 @@ const Queue = {
   set(q) { Object.assign(this, { waiting: q?.waiting || [], held: !!q?.held, background: !!q?.background }); Scan.redraw(); },
   said() { toast('Added to the queue.', HERE === 'run' ? null : 'View queue', () => go('run')); },
   has(id) { return this.waiting.some(w => w.id === id); },
+  /* What still waits, without the one that is going on */
+  ahead() { const live = Scan.live(); return this.waiting.filter(w => w.id !== live?.id); },
   ended() { return [...Scan.all.values()].filter(s => s.inLine && !this.has(s.id) && s !== Scan.now && !Scan.isLive(s)).sort((a, b) => b.finishedAt - a.finishedAt); },
   html() {
-    const ended = this.ended(), s = Scan.now, live = s && Scan.isLive(s), wait = this.waiting.filter(w => !live || w.id !== s.id); if (!ended.length && !wait.length) return '';
-    const note = !wait.length ? '' : live ? (this.held ? 'Waits until you start it' : s.status === 'paused' ? 'Waits while this scan is paused' : 'The next scan starts when this one ends') : s?.canContinue ? 'Waits until you continue this scan' : 'Waiting to be started';
+    // The page of all scans lists the ended ones itself
+    const all = HERE === 'scans', ended = all ? [] : this.ended(), s = Scan.now, live = s && Scan.isLive(s), wait = this.ahead(); if (!ended.length && !wait.length) return '';
+    const note = !wait.length ? '' : live ? (this.held ? 'Waits until you start it' : s.status === 'paused' ? 'Waits while ' + (all ? 'the' : 'this') + ' scan is paused' : 'The next scan starts when ' + (all ? 'the running' : 'this') + ' one ends') : s?.canContinue && !all ? 'Waits until you continue this scan' : 'Waiting to be started';
     const row = (folders, words, tools, more = '', bad) => '<li ' + more + '><div title="' + esc(folders.join(', ')) + '"><b>' + esc(folders.map(lastPart).join(', ')) + '</b><em class="' + (bad ? 'bad' : '') + '" title="' + esc(words) + '">' + esc(words) + '</em></div>' + tools + '</li>';
     return '<header><h2>Queue</h2><span>' + note + '</span>' + (wait.length && (!live || this.held) && !Scan.down ? '<button data-q="start">Start queue</button>' : '') + '</header><ol>'
       + wait.map(w => row(w.folders, (w.goesOn ? 'Continues at ' + Math.round(Scan.part(Scan.all.get(w.id) || {}) * 100) + '%. ' : '') + fileWords({ ...PLAIN, ...w.filters }), '<button data-q="now" data-id="' + w.id + '"' + (live ? ' title="The scan that is going on continues after it"' : '') + '>Start now</button><button class="icon" data-q="cut" data-id="' + w.id + '" aria-label="Remove from queue" title="Remove from queue">' + icon('cross') + '</button>', 'draggable="true" data-w="' + w.id + '"').replace('><div', '><span class="grip" title="Drag to change the order">' + icon('grip') + '</span><div')).join('')

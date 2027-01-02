@@ -19,10 +19,11 @@ const MANAGE = {
     if (HERE === 'scans') this.rebuild();
     await this.checking; this.check();
   },
-  rebuild() { const typing = document.activeElement?.id === 'm-find'; rebuild('.scans ol'); if (typing) $('#m-find').focus(); },
+  rebuild() { const typing = document.activeElement?.id === 'm-find'; rebuild('.scans .rows'); if (typing) $('#m-find').focus(); },
   /* While a scan goes on the numbers follow; one that starts or ends changes the list */
   signature: () => [...Scan.all.values()].map(s => s.id + s.status).join() + Queue.waiting.map(w => w.id).join(),
   live() {
+    Queue.draw();
     for (const s of Scans.list) if (s.scan) s.scan = Scan.all.get(s.scan.id) || s.scan;      // as it is now, not as it was listed
     const now = this.signature(); if (now === this.sign) return this.paint();
     this.sign = now; Scans.load().then(() => { if (HERE !== 'scans') return; this.rebuild(); this.check(); }).catch(() => {});
@@ -116,15 +117,16 @@ PAGES.scans = () => {
       <h3>Select</h3><div class="two">${[['all', 'All shown'], ['empty', 'Empty'], ['old', 'Older than a month'], ['again', 'Scanned again'], ['invert', 'Invert'], ['none', 'Unselect']].map(([k, w]) => `<button data-sel="${k}">${w}</button>`).join('')}</div>
       <h3>Files</h3><button data-check>Check files on disk</button><span class="said" role="status"></span>
       <div class="acts-end"><span class="chosen"></span><button class="danger" data-del></button><button data-deleted aria-haspopup="menu"><span></span>${icon('down')}</button></div></aside>
-    <main><div class="ph"><h1>Scans</h1><span>${Scans.list.length}</span><input id="m-find" type="search" placeholder="Search by folder, file or date" aria-label="Search scans" spellcheck="false" value="${esc(M.find)}"></div>
-    ${Scans.list.length ? `<div class="hd"><span></span><span>Scan</span><span></span><span>Groups left</span><span>Not found</span><span>Your selection</span><span>Last opened</span><span></span></div><ol>${Scans.list.map(row).join('')}</ol>`
+    <main><div class="ph"><h1>Scans</h1><span>${Scans.list.length}</span><input id="m-find" type="search" placeholder="Search by folder, file or date" aria-label="Search scans" spellcheck="false" value="${esc(M.find)}"></div><section id="r-queue"></section>
+    ${Scans.list.length ? `<div class="hd"><span></span><span>Scan</span><span></span><span>Groups left</span><span>Not found</span><span>Your selection</span><span>Last opened</span><span></span></div><ol class="rows">${Scans.list.map(row).join('')}</ol>`
       : `<div class="nothing"><p>No scans yet.</p><button class="go" data-go="new">New scan</button></div>`}</main></div>`,
   wire: r => {
     $('#m-find', r).oninput = e => { M.find = e.target.value; M.paint(); };
     $('aside', r).onclick = e => { const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
       if (d.show) { M.show = d.show; M.paint(); } else if (d.sel) M.select(d.sel); else if (d.check !== undefined) { M.check(); M.paint(); }
       else if (d.del !== undefined) attempt(() => Scans.remove(M.chosen())); else if (d.deleted !== undefined) M.deletedMenu(b); };
-    const list = $('ol', r); if (list) list.onclick = e => { const b = e.target.closest('button'), li = e.target.closest('li'); if (!b || !li) return; const s = Scans.get(li.dataset.id); if (!s) return;
+    Queue.wire($('#r-queue', r));
+    const list = $('.rows', r); if (list) list.onclick = e => { const b = e.target.closest('button'), li = e.target.closest('li'); if (!b || !li) return; const s = Scans.get(li.dataset.id); if (!s) return;
       if (b.classList.contains('tick')) return M.tick(s.id, e.shiftKey);
       const d = b.dataset.do;
       const f = MANAGE.facts(s);
