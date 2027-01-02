@@ -21,6 +21,7 @@ const { buildIndex, isShorter, worthChecking, TABLES: CLIP_TABLES } = require('.
 const { WIDTH } = require('../../ui/js/grouping');
 
 const VIDEO_FRAMES = 12;
+const END = 4096;                // how much of the end of a file is looked at first
 const PATIENCE = 3 * 60000;      // for opening one picture
 const FINAL = new Set(['ENOENT', 'EACCES', 'EPERM']);      // trying again won't help
 // What a scan saved is used again after an update, as long as it would come out the same. Give the
@@ -217,6 +218,40 @@ class Matcher {
   }
 
   /**
+   * Find what damaged files are the rest of, after read(): a file that lost its start, as in a copy that
+   * went wrong, ends byte for byte like the whole one. Only ends are read, and each only once ever.
+   * Resolves to { unopened: [path, …], rests: [[damaged file, whole file, bytes missing], …] }.
+   */
+  async remains(cache, progress = () => {}) {
+    const unopened = [], bad = new Map(), good = new Map(), rests = [], ends = new Map();
+    for (const s of this.store) s.list.forEach((f, i) => {
+      const x = s.facts[i];
+      // Without ffmpeg nothing is known about a video
+      if (!x?.md5 || x.error || (!x.views && f.video && !this.ffmpeg)) return;
+      if (!x.views) unopened.push(f.path);
+      const to = x.views ? good : bad;
+      if (!to.has(x.md5)) to.set(x.md5, { path: f.path, size: f.size, md5: x.md5 });      // of exact copies the first counts
+    });
+    const broken = [...bad.values()].filter(f => f.size >= END * 2), least = Math.min(...broken.map(f => f.size));
+    const list = [...broken, ...[...good.values()].filter(f => f.size > least)];
+    if (!broken.length) return { unopened, rests };
+    const endOf = (f, size) => this._safely(this.readers.run('end', { file: f.path, size }, PATIENCE));
+    let done = 0;
+    await inSteps(list.length, 1, this.cores, this.gate, async i => {
+      const f = list[i];
+      f.end = cache?.getTail(f.md5) ?? null;
+      if (f.end === null) { f.end = await endOf(f, END); if (f.end !== null) cache?.setTail(f.md5, f.end); }
+      if (f.end && good.has(f.md5)) ends.set(f.end, [...(ends.get(f.end) || []), f]);
+      progress(++done, list.length);
+    });
+    await inSteps(broken.length, 1, this.cores, this.gate, async i => {
+      const f = broken[i], like = (ends.get(f.end) || []).filter(w => w.size > f.size).sort((a, b) => a.size - b.size || (a.md5 < b.md5 ? -1 : 1));
+      for (const whole of like.slice(0, 20)) if (await endOf(whole, f.size) === f.md5) { rests.push([f.path, whole.path, whole.size - f.size]); break; }
+    });
+    return { unopened, rests: rests.sort((a, b) => (a[0] < b[0] ? -1 : 1)) };
+  }
+
+  /**
    * Compare everything that was read.
    * Resolves to { same: [[path, path], …] (byte for byte), pairs: [[path, path, …numbers], …] }.
    */
@@ -283,7 +318,7 @@ class Matcher {
   }
 
   // One video that can't be played must not end the scan
-  _safely(job) { return job.catch(e => { if (this.pool.closed) throw e; return null; }); }
+  _safely(job) { return job.catch(e => { if (this.pool.closed || this.readers.closed) throw e; return null; }); }
 
   /**
    * Find the videos that are a piece of a longer one, after timelines(). Resolves to

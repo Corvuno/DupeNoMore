@@ -55,6 +55,25 @@ const jobs = {
     return hash.digest('hex');
   },
 
+  /** The code of the last `size` bytes of a file. Empty when those are all the same, as in a file that ends in zeros. */
+  async end({ file, size }) {
+    const from = await fs.promises.open(file);
+    try {
+      const hash = crypto.createHash('md5'), buf = Buffer.alloc(Math.min(size, 1 << 20));
+      let at = (await from.stat()).size - size, first = null, varied = false;
+      if (at < 0) return '';
+      for (let left = size; left > 0;) {
+        const { bytesRead } = await from.read(buf, 0, Math.min(left, buf.length), at);
+        if (!bytesRead) return '';
+        const part = buf.subarray(0, bytesRead);
+        first ??= part[0];
+        varied = varied || part.some(b => b !== first);
+        hash.update(part); at += bytesRead; left -= bytesRead;
+      }
+      return varied ? hash.digest('hex') : '';
+    } finally { await from.close(); }
+  },
+
   /** The picture as a JPEG that a browser can show; edge: the longest side, 0 for its real size. at: a moment in a video. */
   async thumb({ file, video, at, edge, quality, ffmpeg }) {
     if (video) {

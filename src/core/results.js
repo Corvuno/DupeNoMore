@@ -75,9 +75,10 @@ function markOpened(filePath) {
 // Not groups, but the files that look like another one and what the checks found for each
 // pair, so the groups can be made for any strictness later. See ui/js/grouping.js.
 // marked: files the user said belong together, which stay in also when nothing resembles them.
-function packResult(files, { same, pairs, clips = [], seconds = new Map(), marked = [] }, level = Grouping.DEFAULT) {
+// unopened: files that can't be opened, and rests: [such a file, the whole one it is the rest of, bytes missing at its start].
+function packResult(files, { same, pairs, clips = [], seconds = new Map(), marked = [], unopened = [], rests = [] }, level = Grouping.DEFAULT) {
   const parts = clips.filter(([, , ...found]) => Grouping.clipScore([0, 0, ...found]) >= Grouping.FLOOR);
-  const used = new Set([...same, ...pairs, ...parts].flatMap(([a, b]) => [a, b]).concat(marked));
+  const used = new Set([...same, ...pairs, ...parts].flatMap(([a, b]) => [a, b]).concat(marked, unopened, rests.flatMap(r => r.slice(0, 2)))), bad = new Set(unopened);
   const kept = files.filter(f => used.has(f.path));       // in folder order: the first of a group is the one to keep
   const at = new Map(kept.map((f, i) => [f.path, i]));
   const result = {
@@ -85,8 +86,10 @@ function packResult(files, { same, pairs, clips = [], seconds = new Map(), marke
     files: kept.map(f => seconds.get(f.path) ? { ...fileFacts(f), seconds: Math.round(seconds.get(f.path) * 10) / 10 } : fileFacts(f)),
     same: same.map(([a, b]) => [at.get(a), at.get(b)]),
     pairs: pairs.map(([a, b, ...found]) => [at.get(a), at.get(b), ...found]),
+    rests: rests.map(([a, b, lost]) => [at.get(a), at.get(b), lost]),
     clips: parts.map(([clip, long, ...found]) => [at.get(clip), at.get(long), ...found])
   };
+  result.files.forEach(f => { if (bad.has(f.path)) { f.unopened = true; f.quality = null; } });
   result.groupCount = Grouping.countAt(result, level).groups;
   return result;
 }

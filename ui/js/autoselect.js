@@ -67,7 +67,11 @@ const AutoSelect = (() => {
     return files.filter(f => file.md5 && f.md5 === file.md5).reduce((a, f) => says(f) > says(a) ? f : a, file);
   }
 
+  /** The files that can be opened, or all when none can: a damaged file is never the one to keep beside a whole one. */
+  function sound(files) { const fine = files.filter(f => !f.unopened); return fine.length ? fine : files; }
+
   function bestOf(files) {
+    files = sound(files);
     const raw = files.filter(isRaw);
     if (raw.length && raw.length < files.length) return bestOf(raw);
     if (!files.every(f => f.quality)) return biggest(files);
@@ -138,7 +142,7 @@ const AutoSelect = (() => {
     return out;
   }
 
-  return { NO_LESS, holds, why, best, named, keepBest, marks, pictures };
+  return { NO_LESS, sound, holds, why, best, named, keepBest, marks, pictures };
 })();
 
 if (typeof module !== 'undefined') module.exports = AutoSelect;

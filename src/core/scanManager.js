@@ -546,6 +546,18 @@ class ScanManager extends EventEmitter {
       });
       this._log(state, `Compared in ${fmtDur(Date.now() - from)} (${matcher.compared || 0} pairs looked at closely)`);
 
+      // Files that can't be opened: which are what is left of a whole one
+      if (noPicture.length) {
+        const began = Date.now();
+        this._log(state, `Looking for whole copies of ${noPicture.length} file${noPicture.length > 1 ? 's' : ''} that can't be opened`);
+        found = { ...found, ...await matcher.remains(hashCache, (current, total) => {
+          this._setProgress(state, 'compare', upTo[1], current, total);
+          state.progress.part = 'ends';
+          if (current % 25 === 0) this._emit(state, 'progress');
+        }) };
+        this._log(state, `${found.rests.length} of them ${found.rests.length === 1 ? 'is' : 'are'} damaged and ${found.rests.length === 1 ? 'has' : 'have'} a whole copy, found in ${fmtDur(Date.now() - began)}`);
+      }
+
       // ── Phase 4: Clips ──────────────────────────────────────────────────────
       if (clips) {
         this._log(state, 'Looking for short clips inside longer videos...');
@@ -613,13 +625,16 @@ class ScanManager extends EventEmitter {
       const fits = p => { const day = (at.get(p).exif_date || '').slice(0, 10).replace(/:/g, '-'); return !!day && (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo); };
       // Copies hold the same date, so the pairs of the first of them stay good
       const both = ([a, b]) => fits(a) && fits(b);
-      found = { ...found, same: found.same.filter(both), pairs: found.pairs.filter(both), clips: (found.clips || []).filter(both) };
+      // The date of a damaged file is gone with its start: it goes by that of the whole one
+      const rests = (found.rests || []).filter(([, whole]) => fits(whole)), kept = new Set(rests.map(r => r[0]));
+      found = { ...found, same: found.same.filter(both), pairs: found.pairs.filter(both), clips: (found.clips || []).filter(both), rests, unopened: (found.unopened || []).filter(p => kept.has(p)) };
       this._log(state, `${files.filter(f => fits(f.path)).length} files were taken in the chosen period`);
     }
     if (onlyNew) {
       const codes = new Set(files.filter(f => !f.known && f.md5).map(f => f.md5)), isNew = p => codes.has(at.get(p).md5), some = ([a, b]) => isNew(a) || isNew(b);
-      const pairs = found.pairs.filter(some), clips = (found.clips || []).filter(some), used = new Set([...pairs, ...clips].flatMap(([a, b]) => [at.get(a).md5, at.get(b).md5]));
-      found = { ...found, pairs, clips, same: found.same.filter(([a]) => isNew(a) || used.has(at.get(a).md5)) };
+      const pairs = found.pairs.filter(some), clips = (found.clips || []).filter(some), rests = (found.rests || []).filter(some), used = new Set([...pairs, ...clips, ...rests].flatMap(([a, b]) => [at.get(a).md5, at.get(b).md5]));
+      const kept = new Set(rests.map(r => r[0]));
+      found = { ...found, pairs, clips, rests, unopened: (found.unopened || []).filter(p => isNew(p) || kept.has(p)), same: found.same.filter(([a]) => isNew(a) || used.has(at.get(a).md5)) };
     }
     return found;
   }
@@ -772,7 +787,7 @@ class ScanManager extends EventEmitter {
   _logProgress(state) {
     const { phase, current, total, part, left } = state.progress, last = state.log.at(-1);
     if (!total || !current || current >= total || (last && Date.now() - last.ts < QUIET)) return;
-    const what = part ? { clips: 'Clips', quality: 'Quality', videos: 'Videos' }[part] : phase === 'hash' ? 'Hashing' : 'Comparing';
+    const what = part ? { ends: 'Damaged files', clips: 'Clips', quality: 'Quality', videos: 'Videos' }[part] : phase === 'hash' ? 'Hashing' : 'Comparing';
     this._log(state, `${what}: ${current}/${total} (${Math.floor(current / total * 100)}%)${left ? `, about ${fmtDur(left)} left` : ''}`);
   }
   _clock(state) { return new TimeLeft(() => (state.pausedAt || Date.now()) - (state.pausedFor || 0)); }

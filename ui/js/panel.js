@@ -80,7 +80,8 @@ function buildPanel() {
   $('#results').addEventListener('click', e => {
     const b = e.target.closest('[data-pick]'); if (!b) return;
     const [what, v] = b.dataset.pick.split(':');
-    if (what === 'state' || what === 'where') F()[what] = F()[what] === v ? null : v;
+    if (what === 'lost') F().lost = !F().lost;
+    else if (what === 'state' || what === 'where') F()[what] = F()[what] === v ? null : v;
     else { const s = F()[what]; s.has(v) ? s.delete(v) : s.add(v); }
     again(); $('[data-pick="' + b.dataset.pick + '"]')?.focus();
   });
@@ -198,6 +199,11 @@ function drawBars(all) {
 const segOn = (id, v) => $$('#' + id + ' button').forEach(b => { b.classList.toggle('on', b.dataset.v === String(v)); b.setAttribute('aria-pressed', b.dataset.v === String(v)); });
 const opt = (what, v, words, count, on) => '<button data-pick="' + what + ':' + v + '" class="' + (on ? 'on' : '') + '" aria-pressed="' + !!on + '"' + (count || on ? '' : ' data-zero') + '>' + words + ' <b>' + count.toLocaleString('en') + '</b></button>';
 
+/* Files that can't be opened and have no whole copy. The groups they are not in have nothing to do with it, so it shows them alone */
+function lostButton() {
+  const k = S.f.lost ? pool().length : S.off.size ? within(lostGroups(), p => !S.off.has(dirOf(p))).length : lostGroups().length;
+  return k || S.f.lost ? opt('lost', '1', "Can't be opened", k, S.f.lost).replace('<button', '<button title="Files that can\'t be opened and have no undamaged copy in this scan"') : '';
+}
 function drawPanel() {
   const fixed = !SCAN.live; $('#fixed-say').hidden = !fixed; $('.level').classList.toggle('fixed', fixed); $$('.level input, .level button:not([data-fold])').forEach(x => { x.disabled = fixed; });
   const f = S.f, every = pool(), all = cut(every, f), rule = Grouping.tidy(SCAN.checks), stop = Grouping.STOPS.find(s => s.level === S.level);
@@ -216,7 +222,7 @@ function drawPanel() {
   segOn('agree', rule.agree); $$('#agree button').forEach(b => { b.disabled = fixed || Number(b.dataset.v) > on || Number(b.dataset.v) < rule.must.filter(Boolean).length; }); $('#standard').hidden = std;
 
   const kinds = all.filter(g => passes(g, f, 'kinds')), counts = all.filter(g => passes(g, f, 'count')), marks = all.filter(g => passes(g, f, 'state'));
-  $('#f-kinds').innerHTML = [['same', 'Identical files'], ['alike', 'Similar'], ['clip', 'Clips']].filter(([k]) => all.some(g => kindOf(g) === k) || f.kinds.has(k)).map(([k, w]) => opt('kinds', k, w, kinds.filter(g => kindOf(g) === k).length, f.kinds.has(k))).join('');
+  $('#f-kinds').innerHTML = [['same', 'Identical files'], ['alike', 'Similar'], ['clip', 'Clips']].filter(([k]) => all.some(g => kindOf(g) === k) || f.kinds.has(k)).map(([k, w]) => opt('kinds', k, w, kinds.filter(g => kindOf(g) === k).length, f.kinds.has(k))).join('') + lostButton();
   const wheres = all.filter(g => passes(g, f, 'where') && !g.isOne), apart = wheres.filter(g => dirsOf(g).length > 1).length;
   $('#f-where').hidden = dirs().length < 2; $('#f-where').innerHTML = opt('where', 'same', 'Same folder', wheres.length - apart, f.where === 'same') + opt('where', 'diff', 'Different folders', apart, f.where === 'diff');
   drawBars(every);
@@ -245,7 +251,7 @@ function drawFoot() {
   const same = all.filter(isSame), spareSame = plan(same).remove.length;
   const dest = 'removed, ' + (S.dest.by ? 'set per match type' : { trash: 'to the trash', move: 'to ' + esc(S.dest.removeTo), delete: 'deleted permanently', nothing: 'not moved' }[S.dest.remove]);
   const hidden = plan(all).remove.length - p.remove.length;
-  const note = p.none.length ? '<button data-do="none" class="warn">' + n(p.none.length, 'group') + ' with all files removed. Show</button>'
+  const note = p.none.length ? '<button data-do="none" class="warn">' + noneWords(p.none) + ' in ' + n(p.none.length, 'group') + '. Show</button>'
     : [p.protect.length ? n(p.protect.length, 'file') + ' protected' : '', p.untouched && p.untouched < k && !moves ? n(p.untouched, 'group') + ' without selection not included' : '', shut ? n(shut, 'collapsed group') + ' not included' : ''].filter(Boolean).join(', ');
   const trashButton = '<button data-do="runs" aria-haspopup="menu">Trash ' + L(S.trash.count) + icon('down') + '</button>';
   foot.innerHTML = `
@@ -301,8 +307,8 @@ function tryRun(list, { dest = {}, sure = false } = {}) {
   const act = () => here(() => startRun(list)), wipe = p.remove.filter(f => f.how === 'delete').length, none = p.none.length;
   if (!wipe && !none && !sure) return act();
   const pics = (none ? p.none.flatMap(filesOf) : p.remove).slice(0, 8);
-  ask({ title: none ? 'All files removed in ' + n(none, 'group') : wipe ? 'Delete ' + n(wipe, 'file') + ' permanently?' : 'Run on ' + n(list.length - p.untouched, 'group') + '?',
-    body: '<p>' + (none ? 'No file is kept in ' + (none === 1 ? 'this group' : 'these groups') + '. ' : '') + (wipe ? 'Files are deleted without the trash. This cannot be undone.' : n(p.remove.length, 'file') + ' will be removed. You can undo this.') + '</p><div class="strip">' + pics.map(f => '<img src="' + imgOf(f.path) + '" alt="' + esc(base(f.path)) + '">').join('') + '</div>',
+  ask({ title: none ? noneWords(p.none) + ' in ' + n(none, 'group') : wipe ? 'Delete ' + n(wipe, 'file') + ' permanently?' : 'Run on ' + n(list.length - p.untouched, 'group') + '?',
+    body: '<p>' + (none ? 'No good file is kept in ' + (none === 1 ? 'this group' : 'these groups') + '. ' : '') + (wipe ? 'Files are deleted without the trash. This cannot be undone.' : n(p.remove.length, 'file') + ' will be removed. You can undo this.') + '</p><div class="strip">' + pics.map(f => '<img src="' + imgOf(f.path) + '" alt="' + esc(base(f.path)) + '">').join('') + '</div>',
     yes: wipe ? 'Delete ' + n(wipe, 'file') + ' permanently' : none ? 'Run anyway' : 'Run', danger: !!(wipe || none), then: act });
 }
 function runsMenu(b) {
