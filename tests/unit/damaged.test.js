@@ -80,10 +80,10 @@ test('Best never keeps the damaged one, and still weighs the others', () => {
 
 describe('on the results page', () => {
   const source = ['relations', 'grouping', 'autoselect', 'reviewFilters', 'names', 'state'].map(n => fs.readFileSync(path.join(__dirname, '../../ui/js', n + '.js'), 'utf8').replace("'use strict';", '')).join('\n');
-  const ui = new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, markRule, plan, paths, leftOver, lostGroups, dropFiles, noneWords };')(undefined);
+  const ui = new Function('module', source + '\nreturn { S, SCAN, indexFiles, refilter, pool, setMark, markRule, plan, paths, leftOver, lostGroups, dropFiles, noneWords, leftOut, active };')(undefined);
   beforeEach(() => {
     const r = make(); r.files.push({ path: '/alone.jpg', md5: 'alone', size: 5, unopened: true, quality: null });
-    Object.assign(ui.SCAN, r, { live: true }); ui.S.marks = {}; ui.S.own = {}; ui.S.ruled = {}; ui.S.left = []; ui.S.f.lost = false; ui.indexFiles(); ui.refilter();
+    Object.assign(ui.SCAN, r, { live: true }); ui.S.marks = {}; ui.S.own = {}; ui.S.ruled = {}; ui.S.left = []; ui.S.f.lost = false; ui.S.f.damaged = 'show'; ui.S.f.from = null; ui.indexFiles(); ui.refilter();
   });
 
   test('no rule keeps the damaged one, also when it is the largest file', () => {
@@ -102,5 +102,20 @@ describe('on the results page', () => {
     expect(ui.lostGroups().map(ui.paths)).toEqual([['/alone.jpg']]);
     ui.S.f.lost = true; ui.refilter(); expect(ui.pool().flatMap(ui.paths)).toEqual(['/alone.jpg']); expect(ui.leftOver()).toBe(0);
     ui.dropFiles(['/alone.jpg']); ui.S.f.lost = false; ui.refilter(); expect(ui.leftOver()).toBe(0);
+  });
+
+  const shown = f => { Object.assign(ui.S.f, f); ui.refilter(); return ui.S.portion.map(ui.paths); };
+  test('damaged ones can be hidden, and a run leaves them alone then', () => {
+    expect(shown({ damaged: 'hide' })).toEqual([['/whole.jpg', '/copy.jpg']]);
+    expect(ui.leftOut(ui.S.portion[0])).toBe(1); expect(ui.active().map(a => a[0])).toEqual(['Damaged images: hidden']);
+    ui.setMark('/bad.jpg', 'remove'); ui.setMark('/copy.jpg', 'remove');
+    expect(ui.plan(ui.S.portion).remove.map(f => f.path)).toEqual(['/copy.jpg']);
+    expect(ui.leftOut((shown({ from: 50 }), ui.S.portion[0]))).toBe(1);       // together with the match filter
+    ui.SCAN.files[2].out = true; ui.indexFiles(); ui.S.rev++; expect(shown({ from: null })).toEqual([]);         // nothing left to compare
+  });
+
+  test('or only the groups with one are shown, and the list of those without a good copy stays as it is', () => {
+    expect(shown({ damaged: 'only' })).toHaveLength(1);
+    expect(shown({ lost: true })).toEqual([['/alone.jpg']]); expect(shown({ damaged: 'hide' })).toEqual([['/alone.jpg']]);
   });
 });

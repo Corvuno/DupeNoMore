@@ -284,6 +284,7 @@ The way of working: filter to a portion of the groups, decide what to do with th
 - The scanned folders are listed in the panel and can be folded away. Turning one off takes its files out of the results: they are not shown, counted, selected or in a run. The selection they had comes back with the folder
 - A group that has files in a folder that is off says how many and where. Groups with one file left because of that stand at the end
 - "Overview" shows how many groups each two folders share, and how many lie within one folder. A number opens those groups, with the next pair one click away, and the way back leaves filters and folders as they were
+- "Damaged images" under the kinds shows them with their group, hides them, or shows only the groups that have one. It is there when a group has a damaged file. A hidden file is never in a run, the group says it is left out, and a group with one other file goes out of sight with it
 - "Can't be opened" lists the files that could not be opened and have no whole copy in the scan. They stand apart from the groups and are in no run unless this list is open
 - Filters on what is selected: nothing, anything, all kept, all removed, more than one kept
 - Every filter shows how many groups it would leave, and what is on can be taken off one by one or all together
