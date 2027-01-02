@@ -25,7 +25,7 @@ const NEW = {
     if (this.busy) return; this.busy = true;
     try {
       for (;;) {
-        const f = HERE === 'new' && this.folders.find(x => x.active && !this.at(x)); if (!f) return;
+        const f = HERE === 'new' && this.folders.find(x => x.active && !this.at(x)); if (!f) { LEFT.look(); return; }
         await this.saved().catch(() => {}); // previews are only given for folders the app knows
         const key = this.key(f), seen = await API.post('/folders/look', { path: f.path, recursive: f.recursive, filters: this.file }).catch(() => ({ failed: true, count: 0, known: 0, pictures: [] }));
         this.looked.set(key, seen); this.show();
@@ -41,6 +41,34 @@ const NEW = {
   button() { const b = $('[data-start]'); if (b) { b.textContent = Scan.busy() ? 'Add to queue' : 'Start scan'; $('[data-now]').hidden = !Scan.busy(); } },
   /* Only the numbers and previews change, so nothing you are typing is lost */
   show() { if (HERE !== 'new') return; $$('.folders li[data-i]').forEach(li => { const f = this.folders[li.dataset.i]; if (!f) return; $('.f-t em', li).textContent = this.words(f); const html = this.pics(f), s = $('.strip', li); if (s._html !== html) { s._html = html; s.innerHTML = html; } }); $('#new-total').textContent = this.total(); },
+};
+/* Folders that are not in the scan but seem to hold copies of what is. Known by file name only, so adding one is up to you */
+const LEFT = {
+  key: '', found: null, busy: false, failed: false, all: false, no: new Set(kept.get('dnm-left-out', [])),
+  async look() {
+    if (!Scans.list.length) await Scans.load().catch(() => {});
+    if (HERE !== 'new') return;
+    const on = NEW.folders.filter(f => f.active), known = [...new Set([...NEW.folders.filter(f => !f.active).map(f => f.path), ...Scans.list.flatMap(s => s.dirs)])];
+    const ask = { folders: on.map(f => ({ path: f.path, recursive: f.recursive })), known, filters: NEW.file }, key = JSON.stringify([ask.folders.map(f => JSON.stringify(f)).sort(), [...known].sort(), NEW.file]);
+    if (key === this.key) return this.draw();
+    this.key = key; this.busy = on.length > 0; this.failed = false; if (!on.length) this.found = null; this.draw();
+    const found = await API.post('/folders/left-out', ask).catch(() => null); // without folders it only ends the search before it
+    if (this.key !== key) return; // the folders changed meanwhile, and that question has its own answer
+    this.busy = false; this.failed = !found; this.found = found?.folders ? found : null; if (!this.found) this.key = ''; this.draw();
+  },
+  mute(p, on) { on ? this.no.add(plainPath(p)) : this.no.delete(plainPath(p)); kept.set('dnm-left-out', [...this.no]); this.draw(); },
+  add(p) { const f = NEW.folders.find(x => plainPath(x.path) === plainPath(p)); if (f) { f.active = true; f.recursive = true; } else NEW.add(p); NEW.soon(); rebuild('.newp'); },
+  draw() {
+    const box = $('#left-out'); if (!box) return;
+    const on = NEW.folders.filter(f => f.active), list = (this.found?.folders || []).filter(x => !on.some(f => f.recursive && inFolder(x.path, f.path))), open = list.filter(x => !this.no.has(plainPath(x.path))), muted = list.length - open.length, some = this.all ? open : open.slice(0, 5), slow = this.found?.unfinished || [];
+    const words = this.busy ? 'Checking other folders for copies, by file name…' : this.failed ? 'Other folders could not be checked for copies.' : !this.found ? '' : (list.length ? '' : 'No other folders with likely copies found in earlier scans or next to these folders. ') + (slow.length ? 'Too large to check completely: ' + slow.slice(0, 3).join(', ') + (slow.length > 3 ? ' and ' + num(slow.length - 3) + ' more' : '') + '.' : '');
+    box.hidden = !on.length || (!open.length && !words && !muted);
+    box.innerHTML = (open.length ? '<h2>Not in this scan, but likely to hold copies</h2><ul>' + some.map((x, i) => `<li><div><b title="${esc(x.path)}">${esc(x.path)}</b><em>${x.cut ? 'At least ' : ''}${n(x.copies, 'file')} with the name of one in this scan</em></div><button data-add-left="${i}">Add</button><button class="icon" data-mute="${i}" aria-label="Don't suggest this folder" title="Don't suggest this folder">${icon('cross')}</button></li>`).join('') + '</ul>' : '')
+      + (words ? '<p class="hint">' + esc(words) + '</p>' : '') + (open.length > some.length ? '<button data-left-all>Show ' + num(open.length - some.length) + ' more</button>' : '') + (muted && !this.busy ? '<button data-unmute>Show ' + n(muted, 'folder') + ' you turned down</button>' : '');
+    $$('[data-add-left]', box).forEach(b => b.onclick = () => this.add(some[b.dataset.addLeft].path));
+    $$('[data-mute]', box).forEach(b => b.onclick = () => { const p = some[b.dataset.mute].path; this.mute(p, true); toast('No longer suggested: ' + p, 'Undo', () => this.mute(p, false)); });
+    const a = $('[data-left-all]', box), u = $('[data-unmute]', box); if (a) a.onclick = () => { this.all = true; this.draw(); }; if (u) u.onclick = () => list.forEach(x => this.mute(x.path, false));
+  },
 };
 function fileWords(f = NEW.file) {
   const types = f.extensions.join(', '), w = [types ? 'Only ' + types + (f.includeVideos && f.includeImages ? ' and all videos' : '') : f.includeImages && f.includeVideos ? 'All pictures and videos' : f.includeImages ? 'All pictures, no videos' : 'Only videos'];
@@ -62,6 +90,7 @@ const PAGES = {
       <ol class="folders">${F.map((x, i) => `<li draggable="true" data-i="${i}" class="${x.active ? '' : 'off'}"><span class="grip" title="Drag to change the order">${icon('grip')}</span><div class="f-t"><b title="${esc(x.path)}">${esc(x.path)}</b><em>${NEW.words(x)}</em></div><div class="strip">${NEW.pics(x)}</div><button class="icon eye" data-eye aria-pressed="${HID.set.has(x.path)}" title="${HID.set.has(x.path) ? 'Show previews' : 'Hide previews'}" aria-label="${HID.set.has(x.path) ? 'Show previews' : 'Hide previews'}">${icon(HID.set.has(x.path) ? 'hide' : 'eye')}</button><button class="sw" role="switch" data-sub aria-checked="${x.recursive}"><i></i>Subfolders</button><button class="sw" role="switch" data-use aria-checked="${x.active}"><i></i>${x.active ? 'Active' : 'Inactive'}</button><button class="icon" data-cut aria-label="Remove from list" title="Remove from list">${icon('cross')}</button></li>`).join('')}
         <li class="add-f"><form>${icon('plus')}<input id="add-folder" placeholder="Add a folder, or several separated by ;" spellcheck="false" aria-label="Add a folder"><button>Add</button>${ON_WINDOWS ? '<button type="button" data-browse>Browse…</button>' : ''}</form></li></ol>
       ${F.length > 1 ? '<p class="hint">Of identical files, the one from the folder highest in this list is kept. Drag to reorder.</p>' : ''}
+      <section id="left-out" hidden></section>
       <section class="rule ${NEW.open ? 'open' : ''}"><button data-rule aria-expanded="${NEW.open}">${icon(NEW.open ? 'down' : 'right')}<span>${esc(fileWords())}</span><em>${NEW.open ? 'Close' : 'Change'}</em></button>
       ${NEW.open ? `<div class="rules"><div class="field"><span>What</span><div class="seg big" id="r-what"><button data-v="both">Pictures and videos</button><button data-v="images">Pictures</button><button data-v="videos">Videos</button></div></div>
         <div class="field"><span>Types</span><input data-k="extensions" class="wide" value="${esc(f.extensions.join(', '))}" placeholder="all, or for example jpg, png, webp"></div>
@@ -72,7 +101,7 @@ const PAGES = {
       <div class="end"><div>${part && !Scan.busy() ? `<span class="unf">Unfinished: ${esc(part.folders.map(lastPart).join(', '))}, ${Math.round(Scan.part(part) * 100)}% done <button data-cont>Continue</button><button data-drop>Discard</button></span>` : ''}<span id="new-total">${NEW.total()}</span><button data-now title="The scan that is going on continues after it"${on.length ? '' : ' disabled'}${Scan.busy() ? '' : ' hidden'}>Scan now</button><button class="go" data-start${on.length ? '' : ' disabled'}>${Scan.busy() ? 'Add to queue' : 'Start scan'}</button></div></div>`,
     wire: r => {
       let from = null; const again = () => { NEW.soon(); rebuild('.newp'); };
-      NEW.look();
+      NEW.look(); LEFT.draw();
       $$('[data-every]', r).forEach(b => b.onclick = () => { F.forEach(x => { x.active = !!b.dataset.every; }); again(); });
       const e_ = $('[data-earlier]', r); if (e_) e_.onclick = async () => {
         await attempt(() => Scans.load()); if (!e_.isConnected) return; // the scan that was just started is in it too

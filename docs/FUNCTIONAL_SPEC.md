@@ -31,6 +31,15 @@ Terms are explained in plain language on first use. Technical terms that appear 
 - New scan has one list of folders, which stays the way I leave it. I add and remove folders, one or several at a time, by typing or with the Windows folder dialog
 - A folder shows how many files it holds, how many no earlier scan has read, and some of its pictures. The previews can be hidden per folder, on this page, in the running scan and in the scan list
 - "Use folders from an earlier scan" only switches folders in the list on and off. A folder that isn't in the list yet is added
+- Folders that are not in the scan but seem to hold copies of what is, are named under the list with how many. I can add one, or turn the suggestion down and bring it back later. Nothing is added by itself
+
+**Solution:**
+- Left-out folders are found by file name alone, without opening a picture: in folders of earlier scans, in folders of the list that are off, in the ones next to the chosen folders, and in the subfolders of one chosen without them. Files the scan would leave out by size, date or type don't count. A date and time or a long number in a name is enough; a name such as IMG_0001 only counts with the same file size
+- At most a minute and a half is spent on those other folders. The ones that were too large to go through completely are named
+
+**Known limits:**
+- A folder that was never scanned and isn't next to a chosen one is not found, because whole drives are not searched
+- The same picture under another name is not recognised here; the scan itself does that
 
 ---
 
